@@ -42,6 +42,11 @@ public static class CivilExecution
         {
           transaction.Commit();
         }
+        else
+        {
+          // Explicitly roll back anything a read-only script touched
+          transaction.Abort();
+        }
       }
       catch (Exception ex)
       {

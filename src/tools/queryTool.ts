@@ -28,6 +28,13 @@ export function registerQueryTool(server: McpServer) {
           'surfaces.Add(new { s.Name, s.Layer }); } return surfaces;'
       ),
     },
+    {
+      title: "Query Civil 3D (read-only)",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     async (args) => {
       try {
         log.debug("Executing query", { code: args.code });

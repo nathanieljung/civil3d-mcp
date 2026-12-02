@@ -40,6 +40,12 @@ public static class CommandDispatcher
     // Log the execution
     System.Diagnostics.Debug.WriteLine($"[C3D-MCP] {(readOnly ? "QUERY" : "EXECUTE")}: {description}");
 
+    // Read-only requests get stricter validation before touching the drawing
+    if (readOnly)
+    {
+      ScriptSandbox.ValidateReadOnly(code);
+    }
+
     // Execute on Civil 3D main thread with proper document locking
     return await CivilExecution.ExecuteAsync((doc, civilDoc, db, tr) =>
     {

@@ -150,6 +150,13 @@ export function registerSkillsTool(server: McpServer) {
       query: z.string().optional().describe("Search query for 'search' action"),
       skillName: z.string().optional().describe("Skill name for 'get' action"),
     },
+    {
+      title: "Browse Civil 3D code skills",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     async (args) => {
       try {
         switch (args.action) {

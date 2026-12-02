@@ -35,6 +35,13 @@ export function registerExecuteTool(server: McpServer) {
         "Brief description of what this code does (for logging/audit trail)."
       ),
     },
+    {
+      title: "Modify Civil 3D drawing",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
     async (args) => {
       try {
         log.info("Executing write operation", { description: args.description });
