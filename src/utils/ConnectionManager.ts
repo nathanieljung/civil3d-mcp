@@ -19,15 +19,21 @@ export async function withApplicationConnection<T>(
   try {
     if (!appClient.isConnected) {
       await new Promise<void>((resolve, reject) => {
-        const onConnect = () => {
+        let timer: NodeJS.Timeout | undefined;
+
+        const cleanup = () => {
+          clearTimeout(timer);
           appClient.socket.removeListener("connect", onConnect);
           appClient.socket.removeListener("error", onError);
+        };
+
+        const onConnect = () => {
+          cleanup();
           resolve();
         };
 
         const onError = (error: any) => {
-          appClient.socket.removeListener("connect", onConnect);
-          appClient.socket.removeListener("error", onError);
+          cleanup();
           log.error("Connection failed", { host: CIVIL3D_HOST, port: CIVIL3D_PORT });
           reject(
             new Error(
@@ -42,9 +48,8 @@ export async function withApplicationConnection<T>(
 
         appClient.connect();
 
-        setTimeout(() => {
-          appClient.socket.removeListener("connect", onConnect);
-          appClient.socket.removeListener("error", onError);
+        timer = setTimeout(() => {
+          cleanup();
           log.warn("Connection timed out", {
             host: CIVIL3D_HOST,
             port: CIVIL3D_PORT,
