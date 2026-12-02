@@ -3,11 +3,19 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- WinForms for the Claude palette and approval dialog -->
+    <UseWindowsForms>true</UseWindowsForms>
     <NoWarn>$(NoWarn);MSB3277</NoWarn>
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <Civil3DReferencesPath Condition="'$(Civil3DReferencesPath)' == ''">..\..\C_References</Civil3DReferencesPath>
   </PropertyGroup>
+
+  <!-- Keep WinForms out of implicit usings to avoid clashes with AutoCAD types (Application, etc.) -->
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
 
   <!-- Roslyn scripting for code execution -->
   <ItemGroup>

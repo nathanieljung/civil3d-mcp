@@ -3,6 +3,8 @@ using Autodesk.AutoCAD.Runtime;
 using App = Autodesk.AutoCAD.ApplicationServices.Application;
 
 [assembly: ExtensionApplication(typeof(Civil3DMcpPlugin.PluginEntry))]
+// Needed because GenerateAssemblyInfo is off; silences CA1416 for WinForms/AutoCAD UI
+[assembly: System.Runtime.Versioning.SupportedOSPlatform("windows6.1")]
 [assembly: CommandClass(typeof(Civil3DMcpPlugin.PluginEntry))]
 
 namespace Civil3DMcpPlugin;
@@ -18,8 +20,9 @@ public sealed class PluginEntry : IExtensionApplication
   {
     try
     {
+      UiThread.Initialize();
       PluginRuntime.StartServer();
-      WriteMessage("Civil3D MCP plugin initialized.");
+      WriteMessage("Civil3D MCP plugin initialized. Type CLAUDE to ask Claude about this drawing.");
     }
     catch (System.Exception ex)
     {
@@ -29,6 +32,7 @@ public sealed class PluginEntry : IExtensionApplication
 
   public void Terminate()
   {
+    ClaudeSession.Stop();
     PluginRuntime.StopServer();
   }
 

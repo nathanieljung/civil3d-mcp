@@ -97,7 +97,11 @@ export class ApplicationClientConnection {
   /**
    * Send a JSON-RPC command to the Civil 3D plugin and wait for a response.
    */
-  public sendCommand(command: string, params: any = {}): Promise<any> {
+  public sendCommand(
+    command: string,
+    params: any = {},
+    timeoutMs: number = COMMAND_TIMEOUT_MS
+  ): Promise<any> {
     return new Promise((resolve, reject) => {
       try {
         if (!this.isConnected) {
@@ -142,11 +146,11 @@ export class ApplicationClientConnection {
             log.warn("Command timed out", {
               method: command,
               requestId,
-              timeoutMs: COMMAND_TIMEOUT_MS,
+              timeoutMs,
             });
-            reject(new Error(`Command timed out after ${COMMAND_TIMEOUT_MS}ms: ${command}`));
+            reject(new Error(`Command timed out after ${timeoutMs}ms: ${command}`));
           }
-        }, COMMAND_TIMEOUT_MS);
+        }, timeoutMs);
       } catch (error) {
         reject(error);
       }
