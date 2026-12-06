@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
 using Autodesk.AutoCAD.Windows;
@@ -55,8 +56,35 @@ internal sealed class ClaudePaletteControl : UserControl
 
   private static readonly Color UserColor = Color.FromArgb(0x1F, 0x4E, 0x8C);
   private static readonly Color ToolColor = Color.FromArgb(0x6B, 0x6B, 0x6B);
+  private static readonly Color ThinkingColor = Color.FromArgb(0x8A, 0x8A, 0x8A);
+  private static readonly Color SpinnerColor = Color.FromArgb(0xD9, 0x77, 0x57);
   private static readonly Color InfoColor = Color.FromArgb(0x2E, 0x7D, 0x32);
   private static readonly Color ErrorColor = Color.FromArgb(0xC6, 0x28, 0x28);
+
+  // Spinner like Claude Code's: a star that grows and shrinks, plus a verb, elapsed time and tokens
+  private static readonly string[] SpinnerFrames = { "·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢" };
+  private static readonly string[] Verbs =
+  {
+    "Working", "Pondering", "Surveying", "Grading", "Triangulating", "Computing",
+    "Drafting", "Calculating", "Leveling", "Staking", "Benchmarking", "Profiling",
+  };
+
+  private readonly System.Windows.Forms.Timer _spinnerTimer = new() { Interval = 120 };
+  private readonly Stopwatch _turnClock = new();
+  private int _spinnerFrame;
+  private string _turnVerb = "Working";
+  private string? _activity;
+  private int _tokens;
+
+  // Live thinking block: header position (rewritten to "Thought for Ns" when it ends)
+  private readonly Stopwatch _thinkingClock = new();
+  private int _thinkingHeaderStart = -1;
+  private int _thinkingHeaderLength;
+  private bool _thinkingHasText;
+
+  // Live text block: hold back whitespace so blocks don't start or end with blank lines
+  private bool _textStarted;
+  private string _pendingWhitespace = "";
 
   public ClaudePaletteControl()
   {
@@ -72,7 +100,8 @@ internal sealed class ClaudePaletteControl : UserControl
       HideSelection = false,
     };
 
-    _status = new Label { Dock = DockStyle.Top, Height = 20, Padding = new Padding(4, 3, 4, 0), ForeColor = ToolColor, Text = "Ready" };
+    _status = new Label { Dock = DockStyle.Top, Height = 20, Padding = new Padding(4, 3, 4, 0), ForeColor = ToolColor, Text = "Ready", AutoEllipsis = true };
+    _spinnerTimer.Tick += (_, _) => { _spinnerFrame = (_spinnerFrame + 1) % SpinnerFrames.Length; RefreshStatus(); };
 
     _input = new TextBox { Dock = DockStyle.Fill };
     _input.KeyDown += (_, e) =>
@@ -113,19 +142,179 @@ internal sealed class ClaudePaletteControl : UserControl
     ClaudeSession.Start(text, newConversation);
   }
 
-  public void SetBusy(bool busy, string? status = null)
+  public void SetBusy(bool busy)
   {
     _send.Enabled = !busy;
     _new.Enabled = !busy;
     _stop.Enabled = busy;
-    _status.Text = status ?? (busy ? "Claude is working…" : "Ready");
+
+    if (busy)
+    {
+      _turnVerb = Verbs[Random.Shared.Next(Verbs.Length)];
+      _activity = null;
+      _tokens = 0;
+      _spinnerFrame = 0;
+      _turnClock.Restart();
+      _spinnerTimer.Start();
+      _status.ForeColor = SpinnerColor;
+    }
+    else
+    {
+      // Close any block a stopped or failed turn left open
+      EndThinking();
+      EndText();
+      _spinnerTimer.Stop();
+      _turnClock.Stop();
+      _status.ForeColor = ToolColor;
+    }
+    RefreshStatus();
   }
 
-  public void AppendUser(string text) => Append("\nYou: " + text + "\n", UserColor, bold: true);
-  public void AppendAssistant(string text) => Append(text + "\n", ForeColor);
-  public void AppendTool(string text) => Append("  " + text + "\n", ToolColor, italic: true);
-  public void AppendInfo(string text) => Append(text + "\n", InfoColor);
-  public void AppendError(string text) => Append(text + "\n", ErrorColor);
+  /// <summary>What Claude is doing right now, shown in the status line (null = generic verb).</summary>
+  public void SetActivity(string? activity)
+  {
+    _activity = activity;
+    RefreshStatus();
+  }
+
+  /// <summary>Output tokens so far this turn (estimated while streaming).</summary>
+  public void SetTokens(int tokens)
+  {
+    _tokens = tokens;
+    RefreshStatus();
+  }
+
+  private void RefreshStatus()
+  {
+    if (!_spinnerTimer.Enabled)
+    {
+      _status.Text = "Ready";
+      return;
+    }
+
+    string verb = _thinkingHeaderStart >= 0 ? "Thinking" : _activity ?? _turnVerb;
+    var details = new List<string> { FormatSeconds(_turnClock.Elapsed) };
+    if (_tokens > 0) details.Add($"↓ {FormatTokens(_tokens)} tokens");
+    _status.Text = $"{SpinnerFrames[_spinnerFrame]} {verb}… ({string.Join(" · ", details)})";
+  }
+
+  // ---- Thinking blocks -------------------------------------------------
+
+  /// <summary>Start a thinking block: a "✻ Thinking…" header, rewritten when the block ends.</summary>
+  public void BeginThinking()
+  {
+    EndThinking();
+    EndText();
+    _thinkingHeaderStart = _log.TextLength;
+    const string header = "✻ Thinking…";
+    _thinkingHeaderLength = header.Length;
+    _thinkingHasText = false;
+    _thinkingClock.Restart();
+    Append(header, ThinkingColor, italic: true);
+    RefreshStatus();
+  }
+
+  /// <summary>Stream thinking text (only sent by models that return thinking summaries).</summary>
+  public void AppendThinking(string delta)
+  {
+    if (_thinkingHeaderStart < 0) BeginThinking();
+    if (string.IsNullOrEmpty(delta)) return;
+    if (!_thinkingHasText)
+    {
+      delta = delta.TrimStart();
+      if (delta.Length == 0) return;
+      _thinkingHasText = true;
+      delta = "\n" + delta;
+    }
+    // Indent continuation lines so the thinking reads as one quoted block
+    Append(delta.Replace("\r\n", "\n").Replace("\n", "\n    "), ThinkingColor, italic: true);
+  }
+
+  /// <summary>Finish the thinking block: header becomes "∴ Thought for Ns".</summary>
+  public void EndThinking()
+  {
+    if (_thinkingHeaderStart < 0) return;
+    _thinkingClock.Stop();
+
+    var header = $"∴ Thought for {FormatSeconds(_thinkingClock.Elapsed)}";
+    if (_thinkingHeaderStart + _thinkingHeaderLength <= _log.TextLength)
+    {
+      _log.Select(_thinkingHeaderStart, _thinkingHeaderLength);
+      _log.SelectionColor = ThinkingColor;
+      _log.SelectionFont = new Font(_log.Font, FontStyle.Italic);
+      _log.SelectedText = header;
+    }
+    _thinkingHeaderStart = -1;
+    Append("\n", ThinkingColor);
+    RefreshStatus();
+  }
+
+  // ---- Streamed assistant text -----------------------------------------
+
+  public void AppendTextDelta(string delta)
+  {
+    if (_thinkingHeaderStart >= 0) EndThinking();
+    if (string.IsNullOrEmpty(delta)) return;
+    delta = delta.Replace("\r\n", "\n");
+
+    if (!_textStarted)
+    {
+      delta = delta.TrimStart();
+      if (delta.Length == 0) return;
+      _textStarted = true;
+    }
+
+    // Hold trailing whitespace until more text arrives
+    var trimmed = delta.TrimEnd();
+    if (trimmed.Length == 0)
+    {
+      _pendingWhitespace += delta;
+      return;
+    }
+    Append(_pendingWhitespace + trimmed, ForeColor);
+    _pendingWhitespace = delta[trimmed.Length..];
+  }
+
+  public void EndText()
+  {
+    if (!_textStarted) return;
+    _textStarted = false;
+    _pendingWhitespace = "";
+    Append("\n", ForeColor);
+  }
+
+  // ---- Whole entries ---------------------------------------------------
+
+  public void AppendUser(string text) { CloseBlocks(); Append("\nYou: " + text + "\n", UserColor, bold: true); }
+  public void AppendAssistant(string text) { CloseBlocks(); Append(text + "\n", ForeColor); }
+  public void AppendTool(string text) { CloseBlocks(); Append("  " + text + "\n", ToolColor, italic: true); }
+  public void AppendInfo(string text) { CloseBlocks(); Append(text + "\n", InfoColor); }
+  public void AppendError(string text) { CloseBlocks(); Append(text + "\n", ErrorColor); }
+
+  /// <summary>Show a complete (non-streamed) thinking block.</summary>
+  public void AppendThinkingBlock(string text)
+  {
+    BeginThinking();
+    AppendThinking(text);
+    EndThinking();
+  }
+
+  private void CloseBlocks()
+  {
+    EndThinking();
+    EndText();
+  }
+
+  private static string FormatSeconds(TimeSpan t) =>
+    t.TotalSeconds < 60 ? $"{Math.Max(1, (int)Math.Round(t.TotalSeconds))}s" : $"{(int)t.TotalMinutes}m {t.Seconds}s";
+
+  private static string FormatTokens(int n) => n < 1000 ? n.ToString() : $"{n / 1000.0:0.0}k";
+
+  protected override void Dispose(bool disposing)
+  {
+    if (disposing) _spinnerTimer.Dispose();
+    base.Dispose(disposing);
+  }
 
   private void Append(string text, Color color, bool bold = false, bool italic = false)
   {

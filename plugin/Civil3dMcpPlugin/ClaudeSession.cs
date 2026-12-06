@@ -24,6 +24,20 @@ internal static class ClaudeSession
   private static string? _sessionId;
   private static bool _stopRequested;
 
+  // Streaming state for the current turn (touched only by the output pump thread)
+  private static readonly HashSet<string> StreamedMessages = new();
+  private static readonly Dictionary<int, StreamBlock> OpenBlocks = new();
+  private static int _tokensBeforeMessage;
+  private static int _messageTokens;
+  private static int _messageEstimate;
+
+  private sealed class StreamBlock
+  {
+    public required string Type;
+    public string? ToolName;
+    public readonly StringBuilder Json = new();
+  }
+
   public static bool IsRunning
   {
     get { lock (Gate) return _process is { HasExited: false }; }
@@ -99,6 +113,10 @@ internal static class ClaudeSession
       _process = process;
       _stopRequested = false;
     }
+
+    StreamedMessages.Clear();
+    OpenBlocks.Clear();
+    _tokensBeforeMessage = _messageTokens = _messageEstimate = 0;
 
     process.BeginErrorReadLine();
     process.StandardInput.Write(prompt);
@@ -180,12 +198,31 @@ internal static class ClaudeSession
         return false;
       }
 
+      case "stream_event":
+      {
+        // Ignore subagent streams; only the main conversation is shown
+        if (evt["parent_tool_use_id"] is JsonValue) return false;
+        if (evt["event"] is JsonObject streamEvent) HandleStreamEvent(streamEvent);
+        return false;
+      }
+
       case "assistant":
       {
+        // Messages already shown live through stream events are skipped here
+        var messageId = evt["message"]?["id"]?.ToString();
+        if (messageId != null && StreamedMessages.Contains(messageId)) return false;
+
         foreach (var item in (evt["message"]?["content"] as JsonArray ?? new JsonArray()).OfType<JsonObject>())
         {
           switch (item["type"]?.ToString())
           {
+            case "thinking":
+              var thinking = item["thinking"]?.ToString() ?? "";
+              ClaudePalette.Post(c => c.AppendThinkingBlock(thinking));
+              break;
+            case "redacted_thinking":
+              ClaudePalette.Post(c => c.AppendThinkingBlock(""));
+              break;
             case "text":
               var text = item["text"]?.ToString()?.Trim();
               if (!string.IsNullOrEmpty(text)) ClaudePalette.Post(c => c.AppendAssistant(text));
@@ -232,9 +269,112 @@ internal static class ClaudeSession
     return false;
   }
 
+  /// <summary>
+  /// Handle one Anthropic streaming event (from --include-partial-messages) so thinking
+  /// and replies show up live, the way Claude Code's terminal UI does.
+  /// </summary>
+  private static void HandleStreamEvent(JsonObject e)
+  {
+    switch (e["type"]?.ToString())
+    {
+      case "message_start":
+      {
+        if (e["message"]?["id"]?.ToString() is { Length: > 0 } id) StreamedMessages.Add(id);
+        _tokensBeforeMessage += Math.Max(_messageTokens, _messageEstimate);
+        _messageTokens = _messageEstimate = 0;
+        OpenBlocks.Clear();
+        ClaudePalette.Post(c => c.SetActivity(null));
+        break;
+      }
+
+      case "content_block_start":
+      {
+        if (e["content_block"] is not JsonObject block) break;
+        int index = e["index"]?.GetValue<int>() ?? 0;
+        var type = block["type"]?.ToString() ?? "";
+        OpenBlocks[index] = new StreamBlock { Type = type, ToolName = block["name"]?.ToString() };
+        switch (type)
+        {
+          case "thinking":
+          case "redacted_thinking":
+            ClaudePalette.Post(c => c.BeginThinking());
+            break;
+          case "tool_use":
+            var tool = ShortToolName(block["name"]?.ToString() ?? "tool");
+            ClaudePalette.Post(c => c.SetActivity($"Preparing {tool}"));
+            break;
+        }
+        break;
+      }
+
+      case "content_block_delta":
+      {
+        if (e["delta"] is not JsonObject delta) break;
+        int index = e["index"]?.GetValue<int>() ?? 0;
+        switch (delta["type"]?.ToString())
+        {
+          case "thinking_delta":
+            if (delta["estimated_tokens"] is JsonValue est && est.TryGetValue<int>(out var n)) _messageEstimate += n;
+            var thinking = delta["thinking"]?.ToString() ?? "";
+            _messageEstimate += thinking.Length / 4;
+            ClaudePalette.Post(c => { c.AppendThinking(thinking); c.SetTokens(TurnTokens); });
+            break;
+          case "text_delta":
+            var text = delta["text"]?.ToString() ?? "";
+            _messageEstimate += text.Length / 4;
+            ClaudePalette.Post(c => { c.AppendTextDelta(text); c.SetTokens(TurnTokens); });
+            break;
+          case "input_json_delta":
+            if (OpenBlocks.TryGetValue(index, out var open)) open.Json.Append(delta["partial_json"]?.ToString());
+            break;
+        }
+        break;
+      }
+
+      case "content_block_stop":
+      {
+        int index = e["index"]?.GetValue<int>() ?? 0;
+        if (!OpenBlocks.Remove(index, out var block)) break;
+        switch (block.Type)
+        {
+          case "thinking":
+          case "redacted_thinking":
+            ClaudePalette.Post(c => c.EndThinking());
+            break;
+          case "text":
+            ClaudePalette.Post(c => c.EndText());
+            break;
+          case "tool_use":
+            JsonObject? input = null;
+            try { input = block.Json.Length > 0 ? JsonNode.Parse(block.Json.ToString()) as JsonObject : null; } catch { }
+            var name = block.ToolName ?? "tool";
+            var summary = DescribeToolUse(name, input);
+            var running = $"Running {ShortToolName(name)}";
+            ClaudePalette.Post(c => { c.AppendTool(summary); c.SetActivity(running); });
+            break;
+        }
+        break;
+      }
+
+      case "message_delta":
+      {
+        if (e["usage"]?["output_tokens"] is JsonValue v && v.TryGetValue<int>(out var tokens))
+        {
+          _messageTokens = tokens;
+          ClaudePalette.Post(c => c.SetTokens(TurnTokens));
+        }
+        break;
+      }
+    }
+  }
+
+  private static int TurnTokens => _tokensBeforeMessage + Math.Max(_messageTokens, _messageEstimate);
+
+  private static string ShortToolName(string name) => name.Replace($"mcp__{McpServerName}__", "");
+
   private static string DescribeToolUse(string name, JsonObject? input)
   {
-    var shortName = name.Replace($"mcp__{McpServerName}__", "");
+    var shortName = ShortToolName(name);
     string? detail = input?["description"]?.ToString();
     if (detail == null && shortName == "civil3d_skills")
     {
@@ -308,6 +448,8 @@ internal static class ClaudeSession
       "-p",
       "--output-format", "stream-json",
       "--verbose",
+      // Stream thinking and text as they are generated, not one block at a time
+      "--include-partial-messages",
       "--mcp-config", configPath,
       "--strict-mcp-config",
       // No built-in tools (shell, file edits, web): only the Civil 3D tools
