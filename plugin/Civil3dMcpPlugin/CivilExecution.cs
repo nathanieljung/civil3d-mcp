@@ -18,7 +18,8 @@ public static class CivilExecution
   /// </summary>
   public static async Task<T> ExecuteAsync<T>(
     Func<Document, CivilDocument, Database, Transaction, T> action,
-    bool write)
+    bool write,
+    string? code = null)
   {
     T? result = default;
     Exception? capturedException = null;
@@ -33,19 +34,30 @@ public static class CivilExecution
           ?? throw new JsonRpcDispatchException("CIVIL3D.NO_DRAWING", "No active Civil 3D document is available.");
         var database = doc.Database;
 
-        using var documentLock = doc.LockDocument();
-        using var transaction = database.TransactionManager.StartTransaction();
-
-        result = action(doc, civilDoc, database, transaction);
-
-        if (write)
+        // Palette features (undo marks, change tracking) see each write before and after it runs
+        var operation = write ? new WriteOperation { Document = doc, Code = code } : null;
+        if (operation != null) RaiseWrite(WriteStarting, operation);
+        try
         {
-          transaction.Commit();
+          using var documentLock = doc.LockDocument();
+          using var transaction = database.TransactionManager.StartTransaction();
+
+          result = action(doc, civilDoc, database, transaction);
+
+          if (write)
+          {
+            transaction.Commit();
+            if (operation != null) operation.Committed = true;
+          }
+          else
+          {
+            // Explicitly roll back anything a read-only script touched
+            transaction.Abort();
+          }
         }
-        else
+        finally
         {
-          // Explicitly roll back anything a read-only script touched
-          transaction.Abort();
+          if (operation != null) RaiseWrite(WriteFinished, operation);
         }
       }
       catch (Exception ex)
@@ -62,6 +74,26 @@ public static class CivilExecution
     }
 
     return result!;
+  }
+
+  /// <summary>
+  /// Raised on the main thread, in the command context, before a write locks the drawing
+  /// (an undo mark can be set here with Editor.Command).
+  /// </summary>
+  internal static event Action<WriteOperation>? WriteStarting;
+
+  /// <summary>Raised after a write's transaction was committed or rolled back, and the drawing unlocked.</summary>
+  internal static event Action<WriteOperation>? WriteFinished;
+
+  private static void RaiseWrite(Action<WriteOperation>? handlers, WriteOperation operation)
+  {
+    if (handlers == null) return;
+    foreach (var handler in handlers.GetInvocationList().Cast<Action<WriteOperation>>())
+    {
+      // A feature's problem must never block or fail the user's change
+      try { handler(operation); }
+      catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[C3D-MCP] write hook failed: {ex.Message}"); }
+    }
   }
 
   /// <summary>Execute a read-only operation (no commit).</summary>

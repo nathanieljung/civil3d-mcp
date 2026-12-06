@@ -22,9 +22,10 @@ namespace Civil3DMcpPlugin;
 /// ‹code› link to open it in the step viewer. While the turn runs, the lines update
 /// in place and Claude's text streams in below them. Text that is followed by more
 /// work moves into "Progress notes", so what remains at the end is the recap.
-/// Turns are kept as data and re-drawn when their structure changes.
+/// Turns are kept as data and re-drawn when their structure changes. Features can
+/// add footer lines and links ("Undo turn") to a finished turn.
 /// </summary>
-internal sealed class ConversationLog
+internal sealed partial class ConversationLog
 {
   private static readonly Color UserColor = Color.FromArgb(0x1F, 0x4E, 0x8C);
   private static readonly Color WorkColor = Color.FromArgb(0x6B, 0x6B, 0x6B);
@@ -52,9 +53,18 @@ internal sealed class ConversationLog
   /// <summary>Raised when the user clicks a step's ‹code› link.</summary>
   public event Action<Turn, ToolStep>? StepClicked;
 
+  /// <summary>Raised when a turn starts (UI thread).</summary>
+  public event Action<Turn>? TurnStarted;
+
+  /// <summary>Raised when a turn is over and drawn with its recap (UI thread).</summary>
+  public event Action<Turn>? TurnEnded;
+
   public bool IsThinking => _live?.ThinkingClock.IsRunning == true;
 
   public IReadOnlyList<Turn> Turns => _turns;
+
+  /// <summary>The running turn, if any.</summary>
+  public Turn? LiveTurn => _live;
 
   // ---- Model -------------------------------------------------------------
 
@@ -74,10 +84,26 @@ internal sealed class ConversationLog
     public readonly Stopwatch ThinkingClock = new();
     public readonly StringBuilder ThinkingText = new();
 
+    /// <summary>Links drawn under a finished turn, e.g. "Undo turn" (see <see cref="AddAction"/>).</summary>
+    public readonly List<TurnAction> Actions = new();
+
+    /// <summary>Somewhere for features to keep per-turn state.</summary>
+    public readonly Dictionary<string, object> Data = new();
+
     /// <summary>Tool calls in the order they happened (groups hold them by kind).</summary>
     public IEnumerable<ToolStep> ToolSteps =>
       Groups.Where(g => g.Key is not (ThinkingKey or NotesKey))
             .SelectMany(g => g.Steps).OfType<ToolStep>().OrderBy(s => s.Order);
+  }
+
+  /// <summary>A link under a finished turn. Disabled links are drawn gray and can't be clicked.</summary>
+  internal sealed class TurnAction
+  {
+    public required string Text;
+    public required Action<Turn> Run;
+    public bool Enabled = true;
+    public int Offset = -1;           // where the link was drawn, relative to the turn start
+    public int Length;
   }
 
   internal sealed class Group
@@ -149,6 +175,7 @@ internal sealed class ConversationLog
     _live = turn;
     Render(turn);
     StepsChanged?.Invoke(turn);
+    TurnStarted?.Invoke(turn);
   }
 
   public void EndTurn()
@@ -162,7 +189,34 @@ internal sealed class ConversationLog
     _live = null;
     Render(turn);
     StepsChanged?.Invoke(turn);
+    TurnEnded?.Invoke(turn);
   }
+
+  // ---- Feature additions to a turn -------------------------------------------
+
+  /// <summary>Add a quiet line to a turn's footer (shown once the turn is over).</summary>
+  public void AddFooter(Turn turn, string text)
+  {
+    turn.Footer.Add((text, DetailColor));
+    Render(turn, keepView: !turn.Live);
+  }
+
+  /// <summary>Add a link under a turn (shown once the turn is over).</summary>
+  public TurnAction AddAction(Turn turn, string text, Action<Turn> run)
+  {
+    var action = new TurnAction { Text = text, Run = run };
+    turn.Actions.Add(action);
+    Render(turn, keepView: !turn.Live);
+    return action;
+  }
+
+  public void RemoveAction(Turn turn, TurnAction action)
+  {
+    if (turn.Actions.Remove(action)) Render(turn, keepView: true);
+  }
+
+  /// <summary>Re-draw a turn after a feature changed it (e.g. an action's text or Enabled).</summary>
+  public void Refresh(Turn turn) => Render(turn, keepView: true);
 
   // ---- Thinking --------------------------------------------------------------
 
@@ -309,11 +363,14 @@ internal sealed class ConversationLog
   {
     switch (HitTest(location))
     {
-      case (Turn turn, Group group, null):
+      case (Turn turn, _, _, TurnAction action):
+        action.Run(turn);
+        return true;
+      case (Turn turn, Group group, null, null):
         group.Expanded = !group.Expanded;
         Render(turn, keepView: true);
         return true;
-      case (Turn turn, _, ToolStep step):
+      case (Turn turn, _, ToolStep step, _):
         StepClicked?.Invoke(turn, step);
         return true;
       default:
@@ -337,7 +394,7 @@ internal sealed class ConversationLog
     }
   }
 
-  private (Turn Turn, Group Group, ToolStep? Step)? HitTest(Point location)
+  private (Turn Turn, Group? Group, ToolStep? Step, TurnAction? Action)? HitTest(Point location)
   {
     if (_turns.Count == 0) return null;
     int index = _box.GetCharIndexFromPosition(location);
@@ -350,16 +407,21 @@ internal sealed class ConversationLog
     foreach (var turn in _turns)
     {
       if (index < turn.Start || index > turn.Start + turn.Length) continue;
+      foreach (var action in turn.Actions)
+      {
+        int start = turn.Start + action.Offset;
+        if (action.Enabled && action.Offset >= 0 && index >= start && index < start + action.Length) return (turn, null, null, action);
+      }
       foreach (var group in turn.Groups)
       {
         int start = turn.Start + group.HeaderOffset;
-        if (group.CanExpand && index >= start && index <= start + group.HeaderLength) return (turn, group, null);
+        if (group.CanExpand && index >= start && index <= start + group.HeaderLength) return (turn, group, null, null);
         if (!group.Expanded) continue;
 
         foreach (var step in group.Steps.OfType<ToolStep>())
         {
           int lineStart = turn.Start + step.LineOffset;
-          if (step.LineOffset >= 0 && index >= lineStart && index < lineStart + step.LineLength) return (turn, group, step);
+          if (step.LineOffset >= 0 && index >= lineStart && index < lineStart + step.LineLength) return (turn, group, step, null);
         }
       }
     }
@@ -502,9 +564,21 @@ internal sealed class ConversationLog
     turn.TextShown = turn.Text.ToString().Trim();
     if (turn.TextShown.Length > 0) Add(new Run(turn.TextShown + (turn.Live ? "" : "\n"), _box.ForeColor));
 
+    foreach (var action in turn.Actions) action.Offset = -1;
     if (!turn.Live)
     {
       foreach (var (text, color) in turn.Footer) Add(new Run(text + "\n", color, Italic: color == DetailColor));
+
+      // Feature links on one line: "Undo turn   Save as command"
+      for (int i = 0; i < turn.Actions.Count; i++)
+      {
+        var action = turn.Actions[i];
+        if (i > 0) Add(new Run("   ", DetailColor));
+        action.Offset = offset;
+        action.Length = action.Text.Length;
+        Add(action.Enabled ? new Run(action.Text, LinkColor, Underline: true) : new Run(action.Text, DetailColor));
+      }
+      if (turn.Actions.Count > 0) Add(new Run("\n", DetailColor));
     }
     return runs;
   }

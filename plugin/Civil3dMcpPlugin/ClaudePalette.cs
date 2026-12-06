@@ -45,8 +45,13 @@ internal static class ClaudePalette
   }
 }
 
-/// <summary>Palette content: conversation log plus an input box.</summary>
-internal sealed class ClaudePaletteControl : UserControl
+/// <summary>
+/// Palette content: status line, conversation log, a toolbar (Skills, Connectors and
+/// whatever optional features add), input accessories and the input box.
+/// Partial so features can add to it in their own files; most only need the public
+/// API below and <see cref="IPaletteFeature.Attach"/>.
+/// </summary>
+internal sealed partial class ClaudePaletteControl : UserControl
 {
   private readonly RichTextBox _log;
   private readonly TextBox _input;
@@ -54,10 +59,12 @@ internal sealed class ClaudePaletteControl : UserControl
   private readonly Button _stop;
   private readonly Button _new;
   private readonly Label _status;
-  private readonly Button _connectors;
+  private readonly ToolStrip _toolbar;
+  private readonly FlowLayoutPanel _accessories;
+  private readonly ToolStripDropDownButton _connectors;
   private readonly ContextMenuStrip _connectorMenu = new() { ShowItemToolTips = true };
   private bool _keepMenuOpen;
-  private readonly Button _skills;
+  private readonly ToolStripDropDownButton _skills;
   private readonly ContextMenuStrip _skillMenu = new() { ShowItemToolTips = true };
   private bool _keepSkillMenuOpen;
 
@@ -127,21 +134,8 @@ internal sealed class ClaudePaletteControl : UserControl
 
     _status = new Label { Dock = DockStyle.Fill, Padding = new Padding(4, 5, 4, 0), ForeColor = ToolColor, Text = "Ready", AutoEllipsis = true };
 
-    _connectors = new Button
-    {
-      Dock = DockStyle.Right,
-      AutoSize = true,
-      AutoSizeMode = AutoSizeMode.GrowAndShrink,
-      FlatStyle = FlatStyle.Flat,
-      ForeColor = ToolColor,
-      Cursor = Cursors.Hand,
-    };
-    _connectors.FlatAppearance.BorderSize = 0;
-    _connectors.Click += (_, _) =>
-    {
-      RebuildConnectorMenu();
-      _connectorMenu.Show(_connectors, new Point(0, _connectors.Height));
-    };
+    _connectors = new ToolStripDropDownButton { DropDown = _connectorMenu, ForeColor = ToolColor };
+    _connectorMenu.Opening += (_, _) => RebuildConnectorMenu();
     _connectorMenu.ItemClicked += OnConnectorMenuItemClicked;
     _connectorMenu.Closing += (_, e) =>
     {
@@ -152,21 +146,8 @@ internal sealed class ClaudePaletteControl : UserControl
     ConnectorCatalog.Changed += OnConnectorCatalogChanged;
     UpdateConnectorButton();
 
-    _skills = new Button
-    {
-      Dock = DockStyle.Right,
-      AutoSize = true,
-      AutoSizeMode = AutoSizeMode.GrowAndShrink,
-      FlatStyle = FlatStyle.Flat,
-      ForeColor = ToolColor,
-      Cursor = Cursors.Hand,
-    };
-    _skills.FlatAppearance.BorderSize = 0;
-    _skills.Click += (_, _) =>
-    {
-      RebuildSkillMenu();
-      _skillMenu.Show(_skills, new Point(0, _skills.Height));
-    };
+    _skills = new ToolStripDropDownButton { DropDown = _skillMenu, ForeColor = ToolColor };
+    _skillMenu.Opening += (_, _) => RebuildSkillMenu();
     _skillMenu.ItemClicked += OnSkillMenuItemClicked;
     _skillMenu.Closing += (_, e) =>
     {
@@ -179,8 +160,6 @@ internal sealed class ClaudePaletteControl : UserControl
 
     var top = new Panel { Dock = DockStyle.Top, Height = 26 };
     top.Controls.Add(_status);
-    top.Controls.Add(_skills);
-    top.Controls.Add(_connectors);
     _spinnerTimer.Tick += (_, _) => { _spinnerFrame = (_spinnerFrame + 1) % SpinnerFrames.Length; RefreshStatus(); };
 
     _input = new TextBox { Dock = DockStyle.Fill };
@@ -207,11 +186,78 @@ internal sealed class ClaudePaletteControl : UserControl
     bottom.Controls.Add(_input);
     bottom.Controls.Add(buttons);
 
+    // Toolbar above the input: Skills, Connectors, then the optional features' items.
+    // Items that don't fit go into the overflow (») menu.
+    _toolbar = new ToolStrip
+    {
+      Dock = DockStyle.Bottom,
+      GripStyle = ToolStripGripStyle.Hidden,
+      RenderMode = ToolStripRenderMode.System,
+      CanOverflow = true,
+      ShowItemToolTips = true,
+      Padding = new Padding(2, 0, 2, 0),
+    };
+    _toolbar.Items.Add(_skills);
+    _toolbar.Items.Add(_connectors);
+
+    // Input accessories: chips such as "3 objects selected ✕", shown only when there are any
+    _accessories = new FlowLayoutPanel
+    {
+      Dock = DockStyle.Bottom,
+      AutoSize = true,
+      AutoSizeMode = AutoSizeMode.GrowAndShrink,
+      WrapContents = true,
+      Padding = new Padding(4, 2, 4, 0),
+      Visible = false,
+    };
+    _accessories.ControlAdded += (_, e) => { e.Control!.VisibleChanged += (_, _) => UpdateAccessories(); UpdateAccessories(); };
+    _accessories.ControlRemoved += (_, _) => UpdateAccessories();
+
     Controls.Add(_log);
     Controls.Add(top);
+    Controls.Add(_toolbar);
+    Controls.Add(_accessories);
     Controls.Add(bottom);
 
     AppendInfo("Ask Claude about the active drawing. Type below or use the CLAUDE command. Changes to the drawing need your approval.");
+
+    // Optional features add their toolbar items and hooks
+    PaletteFeatures.ForEach(f => f.Attach(this));
+  }
+
+  // ---- For features ------------------------------------------------------
+
+  /// <summary>The conversation: turns, steps, turn events, footer lines and links.</summary>
+  public ConversationLog Conversation => _conversation;
+
+  /// <summary>Add an item to the toolbar above the input (after Skills and Connectors).</summary>
+  public void AddToolbarItem(ToolStripItem item) => _toolbar.Items.Add(item);
+
+  /// <summary>Add a control (e.g. a chip) to the row just above the input. The row hides when nothing in it is visible.</summary>
+  public void AddInputAccessory(Control control) => _accessories.Controls.Add(control);
+
+  /// <summary>The text in the input box.</summary>
+  public string InputText
+  {
+    get => _input.Text;
+    set { _input.Text = value; _input.SelectionStart = _input.TextLength; }
+  }
+
+  public void FocusInput() => _input.Focus();
+
+  /// <summary>Send a prompt as if typed (ignored while Claude is busy, with a message).</summary>
+  public void Send(string prompt, string? displayText = null) => ClaudeSession.Start(prompt, newConversation: false, displayText);
+
+  /// <summary>True while a Claude turn is running.</summary>
+  public bool IsBusy { get; private set; }
+
+  /// <summary>Raised when a turn starts (true) or ends (false).</summary>
+  public event Action<bool>? BusyChanged;
+
+  private void UpdateAccessories()
+  {
+    bool any = _accessories.Controls.Cast<Control>().Any(c => c.Visible);
+    if (_accessories.Visible != any) _accessories.Visible = any;
   }
 
   private void Submit(bool newConversation)
@@ -227,6 +273,7 @@ internal sealed class ClaudePaletteControl : UserControl
     _send.Enabled = !busy;
     _new.Enabled = !busy;
     _stop.Enabled = busy;
+    IsBusy = busy;
 
     if (busy)
     {
@@ -247,6 +294,7 @@ internal sealed class ClaudePaletteControl : UserControl
       _status.ForeColor = ToolColor;
     }
     RefreshStatus();
+    BusyChanged?.Invoke(busy);
   }
 
   /// <summary>What Claude is doing right now, shown in the status line (null = generic verb).</summary>
@@ -282,7 +330,7 @@ internal sealed class ClaudePaletteControl : UserControl
   private void UpdateSkillButton()
   {
     int n = SkillCatalog.Enabled.Count;
-    _skills.Text = n == 0 ? "Skills ▾" : $"Skills ({n}) ▾";
+    _skills.Text = n == 0 ? "Skills" : $"Skills ({n})";
   }
 
   private void OnSkillCatalogChanged() => UiThread.Post(() =>
@@ -399,7 +447,7 @@ internal sealed class ClaudePaletteControl : UserControl
   private void UpdateConnectorButton()
   {
     int n = ConnectorCatalog.Enabled.Count;
-    _connectors.Text = n == 0 ? "Connectors ▾" : $"Connectors ({n}) ▾";
+    _connectors.Text = n == 0 ? "Connectors" : $"Connectors ({n})";
   }
 
   private void OnConnectorCatalogChanged() => UiThread.Post(() =>

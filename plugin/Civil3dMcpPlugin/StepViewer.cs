@@ -31,6 +31,24 @@ internal static class StepViewer
     _form.ShowStep(turn, step);
   }
 
+  /// <summary>Raised when a viewer window is created, so features can add buttons (see <see cref="StepViewerForm.AddAction"/>).</summary>
+  public static event Action<StepViewerForm>? Created;
+
+  /// <summary>
+  /// Extra text shown under a step's result (e.g. the objects a change created). Each
+  /// function returns null when it has nothing for that step.
+  /// </summary>
+  public static readonly List<Func<ToolStep, string?>> ResultExtras = new();
+
+  internal static void RaiseCreated(StepViewerForm form)
+  {
+    foreach (var handler in Created?.GetInvocationList().Cast<Action<StepViewerForm>>() ?? Enumerable.Empty<Action<StepViewerForm>>())
+    {
+      try { handler(form); }
+      catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[C3D-MCP] step viewer extension failed: {ex.Message}"); }
+    }
+  }
+
   /// <summary>Keep an open viewer in step with the conversation.</summary>
   public static void TurnChanged(Turn turn)
   {
@@ -55,9 +73,10 @@ internal static class StepViewer
 
 /// <summary>
 /// A turn's tool calls as numbered steps: code, result, status and timing, with
-/// copy/save, re-run and "ask Claude about this step".
+/// copy/save, re-run and "ask Claude about this step". Partial so features can add to it
+/// in their own files; most only need <see cref="StepViewer.Created"/> and <see cref="AddAction"/>.
 /// </summary>
-internal sealed class StepViewerForm : Form
+internal sealed partial class StepViewerForm : Form
 {
   private static readonly Color Muted = Color.FromArgb(0x6B, 0x6B, 0x6B);
   private static readonly Color Bad = Color.FromArgb(0xC6, 0x28, 0x28);
@@ -74,6 +93,7 @@ internal sealed class StepViewerForm : Form
   private readonly Button _copy, _saveStep, _saveTurn, _rerun, _askButton;
   private readonly TextBox _ask;
   private readonly System.Windows.Forms.Timer _ticker = new() { Interval = 500 };
+  private readonly FlowLayoutPanel _actions;
 
   private readonly List<Turn> _turnItems = new();
   private readonly Dictionary<ToolStep, string> _reruns = new();
@@ -157,7 +177,7 @@ internal sealed class StepViewerForm : Form
     tips.SetToolTip(_rerun, "Run this step's code again now. Changes to the drawing ask for approval first. Claude isn't told about re-runs.");
     tips.SetToolTip(_saveTurn, "Save every step in this turn as one commented .cs file.");
 
-    var actions = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 36, Padding = new Padding(6, 4, 6, 0), WrapContents = false };
+    var actions = _actions = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 36, Padding = new Padding(6, 4, 6, 0), WrapContents = false };
     actions.Controls.AddRange(new Control[] { _copy, _saveStep, _saveTurn, _rerun });
 
     _ask = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Ask Claude about this step, e.g. why did it fail? (Enter to send)" };
@@ -196,7 +216,22 @@ internal sealed class StepViewerForm : Form
     FormClosed += (_, _) => _ticker.Dispose();
 
     PopulateTurns();
+    StepViewer.RaiseCreated(this);
   }
+
+  // ---- For features ------------------------------------------------------
+
+  /// <summary>Add a button to the action row (after Re-run). Enable it from <see cref="StepSelected"/>.</summary>
+  public void AddAction(Button button) => _actions.Controls.Add(button);
+
+  /// <summary>The selected step, if any.</summary>
+  public ToolStep? CurrentStep => Current;
+
+  /// <summary>The turn being shown, if any.</summary>
+  public Turn? CurrentTurn => _turn;
+
+  /// <summary>Raised when the shown step changes, and every half second while the window is open (to refresh buttons).</summary>
+  public event Action? StepSelected;
 
   private ToolStep? Current => _steps.SelectedItems.Count > 0 ? _steps.SelectedItems[0].Tag as ToolStep : null;
 
@@ -356,6 +391,12 @@ internal sealed class StepViewerForm : Form
     {
       _result.Text = (_result.Text.Length > 0 ? _result.Text + "\r\n\r\n" : "") + Crlf(rerun);
     }
+    foreach (var extra in StepViewer.ResultExtras)
+    {
+      string? text = null;
+      try { text = extra(step); } catch { }
+      if (!string.IsNullOrEmpty(text)) _result.Text = (_result.Text.Length > 0 ? _result.Text + "\r\n\r\n" : "") + Crlf(text);
+    }
     UpdateButtons();
   }
 
@@ -404,6 +445,7 @@ internal sealed class StepViewerForm : Form
     bool busy = ClaudeSession.IsRunning;
     _askButton.Enabled = step != null && !busy;
     _askButton.Text = busy ? "Claude is busy…" : "Ask Claude";
+    StepSelected?.Invoke();
   }
 
   /// <summary>The C# for civil3d tools; the input as JSON for anything else.</summary>
