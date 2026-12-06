@@ -17,7 +17,7 @@ namespace Civil3DMcpPlugin;
 /// </summary>
 internal static class ClaudeSession
 {
-  private const string McpServerName = "civil3d";
+  public const string McpServerName = "civil3d";
 
   private static readonly object Gate = new();
   private static Process? _process;
@@ -195,6 +195,25 @@ internal static class ClaudeSession
         {
           ClaudePalette.Post(c => c.AppendError($"Civil 3D MCP server status: {status ?? "not found"}. Check the server path and that Node.js is installed."));
         }
+
+        // Report connectors that were turned on in the palette but can't be used
+        var servers = (evt["mcp_servers"] as JsonArray)?.OfType<JsonObject>().ToList() ?? new List<JsonObject>();
+        foreach (var connector in ConnectorCatalog.Enabled)
+        {
+          var connectorStatus = servers.FirstOrDefault(s => s["name"]?.ToString() == connector.Name)?["status"]?.ToString();
+          var problem = connectorStatus switch
+          {
+            "connected" or "pending" => null,
+            "needs-auth" => "needs you to sign in. Connect it in Claude Desktop or claude.ai, then click Refresh in the Connectors menu.",
+            null => "did not load.",
+            _ => $"status is {connectorStatus}.",
+          };
+          if (problem != null)
+          {
+            var name = connector.DisplayName;
+            ClaudePalette.Post(c => c.AppendError($"Connector {name} {problem}"));
+          }
+        }
         return false;
       }
 
@@ -370,7 +389,7 @@ internal static class ClaudeSession
 
   private static int TurnTokens => _tokensBeforeMessage + Math.Max(_messageTokens, _messageEstimate);
 
-  private static string ShortToolName(string name) => name.Replace($"mcp__{McpServerName}__", "");
+  private static string ShortToolName(string name) => ToolNames.Short(name);
 
   private static string DescribeToolUse(string name, JsonObject? input)
   {
@@ -406,9 +425,8 @@ internal static class ClaudeSession
       ?? throw new InvalidOperationException(
         "Could not find the MCP server (build\\index.js). Run 'npm run build' in the repo, or set the CIVIL3D_MCP_SERVER environment variable.");
 
-    var workDir = Path.Combine(
-      Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Civil3dMcp", "claude");
-    Directory.CreateDirectory(workDir);
+    var workDir = ClaudePaths.WorkDir;
+    var connectors = ConnectorCatalog.Enabled;
 
     var configPath = Path.Combine(workDir, "mcp-config.json");
     var config = new JsonObject
@@ -451,14 +469,25 @@ internal static class ClaudeSession
       // Stream thinking and text as they are generated, not one block at a time
       "--include-partial-messages",
       "--mcp-config", configPath,
-      "--strict-mcp-config",
-      // No built-in tools (shell, file edits, web): only the Civil 3D tools
+      // No built-in tools (shell, file edits, web): only MCP tools
       "--tools", "",
-      // Reads run automatically; anything else goes through the approval dialog
+      // Civil 3D reads run automatically; anything else (drawing changes and every
+      // connector tool) goes through the approval dialog
       "--allowedTools", $"mcp__{McpServerName}__civil3d_query,mcp__{McpServerName}__civil3d_skills",
       "--permission-prompt-tool", $"mcp__{McpServerName}__civil3d_approve",
-      "--append-system-prompt", SystemPrompt(drawing),
+      "--append-system-prompt", SystemPrompt(drawing, connectors),
     };
+    if (connectors.Count == 0)
+    {
+      // Only the Civil 3D server: ignore every other configured MCP server and connector
+      args.Add("--strict-mcp-config");
+    }
+    else
+    {
+      // Load the Civil 3D server plus only the connectors chosen in the palette
+      args.Add("--settings");
+      args.Add(ConnectorCatalog.BuildAllowlistSettings(connectors).ToJsonString());
+    }
     if (_sessionId != null)
     {
       args.Add("--resume");
@@ -469,17 +498,32 @@ internal static class ClaudeSession
     return psi;
   }
 
-  private static string SystemPrompt(string drawing) =>
+  private static string SystemPrompt(string drawing, IReadOnlyList<ConnectorInfo> connectors) =>
     "You are running inside Autodesk Civil 3D 2025, launched by the user from the CLAUDE command. " +
     (string.IsNullOrEmpty(drawing) ? "No drawing is open. " : $"The active drawing is: {drawing}. ") +
     "Use civil3d_query for reading drawing data (runs automatically), civil3d_execute for changes " +
     "(the user approves each change in a dialog, so give it a clear description), and civil3d_skills for code templates. " +
+    (connectors.Count == 0 ? "" :
+      $"The user also turned on these connectors: {string.Join(", ", connectors.Select(c => c.DisplayName))}. " +
+      "Each connector tool call needs the user's approval in a dialog, so only call them when they help with the request. ") +
     "Your replies appear in a narrow palette: keep them short, use plain text, avoid tables and heavy Markdown.";
 }
 
 /// <summary>Locates claude.exe, node.exe and the MCP server script.</summary>
 internal static class ClaudePaths
 {
+  /// <summary>Working folder for palette sessions (MCP config, palette settings).</summary>
+  public static string WorkDir
+  {
+    get
+    {
+      var dir = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Civil3dMcp", "claude");
+      Directory.CreateDirectory(dir);
+      return dir;
+    }
+  }
+
   public static string? FindClaude() =>
     FromEnv("CIVIL3D_CLAUDE_PATH")
     ?? FindOnPath("claude.exe")

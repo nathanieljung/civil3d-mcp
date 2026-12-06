@@ -53,6 +53,9 @@ internal sealed class ClaudePaletteControl : UserControl
   private readonly Button _stop;
   private readonly Button _new;
   private readonly Label _status;
+  private readonly Button _connectors;
+  private readonly ContextMenuStrip _connectorMenu = new() { ShowItemToolTips = true };
+  private bool _keepMenuOpen;
 
   private static readonly Color UserColor = Color.FromArgb(0x1F, 0x4E, 0x8C);
   private static readonly Color ToolColor = Color.FromArgb(0x6B, 0x6B, 0x6B);
@@ -100,7 +103,36 @@ internal sealed class ClaudePaletteControl : UserControl
       HideSelection = false,
     };
 
-    _status = new Label { Dock = DockStyle.Top, Height = 20, Padding = new Padding(4, 3, 4, 0), ForeColor = ToolColor, Text = "Ready", AutoEllipsis = true };
+    _status = new Label { Dock = DockStyle.Fill, Padding = new Padding(4, 5, 4, 0), ForeColor = ToolColor, Text = "Ready", AutoEllipsis = true };
+
+    _connectors = new Button
+    {
+      Dock = DockStyle.Right,
+      AutoSize = true,
+      AutoSizeMode = AutoSizeMode.GrowAndShrink,
+      FlatStyle = FlatStyle.Flat,
+      ForeColor = ToolColor,
+      Cursor = Cursors.Hand,
+    };
+    _connectors.FlatAppearance.BorderSize = 0;
+    _connectors.Click += (_, _) =>
+    {
+      RebuildConnectorMenu();
+      _connectorMenu.Show(_connectors, new Point(0, _connectors.Height));
+    };
+    _connectorMenu.ItemClicked += OnConnectorMenuItemClicked;
+    _connectorMenu.Closing += (_, e) =>
+    {
+      // Keep the menu open while ticking connectors on and off
+      if (_keepMenuOpen && e.CloseReason == ToolStripDropDownCloseReason.ItemClicked) e.Cancel = true;
+      _keepMenuOpen = false;
+    };
+    ConnectorCatalog.Changed += OnConnectorCatalogChanged;
+    UpdateConnectorButton();
+
+    var top = new Panel { Dock = DockStyle.Top, Height = 26 };
+    top.Controls.Add(_status);
+    top.Controls.Add(_connectors);
     _spinnerTimer.Tick += (_, _) => { _spinnerFrame = (_spinnerFrame + 1) % SpinnerFrames.Length; RefreshStatus(); };
 
     _input = new TextBox { Dock = DockStyle.Fill };
@@ -128,7 +160,7 @@ internal sealed class ClaudePaletteControl : UserControl
     bottom.Controls.Add(buttons);
 
     Controls.Add(_log);
-    Controls.Add(_status);
+    Controls.Add(top);
     Controls.Add(bottom);
 
     AppendInfo("Ask Claude about the active drawing. Type below or use the CLAUDE command. Changes to the drawing need your approval.");
@@ -196,6 +228,100 @@ internal sealed class ClaudePaletteControl : UserControl
     var details = new List<string> { FormatSeconds(_turnClock.Elapsed) };
     if (_tokens > 0) details.Add($"↓ {FormatTokens(_tokens)} tokens");
     _status.Text = $"{SpinnerFrames[_spinnerFrame]} {verb}… ({string.Join(" · ", details)})";
+  }
+
+  // ---- Connectors menu -------------------------------------------------
+
+  private void UpdateConnectorButton()
+  {
+    int n = ConnectorCatalog.Enabled.Count;
+    _connectors.Text = n == 0 ? "Connectors ▾" : $"Connectors ({n}) ▾";
+  }
+
+  private void OnConnectorCatalogChanged() => UiThread.Post(() =>
+  {
+    if (IsDisposed) return;
+    UpdateConnectorButton();
+    if (_connectorMenu.Visible) RebuildConnectorMenu();
+  });
+
+  private void RebuildConnectorMenu()
+  {
+    var items = _connectorMenu.Items;
+    items.Clear();
+
+    if (!ConnectorCatalog.HasList)
+    {
+      if (!ConnectorCatalog.IsRefreshing) ConnectorCatalog.Refresh();
+      items.Add(Note(ConnectorCatalog.IsRefreshing
+        ? "Loading connectors… (can take a minute)"
+        : ConnectorCatalog.LastError ?? "No connectors found."));
+    }
+    else
+    {
+      var known = ConnectorCatalog.Known;
+      AddConnectorGroup("claude.ai connectors", known.Where(c => c.IsClaudeAi));
+      AddConnectorGroup("Local MCP servers", known.Where(c => !c.IsClaudeAi));
+    }
+
+    items.Add(new ToolStripSeparator());
+    items.Add(new ToolStripMenuItem("Turn all off") { Tag = MenuAction.DisableAll, Enabled = ConnectorCatalog.Enabled.Count > 0 });
+    items.Add(ConnectorCatalog.IsRefreshing
+      ? new ToolStripMenuItem("Refreshing…") { Enabled = false }
+      : new ToolStripMenuItem("Refresh list") { Tag = MenuAction.Refresh });
+    items.Add(Note("Changes apply to your next message.\nEach connector action asks for your approval."));
+  }
+
+  private void AddConnectorGroup(string title, IEnumerable<ConnectorInfo> connectors)
+  {
+    var list = connectors.ToList();
+    if (list.Count == 0) return;
+
+    if (_connectorMenu.Items.Count > 0) _connectorMenu.Items.Add(new ToolStripSeparator());
+    _connectorMenu.Items.Add(new ToolStripMenuItem(title) { Enabled = false, Font = new Font(Font, FontStyle.Bold) });
+
+    foreach (var c in list)
+    {
+      bool on = ConnectorCatalog.IsEnabled(c.Name);
+      string suffix = c.IsConnected ? "" : c.NeedsAuth ? "  (sign-in needed)" : "  (unavailable)";
+      _connectorMenu.Items.Add(new ToolStripMenuItem(c.DisplayName + suffix)
+      {
+        Tag = c,
+        Checked = on,
+        // Can always be turned off; only turned on when it can actually connect
+        Enabled = on || c.IsConnected,
+        ToolTipText = c.NeedsAuth
+          ? "Connect it in Claude Desktop or claude.ai, then click Refresh list."
+          : c.IsConnected ? c.Target : "Claude Code could not connect to this server.",
+      });
+    }
+  }
+
+  private static ToolStripMenuItem Note(string text) =>
+    new(text) { Enabled = false, Font = new Font("Segoe UI", 8f, FontStyle.Italic) };
+
+  private enum MenuAction { Refresh, DisableAll }
+
+  private void OnConnectorMenuItemClicked(object? sender, ToolStripItemClickedEventArgs e)
+  {
+    switch (e.ClickedItem?.Tag)
+    {
+      case ConnectorInfo c when e.ClickedItem is ToolStripMenuItem item:
+        item.Checked = !item.Checked;
+        ConnectorCatalog.SetEnabled(c.Name, item.Checked);
+        UpdateConnectorButton();
+        _keepMenuOpen = true;
+        break;
+      case MenuAction.DisableAll:
+        ConnectorCatalog.DisableAll();
+        UpdateConnectorButton();
+        break;
+      case MenuAction.Refresh:
+        ConnectorCatalog.Refresh();
+        _keepMenuOpen = true;
+        BeginInvoke((Action)RebuildConnectorMenu); // shows "Refreshing…" until the list comes back
+        break;
+    }
   }
 
   // ---- Thinking blocks -------------------------------------------------
@@ -312,7 +438,12 @@ internal sealed class ClaudePaletteControl : UserControl
 
   protected override void Dispose(bool disposing)
   {
-    if (disposing) _spinnerTimer.Dispose();
+    if (disposing)
+    {
+      ConnectorCatalog.Changed -= OnConnectorCatalogChanged;
+      _spinnerTimer.Dispose();
+      _connectorMenu.Dispose();
+    }
     base.Dispose(disposing);
   }
 

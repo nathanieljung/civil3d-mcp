@@ -24,7 +24,8 @@ internal static class ApprovalService
       return new { approved = false, reason = "Civil 3D could not show an approval dialog." };
     }
 
-    var shortName = toolName.Replace("mcp__civil3d__", "");
+    // e.g. "civil3d_execute", or "Microsoft 365: outlook_send_mail" for a connector tool
+    var shortName = ToolNames.Short(toolName);
     var description = input?["description"]?.ToString();
     var code = input?["code"]?.ToString();
 
