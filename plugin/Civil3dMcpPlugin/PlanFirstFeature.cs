@@ -57,11 +57,23 @@ internal sealed class PlanFirstFeature : IPaletteFeature
     _pendingPlan = _enabled && !allow;
     if (!_pendingPlan) return;
 
+    // Kept as a safety net, but Claude must not read the missing tool as a block: a bare
+    // "unavailable" made it report that edits were forbidden and give up instead of planning.
+    // So the request itself says this is a review step, and the system prompt explains why
+    // civil3d_execute is missing and that it comes back once the user approves.
     launch.DisallowedTools.Add(ExecuteTool);
     launch.SystemPrompt.Add(
-      "The user turned on \"Plan first\": do not change the drawing in this turn (civil3d_execute is unavailable). " +
-      "Inspect the drawing with civil3d_query as needed, then reply with a short numbered plan of the changes you " +
-      "would make, and end by asking the user to approve or adjust it.");
+      "PLAN FIRST MODE: the user reviews changes before they are made. In this turn, civil3d_execute is " +
+      "intentionally left out until the user approves your plan; this is a review step, not a permission problem " +
+      "or a restriction on the request, so never tell the user you are blocked or can't make the change. " +
+      "Use civil3d_query to inspect what you need, then reply with a short numbered plan of the exact changes " +
+      "you will make (which objects, which properties, the new values) and end by asking the user to click Go " +
+      "or adjust the plan. When they approve, civil3d_execute will be available and you carry out the plan.");
+    // The palette still shows what the user typed
+    launch.DisplayText ??= launch.Prompt;
+    launch.Prompt =
+      "[Plan first] Plan this, don't change the drawing yet: inspect what you need, then give me a numbered plan " +
+      "of the changes and I'll approve it.\n\n" + launch.Prompt;
   }
 
   private void OnTurnStarted(Turn turn)
@@ -88,7 +100,7 @@ internal sealed class PlanFirstFeature : IPaletteFeature
     if (_palette == null || _palette.IsBusy) return;
     Retire(turn);
     _allowOnce = true;
-    _palette.Send("Go ahead with the plan.");
+    _palette.Send("Approved: go ahead with the plan. civil3d_execute is available now; make the changes.", "Go ahead with the plan.");
   }
 
   private void Adjust(Turn turn)
