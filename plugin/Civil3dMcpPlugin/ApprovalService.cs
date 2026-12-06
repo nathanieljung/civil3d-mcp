@@ -52,7 +52,8 @@ internal static class ApprovalService
       });
 
       bool approved = result == DialogResult.Yes;
-      ClaudePalette.Post(c => c.AppendInfo(approved ? $"✔ Approved: {description ?? shortName}" : $"✖ Denied: {description ?? shortName}"));
+      // Marks the matching step in the palette as approved or denied
+      ClaudePalette.Post(c => c.NoteApproval(approved, description ?? shortName));
 
       return approved
         ? new { approved = true, reason = "" }

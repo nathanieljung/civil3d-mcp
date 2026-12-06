@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Drawing;
+using System.Text;
 using System.Windows.Forms;
 using Autodesk.AutoCAD.Windows;
 
@@ -57,12 +58,8 @@ internal sealed class ClaudePaletteControl : UserControl
   private readonly ContextMenuStrip _connectorMenu = new() { ShowItemToolTips = true };
   private bool _keepMenuOpen;
 
-  private static readonly Color UserColor = Color.FromArgb(0x1F, 0x4E, 0x8C);
   private static readonly Color ToolColor = Color.FromArgb(0x6B, 0x6B, 0x6B);
-  private static readonly Color ThinkingColor = Color.FromArgb(0x8A, 0x8A, 0x8A);
   private static readonly Color SpinnerColor = Color.FromArgb(0xD9, 0x77, 0x57);
-  private static readonly Color InfoColor = Color.FromArgb(0x2E, 0x7D, 0x32);
-  private static readonly Color ErrorColor = Color.FromArgb(0xC6, 0x28, 0x28);
 
   // Spinner like Claude Code's: a star that grows and shrinks, plus a verb, elapsed time and tokens
   private static readonly string[] SpinnerFrames = { "·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢" };
@@ -79,15 +76,8 @@ internal sealed class ClaudePaletteControl : UserControl
   private string? _activity;
   private int _tokens;
 
-  // Live thinking block: header position (rewritten to "Thought for Ns" when it ends)
-  private readonly Stopwatch _thinkingClock = new();
-  private int _thinkingHeaderStart = -1;
-  private int _thinkingHeaderLength;
-  private bool _thinkingHasText;
-
-  // Live text block: hold back whitespace so blocks don't start or end with blank lines
-  private bool _textStarted;
-  private string _pendingWhitespace = "";
+  // Turns, collapsible work lines and the recap (see ConversationLog)
+  private readonly ConversationLog _conversation;
 
   public ClaudePaletteControl()
   {
@@ -102,6 +92,30 @@ internal sealed class ClaudePaletteControl : UserControl
       DetectUrls = true,
       HideSelection = false,
     };
+
+    _conversation = new ConversationLog(_log);
+
+    // Click a work line ("▸ Read the drawing (4)") to list its steps
+    _log.MouseUp += (_, e) =>
+    {
+      if (e.Button != MouseButtons.Left || _log.SelectionLength > 0) return;
+      _conversation.ToggleAt(e.Location);
+    };
+    _log.MouseMove += (_, e) =>
+      _log.Cursor = _conversation.IsOverToggle(e.Location) ? Cursors.Hand : Cursors.IBeam;
+
+    var logMenu = new ContextMenuStrip();
+    var expandAll = new ToolStripMenuItem("Expand all steps", null, (_, _) => _conversation.SetAll(expanded: true));
+    var collapseAll = new ToolStripMenuItem("Collapse all steps", null, (_, _) => _conversation.SetAll(expanded: false));
+    var copy = new ToolStripMenuItem("Copy", null, (_, _) => _log.Copy());
+    logMenu.Items.AddRange(new ToolStripItem[] { expandAll, collapseAll, new ToolStripSeparator(), copy });
+    logMenu.Opening += (_, _) =>
+    {
+      expandAll.Enabled = _conversation.AnyCollapsed;
+      collapseAll.Enabled = _conversation.AnyExpanded;
+      copy.Enabled = _log.SelectionLength > 0;
+    };
+    _log.ContextMenuStrip = logMenu;
 
     _status = new Label { Dock = DockStyle.Fill, Padding = new Padding(4, 5, 4, 0), ForeColor = ToolColor, Text = "Ready", AutoEllipsis = true };
 
@@ -192,9 +206,8 @@ internal sealed class ClaudePaletteControl : UserControl
     }
     else
     {
-      // Close any block a stopped or failed turn left open
-      EndThinking();
-      EndText();
+      // The turn is over: draw it with its recap and footer
+      _conversation.EndTurn();
       _spinnerTimer.Stop();
       _turnClock.Stop();
       _status.ForeColor = ToolColor;
@@ -224,7 +237,7 @@ internal sealed class ClaudePaletteControl : UserControl
       return;
     }
 
-    string verb = _thinkingHeaderStart >= 0 ? "Thinking" : _activity ?? _turnVerb;
+    string verb = _conversation.IsThinking ? "Thinking" : _activity ?? _turnVerb;
     var details = new List<string> { FormatSeconds(_turnClock.Elapsed) };
     if (_tokens > 0) details.Add($"↓ {FormatTokens(_tokens)} tokens");
     _status.Text = $"{SpinnerFrames[_spinnerFrame]} {verb}… ({string.Join(" · ", details)})";
@@ -324,115 +337,43 @@ internal sealed class ClaudePaletteControl : UserControl
     }
   }
 
-  // ---- Thinking blocks -------------------------------------------------
+  // ---- Conversation (drawn by ConversationLog) ---------------------------
 
-  /// <summary>Start a thinking block: a "✻ Thinking…" header, rewritten when the block ends.</summary>
-  public void BeginThinking()
-  {
-    EndThinking();
-    EndText();
-    _thinkingHeaderStart = _log.TextLength;
-    const string header = "✻ Thinking…";
-    _thinkingHeaderLength = header.Length;
-    _thinkingHasText = false;
-    _thinkingClock.Restart();
-    Append(header, ThinkingColor, italic: true);
-    RefreshStatus();
-  }
+  public void AppendUser(string text) => _conversation.BeginTurn(text);
+  public void AppendAssistant(string text) => _conversation.AppendAssistant(text);
+  public void AppendInfo(string text) => _conversation.AppendInfo(text);
+  public void AppendError(string text) => _conversation.AppendError(text);
 
-  /// <summary>Stream thinking text (only sent by models that return thinking summaries).</summary>
-  public void AppendThinking(string delta)
-  {
-    if (_thinkingHeaderStart < 0) BeginThinking();
-    if (string.IsNullOrEmpty(delta)) return;
-    if (!_thinkingHasText)
-    {
-      delta = delta.TrimStart();
-      if (delta.Length == 0) return;
-      _thinkingHasText = true;
-      delta = "\n" + delta;
-    }
-    // Indent continuation lines so the thinking reads as one quoted block
-    Append(delta.Replace("\r\n", "\n").Replace("\n", "\n    "), ThinkingColor, italic: true);
-  }
+  /// <summary>A tool call, filed under its work line ("Read the drawing", "Used Microsoft 365"…).</summary>
+  public void AppendToolCall(string toolName, string summary) => _conversation.AppendToolCall(toolName, summary);
 
-  /// <summary>Finish the thinking block: header becomes "∴ Thought for Ns".</summary>
-  public void EndThinking()
-  {
-    if (_thinkingHeaderStart < 0) return;
-    _thinkingClock.Stop();
+  /// <summary>A failed tool call: marks the latest step as failed.</summary>
+  public void AppendToolError(string message) => _conversation.AppendToolError(message);
 
-    var header = $"∴ Thought for {FormatSeconds(_thinkingClock.Elapsed)}";
-    if (_thinkingHeaderStart + _thinkingHeaderLength <= _log.TextLength)
-    {
-      _log.Select(_thinkingHeaderStart, _thinkingHeaderLength);
-      _log.SelectionColor = ThinkingColor;
-      _log.SelectionFont = new Font(_log.Font, FontStyle.Italic);
-      _log.SelectedText = header;
-    }
-    _thinkingHeaderStart = -1;
-    Append("\n", ThinkingColor);
-    RefreshStatus();
-  }
+  /// <summary>The user's answer in the approval dialog.</summary>
+  public void NoteApproval(bool approved, string what) => _conversation.NoteApproval(approved, what);
 
-  // ---- Streamed assistant text -----------------------------------------
+  /// <summary>A quiet line at the end of the turn, e.g. "done in 4.2s".</summary>
+  public void AppendFooter(string text) => _conversation.AppendFooter(text);
 
-  public void AppendTextDelta(string delta)
-  {
-    if (_thinkingHeaderStart >= 0) EndThinking();
-    if (string.IsNullOrEmpty(delta)) return;
-    delta = delta.Replace("\r\n", "\n");
+  public void BeginThinking() { _conversation.BeginThinking(); RefreshStatus(); }
+  public void AppendThinking(string delta) => _conversation.AppendThinking(delta);
+  public void EndThinking() { _conversation.EndThinking(); RefreshStatus(); }
 
-    if (!_textStarted)
-    {
-      delta = delta.TrimStart();
-      if (delta.Length == 0) return;
-      _textStarted = true;
-    }
-
-    // Hold trailing whitespace until more text arrives
-    var trimmed = delta.TrimEnd();
-    if (trimmed.Length == 0)
-    {
-      _pendingWhitespace += delta;
-      return;
-    }
-    Append(_pendingWhitespace + trimmed, ForeColor);
-    _pendingWhitespace = delta[trimmed.Length..];
-  }
-
-  public void EndText()
-  {
-    if (!_textStarted) return;
-    _textStarted = false;
-    _pendingWhitespace = "";
-    Append("\n", ForeColor);
-  }
-
-  // ---- Whole entries ---------------------------------------------------
-
-  public void AppendUser(string text) { CloseBlocks(); Append("\nYou: " + text + "\n", UserColor, bold: true); }
-  public void AppendAssistant(string text) { CloseBlocks(); Append(text + "\n", ForeColor); }
-  public void AppendTool(string text) { CloseBlocks(); Append("  " + text + "\n", ToolColor, italic: true); }
-  public void AppendInfo(string text) { CloseBlocks(); Append(text + "\n", InfoColor); }
-  public void AppendError(string text) { CloseBlocks(); Append(text + "\n", ErrorColor); }
-
-  /// <summary>Show a complete (non-streamed) thinking block.</summary>
+  /// <summary>A complete (non-streamed) thinking block.</summary>
   public void AppendThinkingBlock(string text)
   {
-    BeginThinking();
-    AppendThinking(text);
-    EndThinking();
+    _conversation.BeginThinking();
+    _conversation.AppendThinking(text);
+    _conversation.EndThinking();
   }
 
-  private void CloseBlocks()
-  {
-    EndThinking();
-    EndText();
-  }
+  public void AppendTextDelta(string delta) { _conversation.AppendTextDelta(delta); RefreshStatus(); }
 
-  private static string FormatSeconds(TimeSpan t) =>
-    t.TotalSeconds < 60 ? $"{Math.Max(1, (int)Math.Round(t.TotalSeconds))}s" : $"{(int)t.TotalMinutes}m {t.Seconds}s";
+  /// <summary>End of a streamed text block. Nothing to do: the turn decides at the end what is recap.</summary>
+  public void EndText() { }
+
+  private static string FormatSeconds(TimeSpan t) => ConversationLog.FormatSeconds(t);
 
   private static string FormatTokens(int n) => n < 1000 ? n.ToString() : $"{n / 1000.0:0.0}k";
 
@@ -445,17 +386,5 @@ internal sealed class ClaudePaletteControl : UserControl
       _connectorMenu.Dispose();
     }
     base.Dispose(disposing);
-  }
-
-  private void Append(string text, Color color, bool bold = false, bool italic = false)
-  {
-    var style = (bold ? FontStyle.Bold : FontStyle.Regular) | (italic ? FontStyle.Italic : FontStyle.Regular);
-    _log.SelectionStart = _log.TextLength;
-    _log.SelectionLength = 0;
-    _log.SelectionColor = color;
-    _log.SelectionFont = new Font(_log.Font, style);
-    _log.SelectedText = text.Replace("\r\n", "\n");
-    _log.SelectionColor = _log.ForeColor;
-    _log.ScrollToCaret();
   }
 }

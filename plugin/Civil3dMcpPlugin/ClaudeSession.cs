@@ -247,8 +247,9 @@ internal static class ClaudeSession
               if (!string.IsNullOrEmpty(text)) ClaudePalette.Post(c => c.AppendAssistant(text));
               break;
             case "tool_use":
-              var summary = DescribeToolUse(item["name"]?.ToString() ?? "tool", item["input"] as JsonObject);
-              ClaudePalette.Post(c => c.AppendTool(summary));
+              var toolName = item["name"]?.ToString() ?? "tool";
+              var summary = DescribeToolUse(toolName, item["input"] as JsonObject);
+              ClaudePalette.Post(c => c.AppendToolCall(toolName, summary));
               break;
           }
         }
@@ -262,7 +263,7 @@ internal static class ClaudeSession
           if (item["type"]?.ToString() == "tool_result" && item["is_error"]?.GetValue<bool>() == true)
           {
             var msg = Tail(ExtractText(item["content"]), 400);
-            ClaudePalette.Post(c => c.AppendError("  Tool error: " + msg));
+            ClaudePalette.Post(c => c.AppendToolError(msg));
           }
         }
         return false;
@@ -280,7 +281,7 @@ internal static class ClaudeSession
         }
         else if (evt["duration_ms"]?.GetValue<double>() is double ms)
         {
-          ClaudePalette.Post(c => c.AppendTool($"done in {ms / 1000:0.0}s"));
+          ClaudePalette.Post(c => c.AppendFooter($"done in {ms / 1000:0.0}s"));
         }
         return true;
       }
@@ -369,7 +370,7 @@ internal static class ClaudeSession
             var name = block.ToolName ?? "tool";
             var summary = DescribeToolUse(name, input);
             var running = $"Running {ShortToolName(name)}";
-            ClaudePalette.Post(c => { c.AppendTool(summary); c.SetActivity(running); });
+            ClaudePalette.Post(c => { c.AppendToolCall(name, summary); c.SetActivity(running); });
             break;
         }
         break;
