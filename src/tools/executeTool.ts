@@ -32,7 +32,8 @@ export function registerExecuteTool(server: McpServer) {
           "Example: var id = TinSurface.Create(Database, \"MySurface\"); return new { success = true };"
       ),
       description: z.string().optional().describe(
-        "Brief description of what this code does (for logging/audit trail)."
+        "Short title for this change, shown to the user as the step name and in the approval " +
+          "dialog (e.g. \"Add volume label\"). Always provide one."
       ),
     },
     {

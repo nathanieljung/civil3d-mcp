@@ -181,6 +181,12 @@ public static class PluginRuntime
 
   // ── JSON-RPC serialization ──
 
+  /// <summary>A script result as JSON, serialized the same way RPC responses are (used by the step viewer's Re-run).</summary>
+  internal static string ToJson(object? value) =>
+    value == null ? "null" : JsonSerializer.SerializeToNode(value, JsonSerializerOptions)?.ToJsonString(IndentedJson) ?? "null";
+
+  private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
+
   private static string SerializeResult(JsonNode? id, object? result)
   {
     var response = new JsonObject

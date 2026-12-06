@@ -95,22 +95,27 @@ internal sealed class ClaudePaletteControl : UserControl
 
     _conversation = new ConversationLog(_log);
 
-    // Click a work line ("▸ Read the drawing (4)") to list its steps
+    // Click a work line ("▸ Read the drawing (4)") to list its steps, or a step to open its code
     _log.MouseUp += (_, e) =>
     {
       if (e.Button != MouseButtons.Left || _log.SelectionLength > 0) return;
-      _conversation.ToggleAt(e.Location);
+      _conversation.ClickAt(e.Location);
     };
     _log.MouseMove += (_, e) =>
-      _log.Cursor = _conversation.IsOverToggle(e.Location) ? Cursors.Hand : Cursors.IBeam;
+      _log.Cursor = _conversation.IsOverClickable(e.Location) ? Cursors.Hand : Cursors.IBeam;
+
+    _conversation.StepClicked += (turn, step) => StepViewer.ShowStep(_conversation, turn, step);
+    _conversation.StepsChanged += turn => StepViewer.TurnChanged(turn);
 
     var logMenu = new ContextMenuStrip();
+    var viewer = new ToolStripMenuItem("Open step viewer", null, (_, _) => StepViewer.ShowStep(_conversation, null, null));
     var expandAll = new ToolStripMenuItem("Expand all steps", null, (_, _) => _conversation.SetAll(expanded: true));
     var collapseAll = new ToolStripMenuItem("Collapse all steps", null, (_, _) => _conversation.SetAll(expanded: false));
     var copy = new ToolStripMenuItem("Copy", null, (_, _) => _log.Copy());
-    logMenu.Items.AddRange(new ToolStripItem[] { expandAll, collapseAll, new ToolStripSeparator(), copy });
+    logMenu.Items.AddRange(new ToolStripItem[] { viewer, new ToolStripSeparator(), expandAll, collapseAll, new ToolStripSeparator(), copy });
     logMenu.Opening += (_, _) =>
     {
+      viewer.Enabled = _conversation.Turns.Any(t => t.ToolSteps.Any());
       expandAll.Enabled = _conversation.AnyCollapsed;
       collapseAll.Enabled = _conversation.AnyExpanded;
       copy.Enabled = _log.SelectionLength > 0;
@@ -345,10 +350,12 @@ internal sealed class ClaudePaletteControl : UserControl
   public void AppendError(string text) => _conversation.AppendError(text);
 
   /// <summary>A tool call, filed under its work line ("Read the drawing", "Used Microsoft 365"…).</summary>
-  public void AppendToolCall(string toolName, string summary) => _conversation.AppendToolCall(toolName, summary);
+  public void AppendToolCall(string toolName, string summary, string? toolUseId = null, System.Text.Json.Nodes.JsonObject? input = null) =>
+    _conversation.AppendToolCall(toolName, summary, toolUseId, input);
 
-  /// <summary>A failed tool call: marks the latest step as failed.</summary>
-  public void AppendToolError(string message) => _conversation.AppendToolError(message);
+  /// <summary>What a tool call returned (or its error), matched to the step by id.</summary>
+  public void AppendToolResult(string? toolUseId, string result, bool isError) =>
+    _conversation.AppendToolResult(toolUseId, result, isError);
 
   /// <summary>The user's answer in the approval dialog.</summary>
   public void NoteApproval(bool approved, string what) => _conversation.NoteApproval(approved, what);

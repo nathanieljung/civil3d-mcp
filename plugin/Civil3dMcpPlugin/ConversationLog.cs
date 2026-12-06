@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Windows.Forms;
 
 namespace Civil3DMcpPlugin;
@@ -17,21 +18,24 @@ namespace Civil3DMcpPlugin;
 ///   The recap: the last thing Claude wrote.
 ///   done in 31.0s
 ///
-/// The work lines are collapsed; click one to list its steps. While the turn runs,
-/// the lines update in place and Claude's text streams in below them. Text that is
-/// followed by more work moves into "Progress notes", so what remains at the end is
-/// the recap. Turns are kept as data and re-drawn when their structure changes.
+/// The work lines are collapsed; click one to list its steps, and click a step's
+/// ‹code› link to open it in the step viewer. While the turn runs, the lines update
+/// in place and Claude's text streams in below them. Text that is followed by more
+/// work moves into "Progress notes", so what remains at the end is the recap.
+/// Turns are kept as data and re-drawn when their structure changes.
 /// </summary>
 internal sealed class ConversationLog
 {
   private static readonly Color UserColor = Color.FromArgb(0x1F, 0x4E, 0x8C);
   private static readonly Color WorkColor = Color.FromArgb(0x6B, 0x6B, 0x6B);
   private static readonly Color DetailColor = Color.FromArgb(0x8A, 0x8A, 0x8A);
+  private static readonly Color LinkColor = Color.FromArgb(0x1F, 0x6F, 0xB5);
   private static readonly Color InfoColor = Color.FromArgb(0x2E, 0x7D, 0x32);
   private static readonly Color ErrorColor = Color.FromArgb(0xC6, 0x28, 0x28);
 
   private const string ThinkingKey = "∴thinking";
   private const string NotesKey = "∴notes";
+  private const string CodeLink = "‹code›";
 
   private readonly RichTextBox _box;
   private readonly List<Turn> _turns = new();
@@ -42,12 +46,21 @@ internal sealed class ConversationLog
     _box = box;
   }
 
+  /// <summary>Raised when a turn's tool steps change (a call starts, finishes or is approved).</summary>
+  public event Action<Turn>? StepsChanged;
+
+  /// <summary>Raised when the user clicks a step's ‹code› link.</summary>
+  public event Action<Turn, ToolStep>? StepClicked;
+
   public bool IsThinking => _live?.ThinkingClock.IsRunning == true;
+
+  public IReadOnlyList<Turn> Turns => _turns;
 
   // ---- Model -------------------------------------------------------------
 
-  private sealed class Turn
+  internal sealed class Turn
   {
+    public int Number;                // 1-based, for "Turn 3" in the step viewer
     public int Start;                 // position of the turn's first character in the log
     public int Length;                // characters the turn currently occupies
     public required string Prompt;
@@ -60,9 +73,14 @@ internal sealed class ConversationLog
 
     public readonly Stopwatch ThinkingClock = new();
     public readonly StringBuilder ThinkingText = new();
+
+    /// <summary>Tool calls in the order they happened (groups hold them by kind).</summary>
+    public IEnumerable<ToolStep> ToolSteps =>
+      Groups.Where(g => g.Key is not (ThinkingKey or NotesKey))
+            .SelectMany(g => g.Steps).OfType<ToolStep>().OrderBy(s => s.Order);
   }
 
-  private sealed class Group
+  internal sealed class Group
   {
     public required string Key;
     public required string Label;
@@ -73,12 +91,31 @@ internal sealed class ConversationLog
     public bool CanExpand => Steps.Count > 0;
   }
 
-  private sealed class Step
+  internal class Step
   {
     private static int _next;
     public readonly int Order = Interlocked.Increment(ref _next);   // when it happened, across groups
     public required string Text;
-    public string? Detail;            // "approved", "denied", "error: …"
+    public int LineOffset = -1;       // where the step was drawn (when expanded), relative to the turn start
+    public int LineLength;
+  }
+
+  /// <summary>One tool call: what was asked, what came back and how long it took.</summary>
+  internal sealed class ToolStep : Step
+  {
+    public required string ToolName;
+    public string? ToolUseId;
+    public JsonObject? Input;
+    public string? Result;
+    public bool IsError;
+    public bool? Approved;            // null when no approval was needed
+    public readonly Stopwatch Clock = Stopwatch.StartNew();
+    public bool Done => Result != null;
+    public bool Pending => !Done && Clock.IsRunning;   // false once the turn ended without a result
+
+    public string ShortName => ToolNames.Short(ToolName);
+    public string? Code => Input?["code"]?.ToString();
+    public bool IsCivil3dCode => ShortName is "civil3d_query" or "civil3d_execute" && Code != null;
   }
 
   // ---- Plain entries (outside a turn) --------------------------------------
@@ -107,10 +144,11 @@ internal sealed class ConversationLog
   public void BeginTurn(string prompt)
   {
     if (_live != null) EndTurn();
-    var turn = new Turn { Prompt = prompt, Start = _box.TextLength };
+    var turn = new Turn { Prompt = prompt, Start = _box.TextLength, Number = _turns.Count + 1 };
     _turns.Add(turn);
     _live = turn;
     Render(turn);
+    StepsChanged?.Invoke(turn);
   }
 
   public void EndTurn()
@@ -118,9 +156,12 @@ internal sealed class ConversationLog
     var turn = _live;
     if (turn == null) return;
     EndThinking();
+    // Calls that never got a result (stopped turn, tools Claude Code ran internally) stop timing
+    foreach (var step in turn.ToolSteps.Where(s => !s.Done)) step.Clock.Stop();
     turn.Live = false;
     _live = null;
     Render(turn);
+    StepsChanged?.Invoke(turn);
   }
 
   // ---- Thinking --------------------------------------------------------------
@@ -190,7 +231,7 @@ internal sealed class ConversationLog
 
   // ---- Tools -----------------------------------------------------------------
 
-  public void AppendToolCall(string toolName, string summary)
+  public void AppendToolCall(string toolName, string summary, string? toolUseId = null, JsonObject? input = null)
   {
     var turn = EnsureLive();
     if (turn.ThinkingClock.IsRunning) EndThinking();
@@ -211,17 +252,25 @@ internal sealed class ConversationLog
     var text = summary.StartsWith(prefix, StringComparison.Ordinal) ? summary[prefix.Length..].TrimStart(':', ' ') : summary;
     if (text.Length == 0) text = shortName.Contains(": ") ? shortName[(shortName.IndexOf(": ") + 2)..] : shortName;
 
-    GetGroup(turn, key, label).Steps.Add(new Step { Text = text });
+    GetGroup(turn, key, label).Steps.Add(new ToolStep { Text = text, ToolName = toolName, ToolUseId = toolUseId, Input = input });
     Render(turn);
+    StepsChanged?.Invoke(turn);
   }
 
-  public void AppendToolError(string message)
+  /// <summary>What a tool call returned. Matched to its step by tool_use id.</summary>
+  public void AppendToolResult(string? toolUseId, string result, bool isError)
   {
-    var turn = _live;
-    var step = turn == null ? null : LastToolStep(turn);
-    if (step == null) { AppendError("Tool error: " + message); return; }
-    step.Detail = "error: " + message;
-    Render(turn!);
+    var (turn, step) = FindStep(toolUseId);
+    if (turn == null || step == null)
+    {
+      if (isError) AppendError("Tool error: " + FirstLine(result));
+      return;
+    }
+    step.Clock.Stop();
+    step.Result = result;
+    step.IsError = isError;
+    Render(turn, keepView: !turn.Live);
+    StepsChanged?.Invoke(turn);
   }
 
   /// <summary>Record the user's answer in the approval dialog against the matching step.</summary>
@@ -230,26 +279,49 @@ internal sealed class ConversationLog
     var turn = _live;
     if (turn == null) { AppendInfo((approved ? "✔ Approved: " : "✖ Denied: ") + what); return; }
 
-    var step = ToolSteps(turn).LastOrDefault(s => s.Detail == null && s.Text == what)
-               ?? LastToolStep(turn);
+    var waiting = turn.ToolSteps.Where(s => s.Approved == null && !s.Done).ToList();
+    var step = waiting.LastOrDefault(s => s.Text == what) ?? waiting.LastOrDefault();
     if (step == null) return;
-    step.Detail = approved ? "approved" : "denied";
+    step.Approved = approved;
     Render(turn);
+    StepsChanged?.Invoke(turn);
   }
 
-  // ---- Expand / collapse -----------------------------------------------------
-
-  /// <summary>Toggle the work line under the mouse. Returns false if there isn't one.</summary>
-  public bool ToggleAt(Point location)
+  private (Turn? Turn, ToolStep? Step) FindStep(string? toolUseId)
   {
-    var hit = HitTest(location);
-    if (hit == null) return false;
-    hit.Value.Group.Expanded = !hit.Value.Group.Expanded;
-    Render(hit.Value.Turn, keepView: true);
-    return true;
+    // Newest turns first: results almost always belong to the live turn
+    for (int i = _turns.Count - 1; i >= 0; i--)
+    {
+      var turn = _turns[i];
+      var step = toolUseId != null
+        ? turn.ToolSteps.FirstOrDefault(s => s.ToolUseId == toolUseId)
+        : turn.ToolSteps.LastOrDefault(s => !s.Done);
+      if (step != null) return (turn, step);
+      if (toolUseId == null) break;
+    }
+    return (null, null);
   }
 
-  public bool IsOverToggle(Point location) => HitTest(location) != null;
+  // ---- Clicks: expand / collapse, open a step ------------------------------------
+
+  /// <summary>Handle a click: toggle a work line or open a step. Returns false if nothing was hit.</summary>
+  public bool ClickAt(Point location)
+  {
+    switch (HitTest(location))
+    {
+      case (Turn turn, Group group, null):
+        group.Expanded = !group.Expanded;
+        Render(turn, keepView: true);
+        return true;
+      case (Turn turn, _, ToolStep step):
+        StepClicked?.Invoke(turn, step);
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  public bool IsOverClickable(Point location) => HitTest(location) != null;
 
   public bool AnyCollapsed => _turns.Any(t => t.Groups.Any(g => g.CanExpand && !g.Expanded));
   public bool AnyExpanded => _turns.Any(t => t.Groups.Any(g => g.Expanded));
@@ -265,7 +337,7 @@ internal sealed class ConversationLog
     }
   }
 
-  private (Turn Turn, Group Group)? HitTest(Point location)
+  private (Turn Turn, Group Group, ToolStep? Step)? HitTest(Point location)
   {
     if (_turns.Count == 0) return null;
     int index = _box.GetCharIndexFromPosition(location);
@@ -281,7 +353,14 @@ internal sealed class ConversationLog
       foreach (var group in turn.Groups)
       {
         int start = turn.Start + group.HeaderOffset;
-        if (group.CanExpand && index >= start && index <= start + group.HeaderLength) return (turn, group);
+        if (group.CanExpand && index >= start && index <= start + group.HeaderLength) return (turn, group, null);
+        if (!group.Expanded) continue;
+
+        foreach (var step in group.Steps.OfType<ToolStep>())
+        {
+          int lineStart = turn.Start + step.LineOffset;
+          if (step.LineOffset >= 0 && index >= lineStart && index < lineStart + step.LineLength) return (turn, group, step);
+        }
       }
     }
     return null;
@@ -309,12 +388,6 @@ internal sealed class ConversationLog
     return group;
   }
 
-  /// <summary>Tool steps in the order they happened (groups hold them by kind).</summary>
-  private static IEnumerable<Step> ToolSteps(Turn turn) =>
-    turn.Groups.Where(g => g.Key is not (ThinkingKey or NotesKey)).SelectMany(g => g.Steps).OrderBy(s => s.Order);
-
-  private static Step? LastToolStep(Turn turn) => ToolSteps(turn).LastOrDefault();
-
   /// <summary>Text followed by more work isn't the recap: file it under "Progress notes".</summary>
   private static void MoveTextToNotes(Turn turn)
   {
@@ -322,6 +395,31 @@ internal sealed class ConversationLog
     turn.Text.Clear();
     if (text.Length > 0) GetGroup(turn, NotesKey, "Progress notes").Steps.Add(new Step { Text = text });
   }
+
+  internal static string FirstLine(string text, int max = 90)
+  {
+    var line = text.Trim().Split('\n')[0].Trim();
+    return line.Length <= max ? line : line[..max] + "…";
+  }
+
+  /// <summary>
+  /// The informative line of an error: for "C# compilation failed:\n(1,8): error CS0103: …"
+  /// that's "CS0103: …", not the generic first line.
+  /// </summary>
+  internal static string ErrorSummary(string error, int max = 90)
+  {
+    var lines = error.Replace("\r\n", "\n").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+    var line = lines.FirstOrDefault(l => l.Contains("error CS", StringComparison.Ordinal))
+               ?? lines.FirstOrDefault(l => !l.EndsWith(':'))
+               ?? lines.FirstOrDefault()
+               ?? "";
+    int cs = line.IndexOf("error CS", StringComparison.Ordinal);
+    if (cs >= 0) line = line[(cs + "error ".Length)..];
+    return line.Length <= max ? line : line[..max] + "…";
+  }
+
+  internal static string FormatDuration(TimeSpan t) =>
+    t.TotalSeconds < 10 ? $"{t.TotalSeconds:0.0}s" : FormatSeconds(t);
 
   private string HeaderText(Turn turn, Group group)
   {
@@ -335,21 +433,35 @@ internal sealed class ConversationLog
     }
 
     var text = $"{arrow}{group.Label} ({group.Steps.Count})";
-    int denied = group.Steps.Count(s => s.Detail == "denied");
-    int errors = group.Steps.Count(s => s.Detail?.StartsWith("error") == true);
+    var tools = group.Steps.OfType<ToolStep>().ToList();
+    int denied = tools.Count(s => s.Approved == false);
+    int errors = tools.Count(s => s.IsError && s.Approved != false);
     if (denied > 0) text += $" · {denied} denied";
     if (errors > 0) text += $" · {errors} failed";
     return text;
   }
 
+  /// <summary>"0.4s", "approved, 2.1s", "denied", "error: CS0103 …", "running…"</summary>
+  internal static string StepStatus(ToolStep step, bool live)
+  {
+    var parts = new List<string>();
+    if (step.Approved == true) parts.Add("approved");
+    if (step.Approved == false) parts.Add("denied");
+    else if (step.IsError) parts.Add("error: " + ErrorSummary(step.Result ?? "", 60));
+    if (step.Done && step.Approved != false) parts.Add(FormatDuration(step.Clock.Elapsed));
+    if (!step.Done && live && step.Approved != false) parts.Add("running…");
+    return string.Join(", ", parts);
+  }
+
   // ---- Drawing ---------------------------------------------------------------
 
-  private readonly record struct Run(string Text, Color Color, bool Bold = false, bool Italic = false);
+  private readonly record struct Run(string Text, Color Color, bool Bold = false, bool Italic = false, bool Underline = false);
 
   private List<Run> BuildRuns(Turn turn)
   {
     var runs = new List<Run> { new(turn.Prompt.Length > 0 ? "\nYou: " + turn.Prompt + "\n" : "\n", UserColor, Bold: true) };
     int offset = runs[0].Text.Length;
+    void Add(Run run) { runs.Add(run); offset += run.Text.Length; }
 
     // Work lines in the order they first happened, with progress notes last, just above the recap
     foreach (var group in turn.Groups.OrderBy(g => g.Key == NotesKey ? 1 : 0))
@@ -357,34 +469,42 @@ internal sealed class ConversationLog
       var header = HeaderText(turn, group);
       group.HeaderOffset = offset;
       group.HeaderLength = header.Length;
-      runs.Add(new Run(header + "\n", WorkColor, Italic: true));
-      offset += header.Length + 1;
+      Add(new Run(header + "\n", WorkColor, Italic: true));
 
+      foreach (var step in group.Steps) step.LineOffset = -1;
       if (!group.Expanded) continue;
+
       foreach (var step in group.Steps)
       {
-        var line = "    • " + step.Text.Replace("\n", "\n      ") + (step.Detail != null ? $"  ({step.Detail})" : "") + "\n";
-        runs.Add(new Run(line, step.Detail is "denied" || step.Detail?.StartsWith("error") == true ? ErrorColor : DetailColor));
-        offset += line.Length;
+        int lineStart = offset;
+        if (step is ToolStep tool)
+        {
+          bool bad = tool.Approved == false || tool.IsError;
+          Add(new Run("    • " + tool.Text, bad ? ErrorColor : DetailColor));
+          var status = StepStatus(tool, turn.Live);
+          if (status.Length > 0) Add(new Run($"  ({status})", bad ? ErrorColor : DetailColor));
+          Add(new Run("  ", DetailColor));
+          Add(new Run(CodeLink, LinkColor, Underline: true));
+          tool.LineOffset = lineStart;
+          tool.LineLength = offset - lineStart;
+          Add(new Run("\n", DetailColor));
+        }
+        else
+        {
+          Add(new Run("    • " + step.Text.Replace("\n", "\n      ") + "\n", DetailColor));
+        }
       }
     }
 
-    foreach (var error in turn.Errors)
-    {
-      runs.Add(new Run(error + "\n", ErrorColor));
-      offset += error.Length + 1;
-    }
+    foreach (var error in turn.Errors) Add(new Run(error + "\n", ErrorColor));
 
     // The recap goes last while the turn is live, so streamed text can be appended at the end
     turn.TextShown = turn.Text.ToString().Trim();
-    if (turn.TextShown.Length > 0)
-    {
-      runs.Add(new Run(turn.TextShown + (turn.Live ? "" : "\n"), _box.ForeColor));
-    }
+    if (turn.TextShown.Length > 0) Add(new Run(turn.TextShown + (turn.Live ? "" : "\n"), _box.ForeColor));
 
     if (!turn.Live)
     {
-      foreach (var (text, color) in turn.Footer) runs.Add(new Run(text + "\n", color, Italic: color == DetailColor));
+      foreach (var (text, color) in turn.Footer) Add(new Run(text + "\n", color, Italic: color == DetailColor));
     }
     return runs;
   }
@@ -462,7 +582,8 @@ internal sealed class ConversationLog
     {
       _box.Select(position, 0);
       _box.SelectionColor = run.Color;
-      _box.SelectionFont = new Font(_box.Font, (run.Bold ? FontStyle.Bold : 0) | (run.Italic ? FontStyle.Italic : 0));
+      _box.SelectionFont = new Font(_box.Font,
+        (run.Bold ? FontStyle.Bold : 0) | (run.Italic ? FontStyle.Italic : 0) | (run.Underline ? FontStyle.Underline : 0));
       _box.SelectedText = run.Text;
       position += run.Text.Length;
     }

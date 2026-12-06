@@ -35,8 +35,12 @@ internal static class ClaudeSession
   {
     public required string Type;
     public string? ToolName;
+    public string? ToolUseId;
     public readonly StringBuilder Json = new();
   }
+
+  /// <summary>Results kept for the step viewer are capped so a huge query result can't bloat the palette.</summary>
+  private const int MaxResultChars = 200_000;
 
   public static bool IsRunning
   {
@@ -62,8 +66,11 @@ internal static class ClaudeSession
     }
   }
 
-  /// <summary>Start a Claude turn. Call from the main thread.</summary>
-  public static void Start(string prompt, bool newConversation)
+  /// <summary>
+  /// Start a Claude turn. Call from the main thread. <paramref name="displayText"/> is what the
+  /// palette shows as "You: …" when it differs from the full prompt sent to Claude.
+  /// </summary>
+  public static void Start(string prompt, bool newConversation, string? displayText = null)
   {
     ClaudePalette.Show();
 
@@ -96,7 +103,8 @@ internal static class ClaudeSession
     var stderr = new StringBuilder();
     process.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (stderr) stderr.AppendLine(e.Data); };
 
-    ClaudePalette.Post(c => { c.AppendUser(prompt); c.SetBusy(true); });
+    var shown = displayText ?? prompt;
+    ClaudePalette.Post(c => { c.AppendUser(shown); c.SetBusy(true); });
 
     try
     {
@@ -248,8 +256,10 @@ internal static class ClaudeSession
               break;
             case "tool_use":
               var toolName = item["name"]?.ToString() ?? "tool";
-              var summary = DescribeToolUse(toolName, item["input"] as JsonObject);
-              ClaudePalette.Post(c => c.AppendToolCall(toolName, summary));
+              var toolInput = item["input"]?.DeepClone() as JsonObject;
+              var toolId = item["id"]?.ToString();
+              var summary = DescribeToolUse(toolName, toolInput);
+              ClaudePalette.Post(c => c.AppendToolCall(toolName, summary, toolId, toolInput));
               break;
           }
         }
@@ -260,11 +270,14 @@ internal static class ClaudeSession
       {
         foreach (var item in (evt["message"]?["content"] as JsonArray ?? new JsonArray()).OfType<JsonObject>())
         {
-          if (item["type"]?.ToString() == "tool_result" && item["is_error"]?.GetValue<bool>() == true)
-          {
-            var msg = Tail(ExtractText(item["content"]), 400);
-            ClaudePalette.Post(c => c.AppendToolError(msg));
-          }
+          if (item["type"]?.ToString() != "tool_result") continue;
+
+          // Every result goes to its step: status and timing in the palette, full text in the step viewer
+          var toolUseId = item["tool_use_id"]?.ToString();
+          bool isError = item["is_error"] is JsonValue e && e.TryGetValue<bool>(out var err) && err;
+          var result = ExtractText(item["content"]);
+          if (result.Length > MaxResultChars) result = result[..MaxResultChars] + "\n… (truncated)";
+          ClaudePalette.Post(c => c.AppendToolResult(toolUseId, result, isError));
         }
         return false;
       }
@@ -312,7 +325,7 @@ internal static class ClaudeSession
         if (e["content_block"] is not JsonObject block) break;
         int index = e["index"]?.GetValue<int>() ?? 0;
         var type = block["type"]?.ToString() ?? "";
-        OpenBlocks[index] = new StreamBlock { Type = type, ToolName = block["name"]?.ToString() };
+        OpenBlocks[index] = new StreamBlock { Type = type, ToolName = block["name"]?.ToString(), ToolUseId = block["id"]?.ToString() };
         switch (type)
         {
           case "thinking":
@@ -370,7 +383,8 @@ internal static class ClaudeSession
             var name = block.ToolName ?? "tool";
             var summary = DescribeToolUse(name, input);
             var running = $"Running {ShortToolName(name)}";
-            ClaudePalette.Post(c => { c.AppendToolCall(name, summary); c.SetActivity(running); });
+            var toolUseId = block.ToolUseId;
+            ClaudePalette.Post(c => { c.AppendToolCall(name, summary, toolUseId, input); c.SetActivity(running); });
             break;
         }
         break;
@@ -401,7 +415,31 @@ internal static class ClaudeSession
       detail = string.Join(" ", new[] { input?["action"]?.ToString(), input?["skillName"]?.ToString(), input?["query"]?.ToString() }
         .Where(s => !string.IsNullOrEmpty(s)));
     }
+    if (string.IsNullOrWhiteSpace(detail) && input?["code"]?.ToString() is { } code)
+    {
+      detail = TitleFromCode(code, shortName == "civil3d_execute" ? "Change" : "Query");
+    }
     return string.IsNullOrWhiteSpace(detail) ? $"→ {shortName}" : $"→ {shortName}: {detail}";
+  }
+
+  /// <summary>
+  /// A step title for code sent without a description: its first // comment, or else
+  /// the first statement that does something, e.g. "Query: CivilDoc.GetSurfaceIds()".
+  /// </summary>
+  internal static string TitleFromCode(string code, string kind)
+  {
+    var lines = code.Replace("\r\n", "\n").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+
+    var comment = lines.FirstOrDefault(l => l.StartsWith("//"))?.TrimStart('/', ' ');
+    if (!string.IsNullOrWhiteSpace(comment)) return Shorten(comment);
+
+    // Skip declarations of empty collections and braces: they say nothing about what the code does
+    var statement = lines.FirstOrDefault(l =>
+      l is not ("{" or "}") &&
+      !System.Text.RegularExpressions.Regex.IsMatch(l, @"^(var|[\w<>\[\],\s]+)\s+\w+\s*=\s*new\s+[\w<>\[\],\s]*\(\s*\)\s*;$"));
+    return statement == null ? kind : $"{kind}: {Shorten(statement.TrimEnd(';', '{', ' '))}";
+
+    static string Shorten(string s) => s.Length <= 60 ? s : s[..60].TrimEnd() + "…";
   }
 
   private static string ExtractText(JsonNode? content) => content switch
@@ -503,7 +541,9 @@ internal static class ClaudeSession
     "You are running inside Autodesk Civil 3D 2025, launched by the user from the CLAUDE command. " +
     (string.IsNullOrEmpty(drawing) ? "No drawing is open. " : $"The active drawing is: {drawing}. ") +
     "Use civil3d_query for reading drawing data (runs automatically), civil3d_execute for changes " +
-    "(the user approves each change in a dialog, so give it a clear description), and civil3d_skills for code templates. " +
+    "(the user approves each change in a dialog), and civil3d_skills for code templates. " +
+    "Give every civil3d_query and civil3d_execute call a short description (3-6 words, e.g. \"List surfaces\", " +
+    "\"Add volume label\"): it is shown to the user as the step's title. " +
     (connectors.Count == 0 ? "" :
       $"The user also turned on these connectors: {string.Join(", ", connectors.Select(c => c.DisplayName))}. " +
       "Each connector tool call needs the user's approval in a dialog, so only call them when they help with the request. ") +

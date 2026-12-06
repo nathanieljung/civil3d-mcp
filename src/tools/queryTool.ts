@@ -27,6 +27,10 @@ export function registerQueryTool(server: McpServer) {
           "var s = Transaction.GetObject(id, OpenMode.ForRead) as TinSurface; " +
           'surfaces.Add(new { s.Name, s.Layer }); } return surfaces;'
       ),
+      description: z.string().optional().describe(
+        "Short title for this query, shown to the user as the step name (e.g. \"List surfaces\", " +
+          "\"Compute EG/FG volume\"). Always provide one."
+      ),
     },
     {
       title: "Query Civil 3D (read-only)",
@@ -37,12 +41,13 @@ export function registerQueryTool(server: McpServer) {
     },
     async (args) => {
       try {
-        log.debug("Executing query", { code: args.code });
+        log.debug("Executing query", { description: args.description, code: args.code });
 
         const result = await withApplicationConnection(async (client) =>
           await client.sendCommand("executeCode", {
             code: args.code,
             readOnly: true,
+            description: args.description,
           })
         );
 
