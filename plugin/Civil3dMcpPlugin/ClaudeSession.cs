@@ -222,6 +222,17 @@ internal static class ClaudeSession
             ClaudePalette.Post(c => c.AppendError($"Connector {name} {problem}"));
           }
         }
+
+        // Every skill this session could see keeps the Skills menu current (including built-in ones).
+        // With skills turned on, the others are hidden, so only learn from sessions that show them all.
+        var sessionSkills = (evt["skills"] as JsonArray)?.Select(n => n?.ToString()).OfType<string>().ToList() ?? new List<string>();
+        var enabledSkills = SkillCatalog.Enabled;
+        if (enabledSkills.Count == 0) SkillCatalog.UpdateFromInit(sessionSkills);
+        foreach (var skill in enabledSkills.Where(s => !sessionSkills.Contains(s.Name)))
+        {
+          var skillName = skill.Name;
+          ClaudePalette.Post(c => c.AppendError($"Skill {skillName} was not found. Check the Skills menu (Refresh list)."));
+        }
         return false;
       }
 
@@ -466,6 +477,7 @@ internal static class ClaudeSession
 
     var workDir = ClaudePaths.WorkDir;
     var connectors = ConnectorCatalog.Enabled;
+    var skills = SkillCatalog.Enabled;
 
     var configPath = Path.Combine(workDir, "mcp-config.json");
     var config = new JsonObject
@@ -508,14 +520,19 @@ internal static class ClaudeSession
       // Stream thinking and text as they are generated, not one block at a time
       "--include-partial-messages",
       "--mcp-config", configPath,
-      // No built-in tools (shell, file edits, web): only MCP tools
-      "--tools", "",
-      // Civil 3D reads run automatically; anything else (drawing changes and every
-      // connector tool) goes through the approval dialog
-      "--allowedTools", $"mcp__{McpServerName}__civil3d_query,mcp__{McpServerName}__civil3d_skills",
+      // No built-in tools (shell, file edits, web), only MCP tools; plus the Skill tool
+      // when skills are turned on in the palette
+      "--tools", skills.Count > 0 ? "Skill" : "",
+      // Civil 3D reads and the chosen skills run automatically; anything else (drawing
+      // changes, every connector tool, any other skill) goes through the approval dialog
+      "--allowedTools", string.Join(",",
+        new[] { $"mcp__{McpServerName}__civil3d_query", $"mcp__{McpServerName}__civil3d_skills" }
+          .Concat(skills.Select(s => $"Skill({s.Name})"))),
       "--permission-prompt-tool", $"mcp__{McpServerName}__civil3d_approve",
-      "--append-system-prompt", SystemPrompt(drawing, connectors),
+      "--append-system-prompt", SystemPrompt(drawing, connectors, skills),
     };
+
+    var settings = new JsonObject();
     if (connectors.Count == 0)
     {
       // Only the Civil 3D server: ignore every other configured MCP server and connector
@@ -524,8 +541,14 @@ internal static class ClaudeSession
     else
     {
       // Load the Civil 3D server plus only the connectors chosen in the palette
+      settings["allowedMcpServers"] = ConnectorCatalog.BuildAllowlistSettings(connectors)["allowedMcpServers"]!.DeepClone();
+    }
+    // Hide every skill except the chosen ones
+    if (SkillCatalog.BuildOverrides(skills) is { } overrides) settings["skillOverrides"] = overrides;
+    if (settings.Count > 0)
+    {
       args.Add("--settings");
-      args.Add(ConnectorCatalog.BuildAllowlistSettings(connectors).ToJsonString());
+      args.Add(settings.ToJsonString());
     }
     if (_sessionId != null)
     {
@@ -537,7 +560,7 @@ internal static class ClaudeSession
     return psi;
   }
 
-  private static string SystemPrompt(string drawing, IReadOnlyList<ConnectorInfo> connectors) =>
+  private static string SystemPrompt(string drawing, IReadOnlyList<ConnectorInfo> connectors, IReadOnlyList<SkillInfo> skills) =>
     "You are running inside Autodesk Civil 3D 2025, launched by the user from the CLAUDE command. " +
     (string.IsNullOrEmpty(drawing) ? "No drawing is open. " : $"The active drawing is: {drawing}. ") +
     "Use civil3d_query for reading drawing data (runs automatically), civil3d_execute for changes " +
@@ -547,6 +570,10 @@ internal static class ClaudeSession
     (connectors.Count == 0 ? "" :
       $"The user also turned on these connectors: {string.Join(", ", connectors.Select(c => c.DisplayName))}. " +
       "Each connector tool call needs the user's approval in a dialog, so only call them when they help with the request. ") +
+    (skills.Count == 0 ? "" :
+      $"The user turned on these skills: {string.Join(", ", skills.Select(s => s.Name))}. " +
+      "Load one with the Skill tool when the request matches it. You have no file or shell tools, so skip skill " +
+      "steps that need them and tell the user what you skipped. ") +
     "Your replies appear in a narrow palette: keep them short, use plain text, avoid tables and heavy Markdown.";
 }
 

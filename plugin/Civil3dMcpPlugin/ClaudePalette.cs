@@ -57,6 +57,9 @@ internal sealed class ClaudePaletteControl : UserControl
   private readonly Button _connectors;
   private readonly ContextMenuStrip _connectorMenu = new() { ShowItemToolTips = true };
   private bool _keepMenuOpen;
+  private readonly Button _skills;
+  private readonly ContextMenuStrip _skillMenu = new() { ShowItemToolTips = true };
+  private bool _keepSkillMenuOpen;
 
   private static readonly Color ToolColor = Color.FromArgb(0x6B, 0x6B, 0x6B);
   private static readonly Color SpinnerColor = Color.FromArgb(0xD9, 0x77, 0x57);
@@ -149,8 +152,34 @@ internal sealed class ClaudePaletteControl : UserControl
     ConnectorCatalog.Changed += OnConnectorCatalogChanged;
     UpdateConnectorButton();
 
+    _skills = new Button
+    {
+      Dock = DockStyle.Right,
+      AutoSize = true,
+      AutoSizeMode = AutoSizeMode.GrowAndShrink,
+      FlatStyle = FlatStyle.Flat,
+      ForeColor = ToolColor,
+      Cursor = Cursors.Hand,
+    };
+    _skills.FlatAppearance.BorderSize = 0;
+    _skills.Click += (_, _) =>
+    {
+      RebuildSkillMenu();
+      _skillMenu.Show(_skills, new Point(0, _skills.Height));
+    };
+    _skillMenu.ItemClicked += OnSkillMenuItemClicked;
+    _skillMenu.Closing += (_, e) =>
+    {
+      // Keep the menu open while ticking skills on and off
+      if (_keepSkillMenuOpen && e.CloseReason == ToolStripDropDownCloseReason.ItemClicked) e.Cancel = true;
+      _keepSkillMenuOpen = false;
+    };
+    SkillCatalog.Changed += OnSkillCatalogChanged;
+    UpdateSkillButton();
+
     var top = new Panel { Dock = DockStyle.Top, Height = 26 };
     top.Controls.Add(_status);
+    top.Controls.Add(_skills);
     top.Controls.Add(_connectors);
     _spinnerTimer.Tick += (_, _) => { _spinnerFrame = (_spinnerFrame + 1) % SpinnerFrames.Length; RefreshStatus(); };
 
@@ -246,6 +275,123 @@ internal sealed class ClaudePaletteControl : UserControl
     var details = new List<string> { FormatSeconds(_turnClock.Elapsed) };
     if (_tokens > 0) details.Add($"↓ {FormatTokens(_tokens)} tokens");
     _status.Text = $"{SpinnerFrames[_spinnerFrame]} {verb}… ({string.Join(" · ", details)})";
+  }
+
+  // ---- Skills menu -----------------------------------------------------
+
+  private void UpdateSkillButton()
+  {
+    int n = SkillCatalog.Enabled.Count;
+    _skills.Text = n == 0 ? "Skills ▾" : $"Skills ({n}) ▾";
+  }
+
+  private void OnSkillCatalogChanged() => UiThread.Post(() =>
+  {
+    if (IsDisposed) return;
+    UpdateSkillButton();
+    if (_skillMenu.Visible) RebuildSkillMenu();
+  });
+
+  private enum SkillAction { Refresh, DisableAll }
+
+  private void RebuildSkillMenu()
+  {
+    var items = _skillMenu.Items;
+    items.Clear();
+
+    var known = SkillCatalog.Known;
+    if (known.Count == 0)
+    {
+      items.Add(Note("No skills found in ~/.claude/skills.\nBuilt-in skills appear after your first message."));
+    }
+
+    AddSkillGroup(items, "Your skills", known.Where(s => s.Source == SkillInfo.User));
+    AddSkillGroup(items, "claude.ai skills", known.Where(s => s.Source == SkillInfo.ClaudeAi));
+
+    // Built-in Claude Code skills are mostly about coding, so keep them out of the way in a submenu
+    var builtIn = known.Where(s => s.Source == SkillInfo.BuiltIn).ToList();
+    if (builtIn.Count > 0)
+    {
+      if (items.Count > 0) items.Add(new ToolStripSeparator());
+      int on = builtIn.Count(s => SkillCatalog.IsEnabled(s.Name));
+      var sub = new ToolStripMenuItem(on > 0 ? $"Built-in Claude Code skills ({on} on)" : "Built-in Claude Code skills");
+      sub.DropDown = new ToolStripDropDownMenu { ShowItemToolTips = true };
+      sub.DropDownItemClicked += OnSkillMenuItemClicked;
+      AddSkillItems(sub.DropDownItems, builtIn);
+      items.Add(sub);
+    }
+
+    items.Add(new ToolStripSeparator());
+    items.Add(new ToolStripMenuItem("Turn all off") { Tag = SkillAction.DisableAll, Enabled = SkillCatalog.Enabled.Count > 0 });
+    items.Add(new ToolStripMenuItem("Refresh list") { Tag = SkillAction.Refresh });
+    items.Add(Note("Changes apply to your next message.\nClaude here has no file or shell tools, so skills\nmarked \"limited\" may only partly work."));
+  }
+
+  private void AddSkillGroup(ToolStripItemCollection items, string title, IEnumerable<SkillInfo> skills)
+  {
+    var list = skills.ToList();
+    if (list.Count == 0) return;
+    if (items.Count > 0) items.Add(new ToolStripSeparator());
+    items.Add(new ToolStripMenuItem(title) { Enabled = false, Font = new Font(Font, FontStyle.Bold) });
+    AddSkillItems(items, list);
+  }
+
+  private static void AddSkillItems(ToolStripItemCollection items, IEnumerable<SkillInfo> skills)
+  {
+    foreach (var s in skills)
+    {
+      var tip = s.Description ?? s.Name;
+      if (tip.Length > 300) tip = tip[..300].TrimEnd() + "…";
+      if (s.HasExtraFiles) tip += "\n\nLimited: this skill comes with scripts or other files, which Claude can't use from the palette.";
+      items.Add(new ToolStripMenuItem(s.DisplayName + (s.HasExtraFiles ? "  (limited)" : ""))
+      {
+        Tag = s,
+        Checked = SkillCatalog.IsEnabled(s.Name),
+        ToolTipText = WrapTip(tip),
+      });
+    }
+  }
+
+  /// <summary>Tooltips don't wrap on their own; break long descriptions into lines.</summary>
+  private static string WrapTip(string text, int width = 70)
+  {
+    var lines = new List<string>();
+    foreach (var paragraph in text.Split('\n'))
+    {
+      var line = new StringBuilder();
+      foreach (var word in paragraph.Split(' '))
+      {
+        if (line.Length + word.Length + 1 > width && line.Length > 0) { lines.Add(line.ToString()); line.Clear(); }
+        if (line.Length > 0) line.Append(' ');
+        line.Append(word);
+      }
+      lines.Add(line.ToString());
+    }
+    return string.Join("\n", lines);
+  }
+
+  private void OnSkillMenuItemClicked(object? sender, ToolStripItemClickedEventArgs e)
+  {
+    switch (e.ClickedItem?.Tag)
+    {
+      case SkillInfo s when e.ClickedItem is ToolStripMenuItem item:
+        item.Checked = !item.Checked;
+        SkillCatalog.SetEnabled(s.Name, item.Checked);
+        UpdateSkillButton();
+        _keepSkillMenuOpen = true;
+        // Keep a submenu open too
+        if (sender is ToolStripMenuItem parent) BeginInvoke(() => parent.ShowDropDown());
+        break;
+      case SkillAction.DisableAll:
+        SkillCatalog.DisableAll();
+        UpdateSkillButton();
+        break;
+      case SkillAction.Refresh:
+        _keepSkillMenuOpen = true;
+        SkillCatalog.Refresh();
+        BeginInvoke((Action)RebuildSkillMenu);
+        break;
+    }
   }
 
   // ---- Connectors menu -------------------------------------------------
@@ -389,6 +535,8 @@ internal sealed class ClaudePaletteControl : UserControl
     if (disposing)
     {
       ConnectorCatalog.Changed -= OnConnectorCatalogChanged;
+      SkillCatalog.Changed -= OnSkillCatalogChanged;
+      _skillMenu.Dispose();
       _spinnerTimer.Dispose();
       _connectorMenu.Dispose();
     }
