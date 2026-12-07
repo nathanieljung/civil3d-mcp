@@ -132,7 +132,6 @@ internal sealed class PromptLibraryFeature : IPaletteFeature
     var button = new ToolStripDropDownButton("Prompts")
     {
       DropDown = _menu,
-      ForeColor = Color.FromArgb(0x6B, 0x6B, 0x6B),
       ToolTipText = "Saved prompts: pick one to put it in the input box",
     };
     _menu.Opening += (_, _) => Rebuild();
