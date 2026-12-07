@@ -200,15 +200,17 @@ internal sealed partial class ClaudePaletteControl : UserControl
     _toolbar.Items.Add(_skills);
     _toolbar.Items.Add(_connectors);
 
-    // Input accessories: chips such as "3 objects selected ✕", shown only when there are any
+    // Input accessories: chips such as "3 objects selected ✕". The row stays Visible and
+    // collapses to zero height when empty: inside a hidden panel every chip reports
+    // Visible == false, so a hidden row could never notice a chip being shown.
     _accessories = new FlowLayoutPanel
     {
       Dock = DockStyle.Bottom,
       AutoSize = true,
       AutoSizeMode = AutoSizeMode.GrowAndShrink,
       WrapContents = true,
-      Padding = new Padding(4, 2, 4, 0),
-      Visible = false,
+      Padding = Padding.Empty,
+      MinimumSize = Size.Empty,
     };
     _accessories.ControlAdded += (_, e) => { e.Control!.VisibleChanged += (_, _) => UpdateAccessories(); UpdateAccessories(); };
     _accessories.ControlRemoved += (_, _) => UpdateAccessories();
@@ -257,7 +259,10 @@ internal sealed partial class ClaudePaletteControl : UserControl
   private void UpdateAccessories()
   {
     bool any = _accessories.Controls.Cast<Control>().Any(c => c.Visible);
-    if (_accessories.Visible != any) _accessories.Visible = any;
+    var padding = any ? new Padding(4, 2, 4, 0) : Padding.Empty;
+    if (_accessories.Padding != padding) _accessories.Padding = padding;
+    _accessories.PerformLayout();
+    PerformLayout();
   }
 
   private void Submit(bool newConversation)
