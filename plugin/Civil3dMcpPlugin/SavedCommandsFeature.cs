@@ -30,7 +30,6 @@ internal sealed class SavedCommandsFeature : IPaletteFeature
     var button = new ToolStripDropDownButton("Commands")
     {
       DropDown = _menu,
-      ForeColor = Color.FromArgb(0x6B, 0x6B, 0x6B),
       ToolTipText = "Tasks you saved as commands: run them again without Claude",
     };
     _menu.Opening += (_, _) => RebuildMenu();
