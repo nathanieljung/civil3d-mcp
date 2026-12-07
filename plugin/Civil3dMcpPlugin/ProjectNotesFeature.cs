@@ -121,7 +121,7 @@ internal sealed class ProjectNotesFeature : IPaletteFeature
   public void Attach(ClaudePaletteControl palette)
   {
     var menu = new ContextMenuStrip { ShowItemToolTips = true };
-    _button = new ToolStripDropDownButton("Notes") { DropDown = menu, ForeColor = Color.FromArgb(0x6B, 0x6B, 0x6B) };
+    _button = new ToolStripDropDownButton("Notes") { DropDown = menu };
     menu.Opening += (_, _) => RebuildMenu(menu);
     palette.AddToolbarItem(_button);
 
