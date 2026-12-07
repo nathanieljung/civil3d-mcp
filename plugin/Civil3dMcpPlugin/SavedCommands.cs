@@ -251,7 +251,7 @@ public sealed class SavedCommandCommands
     var names = SavedCommands.LoadAll().Select(c => c.Name).ToList();
     if (names.Count == 0)
     {
-      ed.WriteMessage("\nNo saved commands yet. In the Claude palette, click \"Save as command\" under a turn that changed the drawing.");
+      ed.WriteMessage("\nNo saved commands yet. In the Claude palette, click \"Save as command\" under a task that changed the drawing.");
       return;
     }
 

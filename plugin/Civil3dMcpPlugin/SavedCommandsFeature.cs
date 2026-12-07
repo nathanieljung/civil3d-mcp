@@ -31,7 +31,7 @@ internal sealed class SavedCommandsFeature : IPaletteFeature
     {
       DropDown = _menu,
       ForeColor = Color.FromArgb(0x6B, 0x6B, 0x6B),
-      ToolTipText = "Turns you saved as commands: run them again without Claude",
+      ToolTipText = "Tasks you saved as commands: run them again without Claude",
     };
     _menu.Opening += (_, _) => RebuildMenu();
     palette.AddToolbarItem(button);
@@ -58,8 +58,8 @@ internal sealed class SavedCommandsFeature : IPaletteFeature
 
   private void AttachToViewer(StepViewerForm form)
   {
-    var button = new Button { Text = "Save turn as command…", AutoSize = true, Enabled = false };
-    new ToolTip().SetToolTip(button, "Save this turn's drawing changes as a command you can type to run them again.");
+    var button = new Button { Text = "Save task as command…", AutoSize = true, Enabled = false };
+    new ToolTip().SetToolTip(button, "Save this task's drawing changes as a command you can type to run them again.");
     button.Click += (_, _) => { if (form.CurrentTurn is { } turn) ShowSaveDialog(turn); };
     form.StepSelected += () => button.Enabled = SavableSteps(form.CurrentTurn).Count > 0;
     form.AddAction(button);
@@ -100,7 +100,7 @@ internal sealed class SavedCommandsFeature : IPaletteFeature
     var commands = SavedCommands.LoadAll();
     if (commands.Count == 0)
     {
-      items.Add(Note("No saved commands yet. Click \"Save as command\"\nunder a turn that changed the drawing."));
+      items.Add(Note("No saved commands yet. Click \"Save as command\"\nunder a task that changed the drawing."));
     }
     else
     {
