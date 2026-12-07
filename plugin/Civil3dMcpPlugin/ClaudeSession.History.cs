@@ -100,7 +100,7 @@ internal static partial class ClaudeSession
     }
     if (turns.Count > MaxReplayedTurns)
     {
-      log.AppendInfo($"({turns.Count - MaxReplayedTurns} earlier turns not shown)");
+      log.AppendInfo($"({turns.Count - MaxReplayedTurns} earlier tasks not shown)");
       turns = turns.Skip(turns.Count - MaxReplayedTurns).ToList();
     }
 
