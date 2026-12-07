@@ -29,7 +29,6 @@ internal sealed class ConversationHistoryFeature : IPaletteFeature
     var button = new ToolStripDropDownButton("History")
     {
       DropDown = _menu,
-      ForeColor = Color.FromArgb(0x6B, 0x6B, 0x6B),
       ToolTipText = "Resume an earlier conversation, or export this one",
     };
     _menu.Opening += (_, _) => Rebuild();
