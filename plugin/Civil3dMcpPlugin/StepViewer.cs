@@ -122,7 +122,7 @@ internal sealed partial class StepViewerForm : Form
     };
     var top = new Panel { Dock = DockStyle.Top, Height = 32, Padding = new Padding(8, 6, 8, 2) };
     top.Controls.Add(_turnPicker);
-    top.Controls.Add(new Label { Text = "Turn:", Dock = DockStyle.Left, Width = 40, TextAlign = ContentAlignment.MiddleLeft });
+    top.Controls.Add(new Label { Text = "Task:", Dock = DockStyle.Left, Width = 40, TextAlign = ContentAlignment.MiddleLeft });
 
     // ---- Left: numbered steps ----
     _steps = new ListView
@@ -169,13 +169,13 @@ internal sealed partial class StepViewerForm : Form
     _copy.Click += (_, _) => { if (CodeText(Current) is { Length: > 0 } code) Clipboard.SetText(code); };
     _saveStep = new Button { Text = "Save step…", AutoSize = true };
     _saveStep.Click += (_, _) => SaveStep();
-    _saveTurn = new Button { Text = "Save turn as script…", AutoSize = true };
+    _saveTurn = new Button { Text = "Save task as script…", AutoSize = true };
     _saveTurn.Click += (_, _) => SaveTurn();
     _rerun = new Button { Text = "Re-run", AutoSize = true };
     _rerun.Click += async (_, _) => await RerunAsync();
     var tips = new ToolTip();
     tips.SetToolTip(_rerun, "Run this step's code again now. Changes to the drawing ask for approval first. Claude isn't told about re-runs.");
-    tips.SetToolTip(_saveTurn, "Save every step in this turn as one commented .cs file.");
+    tips.SetToolTip(_saveTurn, "Save every step in this task as one commented .cs file.");
 
     var actions = _actions = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 36, Padding = new Padding(6, 4, 6, 0), WrapContents = false };
     actions.Controls.AddRange(new Control[] { _copy, _saveStep, _saveTurn, _rerun });
@@ -485,12 +485,12 @@ internal sealed partial class StepViewerForm : Form
     AppendHeader(script, _turn);
     int n = 0;
     foreach (var step in _turn.ToolSteps) AppendStep(script, step, ++n);
-    SaveScript($"claude-turn-{_turn.Number}.cs", script.ToString());
+    SaveScript($"claude-task-{_turn.Number}.cs", script.ToString());
   }
 
   private static void AppendHeader(StringBuilder s, Turn turn)
   {
-    s.AppendLine($"// Claude in Civil 3D: turn {turn.Number}");
+    s.AppendLine($"// Claude in Civil 3D: task {turn.Number}");
     if (turn.Prompt.Length > 0) s.AppendLine($"// Request: {turn.Prompt.Replace("\n", " ")}");
     s.AppendLine($"// Saved {DateTime.Now:yyyy-MM-dd HH:mm}");
     s.AppendLine("//");
@@ -612,7 +612,7 @@ internal sealed partial class StepViewerForm : Form
     int number = CurrentNumber;
 
     var prompt = new StringBuilder();
-    prompt.AppendLine($"Question about step {number} of turn {_turn?.Number} (\"{step.Text}\", {step.ShortName}):");
+    prompt.AppendLine($"Question about step {number} of task {_turn?.Number} (\"{step.Text}\", {step.ShortName}):");
     prompt.AppendLine(question);
     prompt.AppendLine();
     if (CodeText(step) is { } code)
