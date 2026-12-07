@@ -134,7 +134,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
 
     _status = new Label { Dock = DockStyle.Fill, Padding = new Padding(4, 5, 4, 0), ForeColor = ToolColor, Text = "Ready", AutoEllipsis = true };
 
-    _connectors = new ToolStripDropDownButton { DropDown = _connectorMenu, ForeColor = ToolColor };
+    _connectors = new ToolStripDropDownButton { DropDown = _connectorMenu };
     _connectorMenu.Opening += (_, _) => RebuildConnectorMenu();
     _connectorMenu.ItemClicked += OnConnectorMenuItemClicked;
     _connectorMenu.Closing += (_, e) =>
@@ -146,7 +146,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
     ConnectorCatalog.Changed += OnConnectorCatalogChanged;
     UpdateConnectorButton();
 
-    _skills = new ToolStripDropDownButton { DropDown = _skillMenu, ForeColor = ToolColor };
+    _skills = new ToolStripDropDownButton { DropDown = _skillMenu };
     _skillMenu.Opening += (_, _) => RebuildSkillMenu();
     _skillMenu.ItemClicked += OnSkillMenuItemClicked;
     _skillMenu.Closing += (_, e) =>
