@@ -8,12 +8,28 @@ namespace Civil3DMcpPlugin;
 
 /// <summary>
 /// What each message costs, and an optional spending cap per message.
-/// Each turn's footer gets "↑ 12.3k ↓ 1.2k tokens · $0.04" (tokens read, tokens written, cost);
+/// Each task's footer gets "↑ 12.3k ↓ 1.2k tokens · $0.04" (tokens read, tokens written, cost);
 /// the "Cost" toolbar menu shows totals for the conversation and this Civil 3D session and
 /// sets the cap (claude --max-budget-usd, which stops the message when it is reached).
+///
+/// The user's Claude plan (Settings) decides what is shown: on a Pro, Max, Team or Enterprise
+/// seat usage is included, so only tokens are shown and no dollar cap is applied.
 /// </summary>
-internal sealed class CostFeature : IPaletteFeature
+internal sealed class CostFeature : IPaletteFeature, ISettingsProvider
 {
+  /// <summary>The user's Claude plan, as saved.</summary>
+  private enum Plan { NotSet, ProMax, TeamEnterprise, PayPerUse }
+
+  private static readonly (Plan Plan, string Label, string Hint)[] Plans =
+  {
+    (Plan.ProMax, "Claude Pro or Max", "Usage is included in the subscription. Heavy use counts toward its usage limits."),
+    (Plan.TeamEnterprise, "Claude Team or Enterprise seat", "Usage is included in your seat. Heavy use counts toward its usage limits."),
+    (Plan.PayPerUse, "Pay per use", "An API key, Console credits or usage-based billing: each message is billed."),
+    (Plan.NotSet, "Not sure", "Shows estimated costs at API prices; they may not be what you pay."),
+  };
+
+  private const string PlanSection = "Claude plan";
+
   private const string SettingsFile = "palette-cost.json";
   private static readonly decimal[] CapChoices = { 0.25m, 0.50m, 1m, 2m };
 
@@ -22,6 +38,9 @@ internal sealed class CostFeature : IPaletteFeature
   private double _conversationCost;
   private double _sessionCost;
   private int _conversationMessages;
+  private double _conversationTokens;
+  private double _sessionTokens;
+  private Plan _plan = Plan.NotSet;
   private string? _sessionId;      // the Claude Code conversation the totals belong to
   private decimal? _capThisTurn;   // the cap the running message was started with
   private ToolStripDropDownButton? _button;
@@ -46,6 +65,9 @@ internal sealed class CostFeature : IPaletteFeature
           // Let the menu close before showing the dialog
           palette.BeginInvoke(() => AskCustomCap(palette));
           return;
+        case ChangePlan:
+          palette.BeginInvoke(() => SettingsFeature.Open(PlanSection));
+          return;
         default:
           return;
       }
@@ -56,12 +78,19 @@ internal sealed class CostFeature : IPaletteFeature
     palette.AddToolbarItem(_button);
   }
 
+  /// <summary>Usage is included in the plan: show tokens, not dollars, and apply no cap.</summary>
+  private bool Included
+  {
+    get { lock (_gate) return _plan is Plan.ProMax or Plan.TeamEnterprise; }
+  }
+
   public void BeforeLaunch(LaunchContext launch)
   {
     decimal? cap;
+    bool included = Included;
     lock (_gate)
     {
-      cap = _cap;
+      cap = included ? null : _cap;
       _capThisTurn = cap;
       // A new conversation starts its total from zero
       if (launch.SessionId == null) ResetConversation();
@@ -88,16 +117,17 @@ internal sealed class CostFeature : IPaletteFeature
       case "result":
       {
         // Counted for every result, including messages stopped by an error or the cap
-        if (Number(evt["total_cost_usd"]) is double cost)
+        double tokens = evt["usage"] is JsonObject usage ? TokensRead(usage) + TokensWritten(usage) : 0;
+        double cost = Number(evt["total_cost_usd"]) ?? 0;
+        lock (_gate)
         {
-          lock (_gate)
-          {
-            _conversationCost += cost;
-            _sessionCost += cost;
-            _conversationMessages++;
-          }
-          UiThread.Post(UpdateButton);
+          _conversationCost += cost;
+          _sessionCost += cost;
+          _conversationTokens += tokens;
+          _sessionTokens += tokens;
+          _conversationMessages++;
         }
+        UiThread.Post(UpdateButton);
 
         if (evt["subtype"]?.ToString() == "error_max_budget_usd")
         {
@@ -117,20 +147,74 @@ internal sealed class CostFeature : IPaletteFeature
     var parts = new List<string>();
     if (resultEvent["usage"] is JsonObject usage)
     {
-      // Tokens read include cached context; "written" is Claude's output (incl. thinking)
-      double read = (Number(usage["input_tokens"]) ?? 0) + (Number(usage["cache_creation_input_tokens"]) ?? 0)
-                    + (Number(usage["cache_read_input_tokens"]) ?? 0);
-      double written = Number(usage["output_tokens"]) ?? 0;
+      double read = TokensRead(usage), written = TokensWritten(usage);
       if (read + written > 0) parts.Add($"↑ {Tokens(read)} ↓ {Tokens(written)} tokens");
     }
-    if (Number(resultEvent["total_cost_usd"]) is double cost) parts.Add(Money((decimal)cost));
+    // On an included plan a dollar figure would read as a bill
+    if (!Included && Number(resultEvent["total_cost_usd"]) is double cost) parts.Add(Money((decimal)cost));
     return parts.Count == 0 ? null : string.Join(" · ", parts);
   }
+
+  /// <summary>Tokens read, including cached context.</summary>
+  private static double TokensRead(JsonObject usage) =>
+    (Number(usage["input_tokens"]) ?? 0) + (Number(usage["cache_creation_input_tokens"]) ?? 0) + (Number(usage["cache_read_input_tokens"]) ?? 0);
+
+  /// <summary>Claude's output, including thinking.</summary>
+  private static double TokensWritten(JsonObject usage) => Number(usage["output_tokens"]) ?? 0;
 
   private void ResetConversation()
   {
     _conversationCost = 0;
+    _conversationTokens = 0;
     _conversationMessages = 0;
+  }
+
+  // ---- Settings --------------------------------------------------------------
+
+  public int SettingsOrder => 10;
+
+  public SettingsSection CreateSettings()
+  {
+    Plan current;
+    lock (_gate) current = _plan;
+
+    var panel = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Anchor = AnchorStyles.Left | AnchorStyles.Right };
+    panel.Controls.Add(new Label
+    {
+      Text = "Which plan does your Claude Code login use? This only changes what the palette shows: " +
+             "plans that include usage show tokens instead of dollar estimates.",
+      AutoSize = true,
+      MaximumSize = new Size(380, 0),
+      Margin = new Padding(0, 0, 0, 6),
+    });
+    var buttons = new List<(RadioButton Button, Plan Plan)>();
+    foreach (var (plan, label, hint) in Plans)
+    {
+      var radio = new RadioButton { Text = label, AutoSize = true, Checked = plan == current, Margin = new Padding(0, 2, 0, 0) };
+      panel.Controls.Add(radio);
+      panel.Controls.Add(new Label
+      {
+        Text = hint,
+        AutoSize = true,
+        MaximumSize = new Size(360, 0),
+        ForeColor = SystemColors.GrayText,
+        Margin = new Padding(18, 0, 0, 4),
+      });
+      buttons.Add((radio, plan));
+    }
+
+    return new SettingsSection
+    {
+      Title = PlanSection,
+      Content = panel,
+      Apply = () =>
+      {
+        var chosen = buttons.FirstOrDefault(b => b.Button.Checked).Plan;
+        lock (_gate) _plan = chosen;
+        Save();
+        UpdateButton();
+      },
+    };
   }
 
   // ---- Menu ------------------------------------------------------------------
@@ -138,15 +222,36 @@ internal sealed class CostFeature : IPaletteFeature
   private sealed record CapChoice(decimal? Amount);
   private sealed record CustomCap;
 
+  private sealed record ChangePlan;
+
   private void Rebuild(ContextMenuStrip menu)
   {
-    double conversation, session;
+    double conversation, session, conversationTokens, sessionTokens;
     int messages;
     decimal? cap;
-    lock (_gate) { conversation = _conversationCost; session = _sessionCost; messages = _conversationMessages; cap = _cap; }
+    Plan plan;
+    lock (_gate)
+    {
+      conversation = _conversationCost; session = _sessionCost; messages = _conversationMessages; cap = _cap;
+      conversationTokens = _conversationTokens; sessionTokens = _sessionTokens; plan = _plan;
+    }
 
     var items = menu.Items;
     items.Clear();
+    string Count(int n) => n > 0 ? $" ({n} message{(n == 1 ? "" : "s")})" : "";
+
+    if (plan is Plan.ProMax or Plan.TeamEnterprise)
+    {
+      var name = Plans.First(p => p.Plan == plan).Label;
+      items.Add(Heading("Used", menu.Font));
+      items.Add(Info($"This conversation: {Tokens(conversationTokens)} tokens" + Count(messages)));
+      items.Add(Info($"Since Civil 3D started: {Tokens(sessionTokens)} tokens"));
+      items.Add(new ToolStripSeparator());
+      items.Add(Note($"Included in your {name} plan: no per-message cost.\nHeavy use counts toward the plan's usage limits."));
+      items.Add(new ToolStripMenuItem("Change plan…") { Tag = new ChangePlan() });
+      return;
+    }
+
     items.Add(Heading("Spent", menu.Font));
     items.Add(Info($"This conversation: {Money((decimal)conversation)}" + (messages > 0 ? $" ({messages} message{(messages == 1 ? "" : "s")})" : "")));
     items.Add(Info($"Since Civil 3D started: {Money((decimal)session)}"));
@@ -163,6 +268,11 @@ internal sealed class CostFeature : IPaletteFeature
 
     items.Add(new ToolStripSeparator());
     items.Add(Note("Costs are Claude Code's estimates at list prices.\nA message that reaches the cap stops early."));
+    items.Add(new ToolStripMenuItem(plan == Plan.NotSet ? "On a Pro, Max, Team or Enterprise plan? Set your plan…" : "Change plan…")
+    {
+      Tag = new ChangePlan(),
+      ToolTipText = "Plans that include usage show tokens instead of dollar estimates.",
+    });
   }
 
   private void AskCustomCap(ClaudePaletteControl palette)
@@ -215,9 +325,18 @@ internal sealed class CostFeature : IPaletteFeature
   private void UpdateButton()
   {
     if (_button == null) return;
-    double conversation;
+    double conversation, tokens;
     decimal? cap;
-    lock (_gate) { conversation = _conversationCost; cap = _cap; }
+    bool included = Included;
+    lock (_gate) { conversation = _conversationCost; cap = _cap; tokens = _conversationTokens; }
+    if (included)
+    {
+      // e.g. "48.2k tokens": the conversation so far
+      _button.Text = tokens > 0 ? $"{Tokens(tokens)} tokens" : "Usage";
+      _button.ToolTipText = "Tokens Claude has used (included in your plan)";
+      return;
+    }
+    _button.ToolTipText = "What Claude has cost, and a spending cap per message";
     // e.g. "$0.31 (cap $1.00)": the conversation so far, and the cap when one is set
     var text = conversation > 0 ? Money((decimal)conversation) : "Cost";
     if (cap != null) text += $" (cap {Money(cap.Value)})";
@@ -252,6 +371,7 @@ internal sealed class CostFeature : IPaletteFeature
     {
       if (!File.Exists(SettingsPath) || JsonNode.Parse(File.ReadAllText(SettingsPath)) is not JsonObject root) return;
       if (root["capUsd"] is JsonValue v && v.TryGetValue<decimal>(out var cap) && cap > 0) _cap = cap;
+      if (root["plan"] is JsonValue p && p.TryGetValue<string>(out var plan) && Enum.TryParse<Plan>(plan, out var parsed)) _plan = parsed;
     }
     catch
     {
@@ -264,7 +384,7 @@ internal sealed class CostFeature : IPaletteFeature
     try
     {
       JsonObject root;
-      lock (_gate) root = new JsonObject { ["capUsd"] = _cap };
+      lock (_gate) root = new JsonObject { ["capUsd"] = _cap, ["plan"] = _plan.ToString() };
       File.WriteAllText(SettingsPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
     catch
