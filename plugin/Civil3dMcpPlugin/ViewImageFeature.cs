@@ -8,64 +8,100 @@ using App = Autodesk.AutoCAD.ApplicationServices.Application;
 namespace Civil3DMcpPlugin;
 
 /// <summary>
-/// "Show Claude the screen": the Attach view button adds a chip, and the next message
-/// carries a picture of the current drawing view. Without it, Claude only knows the
-/// drawing through queries.
+/// "Show Claude the screen": the Attach view button takes a picture of the current drawing
+/// view and adds a chip; the next message carries the picture. Hovering the chip shows it,
+/// clicking the chip's text retakes it. Without it, Claude only knows the drawing through queries.
 /// </summary>
 internal sealed class ViewImageFeature : IPaletteFeature
 {
   /// <summary>Longest side of the image; larger images are scaled down by the API anyway.</summary>
   private const int MaxSide = 1568;
 
+  private const string Caption = "Goes with your next message · click the chip to retake";
+
   private readonly InputChip _chip = new();
-  private bool _attached;
+  private ClaudePaletteControl? _palette;
+  private ToolStripButton? _button;
+
+  /// <summary>The picture waiting to be sent (PNG, base64), or null.</summary>
+  private string? _pending;
+  private Bitmap? _preview;
 
   public int Order => 50;
 
   public void Attach(ClaudePaletteControl palette)
   {
-    _chip.SetText("Current view attached", "A picture of the drawing view goes with your next message. Click ✕ to remove it.");
-    _chip.Dismissed += () => SetAttached(false);
+    _palette = palette;
+    _chip.SetText("Current view attached");
+    _chip.PreviewCaption = Caption;
+    _chip.Dismissed += Clear;
+    _chip.TextClicked += () => { Capture(); palette.FocusInput(); };
     palette.AddInputAccessory(_chip);
 
-    var button = new ToolStripButton("Attach view")
+    _button = new ToolStripButton("Attach view")
     {
-      ToolTipText = "Send a picture of the current drawing view with your next message.",
+      ToolTipText = "Take a picture of the current drawing view to send with your next message.\n" +
+                    "Hover the chip above the input box to see it; click the button again to remove it.",
     };
-    button.Click += (_, _) => { SetAttached(!_attached); palette.FocusInput(); };
-    palette.AddToolbarItem(button);
+    _button.Click += (_, _) =>
+    {
+      if (_pending != null) Clear(); else Capture();
+      palette.FocusInput();
+    };
+    palette.AddToolbarItem(_button);
   }
 
-  private void SetAttached(bool attached)
+  /// <summary>Take the picture now (UI thread) and show the chip.</summary>
+  private void Capture()
   {
-    _attached = attached;
-    _chip.Visible = attached;
+    var doc = App.DocumentManager.MdiActiveDocument;
+    if (doc == null)
+    {
+      _palette?.AppendError("No drawing is open, so there is no view to attach.");
+      return;
+    }
+
+    try
+    {
+      using Bitmap image = CaptureView(doc);
+      using var stream = new MemoryStream();
+      image.Save(stream, ImageFormat.Png);
+      var preview = new Bitmap(image);
+
+      _pending = Convert.ToBase64String(stream.ToArray());
+      SetPreview(preview);
+      _chip.Visible = true;
+      if (_button != null) _button.Checked = true;
+    }
+    catch (Exception ex)
+    {
+      _palette?.AppendError($"Could not capture the drawing view ({ex.Message}).");
+    }
+  }
+
+  private void Clear()
+  {
+    _pending = null;
+    SetPreview(null);
+    _chip.Visible = false;
+    if (_button != null) _button.Checked = false;
+  }
+
+  private void SetPreview(Bitmap? preview)
+  {
+    var old = _preview;
+    _preview = preview;
+    _chip.Preview = preview;
+    old?.Dispose();
   }
 
   public void BeforeLaunch(LaunchContext launch)
   {
-    if (!_attached) return;
-    // One picture per click: the view is captured now, so later messages don't resend it
-    SetAttached(false);
-
-    var doc = App.DocumentManager.MdiActiveDocument;
-    if (doc == null)
-    {
-      ClaudePalette.Post(c => c.AppendError("No drawing is open, so no view was attached."));
-      return;
-    }
-
-    string base64;
-    try
-    {
-      base64 = CaptureView(doc);
-    }
-    catch (Exception ex)
-    {
-      var message = ex.Message;
-      ClaudePalette.Post(c => c.AppendError($"Could not capture the drawing view ({message}). Sent without it."));
-      return;
-    }
+    if (_pending == null) return;
+    var data = _pending;
+    // One picture per capture: later messages don't resend it
+    ClaudePalette.Post(_ => Clear());
+    _pending = null;
 
     var shown = launch.DisplayText ?? launch.Prompt;
     launch.Content.Add(new JsonObject
@@ -75,15 +111,15 @@ internal sealed class ViewImageFeature : IPaletteFeature
       {
         ["type"] = "base64",
         ["media_type"] = "image/png",
-        ["data"] = base64,
+        ["data"] = data,
       },
     });
     launch.SystemPrompt.Add("The user attached an image of the current Civil 3D drawing view to this message.");
     launch.DisplayText = "[view attached] " + shown;
   }
 
-  /// <summary>The active view as a PNG (base64), with the drawing window's aspect ratio.</summary>
-  private static string CaptureView(Document doc)
+  /// <summary>The active view as a bitmap, with the drawing window's aspect ratio.</summary>
+  private static Bitmap CaptureView(Document doc)
   {
     // The current view's width/height in drawing units has the same aspect ratio as the window
     double aspect = 1.6;
@@ -101,10 +137,7 @@ internal sealed class ViewImageFeature : IPaletteFeature
     if (aspect >= 1) { width = MaxSide; height = (uint)Math.Max(1, Math.Round(MaxSide / aspect)); }
     else { height = MaxSide; width = (uint)Math.Max(1, Math.Round(MaxSide * aspect)); }
 
-    using Bitmap image = doc.CapturePreviewImage(width, height)
-      ?? throw new InvalidOperationException("Civil 3D returned no image");
-    using var stream = new MemoryStream();
-    image.Save(stream, ImageFormat.Png);
-    return Convert.ToBase64String(stream.ToArray());
+    return doc.CapturePreviewImage(width, height)
+           ?? throw new InvalidOperationException("Civil 3D returned no image");
   }
 }
