@@ -151,10 +151,10 @@ internal sealed class UndoTurnFeature : IPaletteFeature
 
   private static string LinkText(UndoInfo info) =>
     info.Undone ? "Undone"
-    : info.Closed ? "Undo turn (drawing closed)"
-    : info.Stale ? "Undo turn (not available after a manual undo)"
+    : info.Closed ? "Undo task (drawing closed)"
+    : info.Stale ? "Undo task (not available after a manual undo)"
     : info.Undoing ? "Undoing…"
-    : info.Committed == 1 ? "Undo turn (1 change)" : $"Undo turn ({info.Committed} changes)";
+    : info.Committed == 1 ? "Undo task (1 change)" : $"Undo task ({info.Committed} changes)";
 
   /// <summary>The newest turn whose changes are still in its drawing: the only one UNDO Back can reach.</summary>
   private Turn? Top => _stack.LastOrDefault(t => Info(t) is { Undone: false, Closed: false, Stale: false });
@@ -184,19 +184,19 @@ internal sealed class UndoTurnFeature : IPaletteFeature
 
     if (palette.IsBusy)
     {
-      palette.AppendError("Wait for Claude to finish before undoing a turn.");
+      palette.AppendError("Wait for Claude to finish before undoing a task.");
       return;
     }
 
     var name = SafeFileName(info.Document);
     if (App.DocumentManager.MdiActiveDocument != info.Document)
     {
-      palette.AppendError($"Turn {turn.Number} changed {name}. Switch to that drawing to undo it.");
+      palette.AppendError($"Task {turn.Number} changed {name}. Switch to that drawing to undo it.");
       return;
     }
 
     var answer = MessageBox.Show(palette,
-      $"Roll {name} back to before Claude's first change in turn {turn.Number}?\n\n" +
+      $"Roll {name} back to before Claude's first change in task {turn.Number}?\n\n" +
       "This also undoes anything else done in the drawing since then.",
       "Undo Claude's changes", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
     if (answer != DialogResult.Yes) return;
@@ -218,12 +218,12 @@ internal sealed class UndoTurnFeature : IPaletteFeature
 
       info.Undone = true;
       _pendingNotes.Add(
-        $"Note: the user undid all drawing changes from an earlier request (turn {turn.Number}: " +
+        $"Note: the user undid all drawing changes from an earlier request (task {turn.Number}: " +
         $"\"{ConversationLog.FirstLine(turn.Prompt, 120)}\"). Those changes no longer exist in the drawing.");
     }
     catch (Exception ex)
     {
-      palette.AppendError($"Could not undo turn {turn.Number}: {ex.Message}");
+      palette.AppendError($"Could not undo task {turn.Number}: {ex.Message}");
     }
     finally
     {
