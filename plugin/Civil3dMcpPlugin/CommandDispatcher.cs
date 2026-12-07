@@ -59,7 +59,7 @@ public static class CommandDispatcher
       task.Wait(); // Safe because we're in ExecuteInCommandContextAsync
 
       return task.Result;
-    }, write: !readOnly);
+    }, write: !readOnly, code: code);
   }
 
   /// <summary>Health check — verifies the plugin is alive and Civil 3D is responsive.</summary>

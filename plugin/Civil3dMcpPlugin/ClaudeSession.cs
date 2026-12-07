@@ -14,8 +14,11 @@ namespace Civil3DMcpPlugin;
 ///
 /// The command returns immediately: Civil 3D's main thread must stay free so the
 /// plugin can run Claude's queries while the process is working.
+///
+/// Partial so optional features can add to it in their own files; most features
+/// only need the hooks in <see cref="IPaletteFeature"/>.
 /// </summary>
-internal static class ClaudeSession
+internal static partial class ClaudeSession
 {
   public const string McpServerName = "civil3d";
 
@@ -88,10 +91,27 @@ internal static class ClaudeSession
 
     string drawing = App.DocumentManager.MdiActiveDocument?.Name ?? "";
 
+    // Features add to the launch: arguments, system prompt, images, a different display text…
+    var launch = new LaunchContext
+    {
+      Prompt = prompt,
+      DisplayText = displayText,
+      NewConversation = newConversation,
+      Drawing = drawing,
+      SessionId = _sessionId,
+    };
+    PaletteFeatures.ForEach(f => f.BeforeLaunch(launch));
+    if (launch.Cancel)
+    {
+      var reason = launch.CancelReason;
+      if (!string.IsNullOrWhiteSpace(reason)) ClaudePalette.Post(c => c.AppendError(reason));
+      return;
+    }
+
     ProcessStartInfo startInfo;
     try
     {
-      startInfo = BuildStartInfo(drawing);
+      startInfo = BuildStartInfo(launch);
     }
     catch (Exception ex)
     {
@@ -103,7 +123,7 @@ internal static class ClaudeSession
     var stderr = new StringBuilder();
     process.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (stderr) stderr.AppendLine(e.Data); };
 
-    var shown = displayText ?? prompt;
+    var shown = launch.DisplayText ?? launch.Prompt;
     ClaudePalette.Post(c => { c.AppendUser(shown); c.SetBusy(true); });
 
     try
@@ -127,10 +147,28 @@ internal static class ClaudeSession
     _tokensBeforeMessage = _messageTokens = _messageEstimate = 0;
 
     process.BeginErrorReadLine();
-    process.StandardInput.Write(prompt);
+    process.StandardInput.Write(StdinPayload(launch));
     process.StandardInput.Close();
 
     _ = Task.Run(() => PumpOutputAsync(process, stderr));
+  }
+
+  /// <summary>
+  /// What goes to Claude Code's stdin: the plain prompt, or, when features added content
+  /// such as images, one stream-json user message with the prompt and that content.
+  /// </summary>
+  private static string StdinPayload(LaunchContext launch)
+  {
+    if (launch.Content.Count == 0) return launch.Prompt;
+
+    var content = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = launch.Prompt });
+    foreach (var block in launch.Content) content.Add(block.DeepClone());
+    var message = new JsonObject
+    {
+      ["type"] = "user",
+      ["message"] = new JsonObject { ["role"] = "user", ["content"] = content },
+    };
+    return message.ToJsonString() + "\n";
   }
 
   private static async Task PumpOutputAsync(Process process, StringBuilder stderr)
@@ -188,6 +226,8 @@ internal static class ClaudeSession
     try { evt = JsonNode.Parse(line) as JsonObject; }
     catch { return false; }
     if (evt == null) return false;
+
+    PaletteFeatures.ForEach(f => f.OnEvent(evt));
 
     var type = evt["type"]?.ToString();
     switch (type)
@@ -305,7 +345,11 @@ internal static class ClaudeSession
         }
         else if (evt["duration_ms"]?.GetValue<double>() is double ms)
         {
-          ClaudePalette.Post(c => c.AppendFooter($"done in {ms / 1000:0.0}s"));
+          // Features may add to the footer, e.g. "done in 4.2s · 12.3k tokens · $0.04"
+          var parts = new List<string> { $"done in {ms / 1000:0.0}s" };
+          PaletteFeatures.ForEach(f => { if (f.FooterNote(evt) is { Length: > 0 } note) parts.Add(note); });
+          var footer = string.Join(" · ", parts);
+          ClaudePalette.Post(c => c.AppendFooter(footer));
         }
         return true;
       }
@@ -463,8 +507,9 @@ internal static class ClaudeSession
   private static string Tail(string text, int max) =>
     text.Length <= max ? text : "…" + text[^max..];
 
-  private static ProcessStartInfo BuildStartInfo(string drawing)
+  private static ProcessStartInfo BuildStartInfo(LaunchContext launch)
   {
+    var drawing = launch.Drawing;
     var claude = ClaudePaths.FindClaude()
       ?? throw new InvalidOperationException(
         "Could not find the Claude Code CLI (claude.exe). Install Claude Code, or set the CIVIL3D_CLAUDE_PATH environment variable.");
@@ -527,10 +572,22 @@ internal static class ClaudeSession
       // changes, every connector tool, any other skill) goes through the approval dialog
       "--allowedTools", string.Join(",",
         new[] { $"mcp__{McpServerName}__civil3d_query", $"mcp__{McpServerName}__civil3d_skills" }
-          .Concat(skills.Select(s => $"Skill({s.Name})"))),
+          .Concat(skills.Select(s => $"Skill({s.Name})"))
+          .Concat(launch.AllowedTools)),
       "--permission-prompt-tool", $"mcp__{McpServerName}__civil3d_approve",
-      "--append-system-prompt", SystemPrompt(drawing, connectors, skills),
+      "--append-system-prompt", string.Join(" ", new[] { SystemPrompt(drawing, connectors, skills) }.Concat(launch.SystemPrompt)),
     };
+    if (launch.DisallowedTools.Count > 0)
+    {
+      args.Add("--disallowedTools");
+      args.Add(string.Join(",", launch.DisallowedTools));
+    }
+    if (launch.Content.Count > 0)
+    {
+      // The prompt goes in as a stream-json message so it can carry images (see StdinPayload)
+      args.Add("--input-format");
+      args.Add("stream-json");
+    }
 
     var settings = new JsonObject();
     if (connectors.Count == 0)
@@ -545,16 +602,18 @@ internal static class ClaudeSession
     }
     // Hide every skill except the chosen ones
     if (SkillCatalog.BuildOverrides(skills) is { } overrides) settings["skillOverrides"] = overrides;
+    foreach (var (key, value) in launch.Settings) settings[key] = value?.DeepClone();
     if (settings.Count > 0)
     {
       args.Add("--settings");
       args.Add(settings.ToJsonString());
     }
-    if (_sessionId != null)
+    if (launch.SessionId != null)
     {
       args.Add("--resume");
-      args.Add(_sessionId);
+      args.Add(launch.SessionId);
     }
+    args.AddRange(launch.Args);
     foreach (var a in args) psi.ArgumentList.Add(a);
 
     return psi;

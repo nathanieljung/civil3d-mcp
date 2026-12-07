@@ -22,6 +22,7 @@ public sealed class PluginEntry : IExtensionApplication
     {
       UiThread.Initialize();
       PluginRuntime.StartServer();
+      PaletteFeatures.ForEach(f => f.OnPluginLoaded());
       WriteMessage("Civil3D MCP plugin initialized. Type CLAUDE to ask Claude about this drawing.");
     }
     catch (System.Exception ex)
