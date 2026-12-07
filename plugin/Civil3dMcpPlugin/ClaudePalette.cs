@@ -235,6 +235,9 @@ internal sealed partial class ClaudePaletteControl : UserControl
   /// <summary>Add an item to the toolbar above the input (after Skills and Connectors).</summary>
   public void AddToolbarItem(ToolStripItem item) => _toolbar.Items.Add(item);
 
+  /// <summary>The control the conversation is drawn in, for hover effects (see <see cref="ConversationLog.PromptAt"/>).</summary>
+  public Control ConversationView => _log;
+
   /// <summary>Add a control (e.g. a chip) to the row just above the input. The row hides when nothing in it is visible.</summary>
   public void AddInputAccessory(Control control) => _accessories.Controls.Add(control);
 

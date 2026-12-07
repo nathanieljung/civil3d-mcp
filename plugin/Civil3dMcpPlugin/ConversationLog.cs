@@ -380,6 +380,34 @@ internal sealed partial class ConversationLog
 
   public bool IsOverClickable(Point location) => HitTest(location) != null;
 
+  /// <summary>Text before the prompt on a turn's first line.</summary>
+  private const string PromptPrefix = "\nYou: ";
+
+  /// <summary>
+  /// The prompt under the mouse: the turn, the character index within <see cref="Turn.Prompt"/>,
+  /// and the hovered line (client coordinates, from the start of the prompt). Null when the
+  /// mouse isn't over a prompt. For features that show something on hover.
+  /// </summary>
+  public (Turn Turn, int Index, Rectangle Line)? PromptAt(Point location)
+  {
+    if (_turns.Count == 0 || _box.TextLength == 0) return null;
+    int index = _box.GetCharIndexFromPosition(location);
+    var pos = _box.GetPositionFromCharIndex(index);
+    int lineHeight = _box.Font.Height + 4;
+    if (location.Y < pos.Y || location.Y > pos.Y + lineHeight) return null;
+
+    foreach (var turn in _turns)
+    {
+      if (turn.Prompt.Length == 0) continue;
+      int start = turn.Start + PromptPrefix.Length;
+      if (index < start || index >= start + turn.Prompt.Length) continue;
+      var first = _box.GetPositionFromCharIndex(start);
+      int left = first.Y == pos.Y ? first.X : 0;
+      return (turn, index - start, new Rectangle(left, pos.Y, Math.Max(1, _box.ClientSize.Width - left), lineHeight));
+    }
+    return null;
+  }
+
   public bool AnyCollapsed => _turns.Any(t => t.Groups.Any(g => g.CanExpand && !g.Expanded));
   public bool AnyExpanded => _turns.Any(t => t.Groups.Any(g => g.Expanded));
 
@@ -521,7 +549,7 @@ internal sealed partial class ConversationLog
 
   private List<Run> BuildRuns(Turn turn)
   {
-    var runs = new List<Run> { new(turn.Prompt.Length > 0 ? "\nYou: " + turn.Prompt + "\n" : "\n", UserColor, Bold: true) };
+    var runs = new List<Run> { new(turn.Prompt.Length > 0 ? PromptPrefix + turn.Prompt + "\n" : "\n", UserColor, Bold: true) };
     int offset = runs[0].Text.Length;
     void Add(Run run) { runs.Add(run); offset += run.Text.Length; }
 
