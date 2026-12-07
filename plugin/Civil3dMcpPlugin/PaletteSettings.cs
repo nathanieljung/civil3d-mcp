@@ -71,9 +71,19 @@ internal sealed class SettingsFeature : IPaletteFeature
   {
     private readonly List<SettingsSection> _sections;
 
+    private const int ContentWidth = 400;
+    private const int MaxClientHeight = 640;
+    private readonly Panel _scroll;
+    private readonly TableLayoutPanel _table;
+    private readonly FlowLayoutPanel _buttons;
+    private readonly Control? _focused;
+
     public SettingsDialog(List<SettingsSection> sections, string? focus)
     {
       _sections = sections;
+      // Scale with the monitor's DPI, sizes below are at 96 DPI
+      AutoScaleDimensions = new SizeF(96f, 96f);
+      AutoScaleMode = AutoScaleMode.Dpi;
       Text = "Claude settings";
       Font = new Font("Segoe UI", 9f);
       FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -81,49 +91,65 @@ internal sealed class SettingsFeature : IPaletteFeature
       MinimizeBox = false;
       MaximizeBox = false;
       ShowInTaskbar = false;
-      AutoScaleMode = AutoScaleMode.Font;
-      ClientSize = new Size(440, 420);
+      ClientSize = new Size(ContentWidth + 24 + SystemInformation.VerticalScrollBarWidth, 300);
 
-      var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 40, Padding = new Padding(8, 6, 8, 6) };
+      _buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Padding = new Padding(8, 6, 8, 8) };
       var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Width = 80 };
       var ok = new Button { Text = "OK", Width = 80 };
       ok.Click += (_, _) => Accept();
-      buttons.Controls.Add(cancel);
-      buttons.Controls.Add(ok);
+      _buttons.Controls.Add(cancel);
+      _buttons.Controls.Add(ok);
       AcceptButton = ok;
       CancelButton = cancel;
 
-      var body = new FlowLayoutPanel
+      // One column: heading, rule, controls, for each section
+      _table = new TableLayoutPanel
       {
-        Dock = DockStyle.Fill,
-        FlowDirection = FlowDirection.TopDown,
-        WrapContents = false,
-        AutoScroll = true,
-        Padding = new Padding(10, 8, 10, 4),
+        ColumnCount = 1,
+        AutoSize = true,
+        AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        Location = new Point(0, 0),
+        Padding = new Padding(12, 10, 12, 4),
+        GrowStyle = TableLayoutPanelGrowStyle.AddRows,
       };
-      int width = ClientSize.Width - 20 - SystemInformation.VerticalScrollBarWidth;
-      GroupBox? focused = null;
+      _table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, ContentWidth));
+      var headingFont = new Font(Font, FontStyle.Bold);
+      bool first = true;
       foreach (var section in sections)
       {
-        var group = new GroupBox
+        var heading = new Label
         {
           Text = section.Title,
-          Width = width,
           AutoSize = true,
-          AutoSizeMode = AutoSizeMode.GrowAndShrink,
-          Padding = new Padding(8, 6, 8, 8),
-          Margin = new Padding(0, 0, 0, 10),
+          Font = headingFont,
+          ForeColor = Color.FromArgb(0x1F, 0x4E, 0x8C),
+          Margin = new Padding(0, first ? 0 : 14, 0, 3),
         };
-        section.Content.Location = new Point(8, 22);
-        section.Content.Width = width - 16;
-        group.Controls.Add(section.Content);
-        body.Controls.Add(group);
-        if (focus != null && string.Equals(section.Title, focus, StringComparison.OrdinalIgnoreCase)) focused = group;
+        var rule = new Label { AutoSize = false, Height = 1, Width = ContentWidth, BackColor = Color.FromArgb(0xD8, 0xD8, 0xD8), Margin = new Padding(0, 0, 0, 6) };
+        section.Content.Margin = new Padding(0);
+        _table.Controls.Add(heading);
+        _table.Controls.Add(rule);
+        _table.Controls.Add(section.Content);
+        if (focus != null && string.Equals(section.Title, focus, StringComparison.OrdinalIgnoreCase)) _focused = heading;
+        first = false;
       }
 
-      Controls.Add(body);
-      Controls.Add(buttons);
-      if (focused != null) Shown += (_, _) => body.ScrollControlIntoView(focused);
+      _scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+      _scroll.Controls.Add(_table);
+      Controls.Add(_scroll);
+      Controls.Add(_buttons);
+    }
+
+    /// <summary>Fit the dialog to its contents (after DPI scaling), scrolling only when it gets tall.</summary>
+    protected override void OnLoad(EventArgs e)
+    {
+      base.OnLoad(e);
+      var content = _table.GetPreferredSize(Size.Empty);
+      int maxHeight = (int)(MaxClientHeight * DeviceDpi / 96.0);
+      int height = Math.Min(content.Height + _buttons.Height, maxHeight);
+      int width = content.Width + (content.Height + _buttons.Height > maxHeight ? SystemInformation.VerticalScrollBarWidth : 0);
+      ClientSize = new Size(width, height);
+      if (_focused != null) _scroll.ScrollControlIntoView(_focused);
     }
 
     private void Accept()
