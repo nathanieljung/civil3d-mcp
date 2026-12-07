@@ -18,20 +18,17 @@ internal sealed class InputChip : FlowLayoutPanel
   private readonly Label _text;
   private readonly Label _close;
   private readonly ToolTip _tip = new();
-  private readonly ToolTip _previewTip = new() { OwnerDraw = true, InitialDelay = 250, ReshowDelay = 100, AutoPopDelay = 30000 };
+  private readonly ImageTip _previewTip = new();
   private Image? _preview;
-  private const int PreviewMaxWidth = 420, PreviewMaxHeight = 320, CaptionHeight = 22;
 
-  /// <summary>A picture shown while the mouse is over the chip (null for none).</summary>
+  /// <summary>A picture shown above the chip while the mouse is over it (null for none).</summary>
   public Image? Preview
   {
     get => _preview;
     set
     {
       _preview = value;
-      // An owner-drawn tooltip: a separate popup window didn't show inside the AutoCAD palette
-      _previewTip.SetToolTip(_text, value == null ? null : " ");
-      _previewTip.SetToolTip(this, value == null ? null : " ");
+      _previewTip.Hide();
       if (value != null) _tip.SetToolTip(_text, null);
     }
   }
@@ -58,8 +55,13 @@ internal sealed class InputChip : FlowLayoutPanel
     _close = new Label { AutoSize = true, Text = "✕", Margin = new Padding(2, 2, 0, 0), Cursor = Cursors.Hand };
     _close.Click += (_, _) => Dismissed?.Invoke();
     _text.Click += (_, _) => TextClicked?.Invoke();
-    _previewTip.Popup += OnPreviewPopup;
-    _previewTip.Draw += OnPreviewDraw;
+    foreach (var c in new Control[] { this, _text, _close })
+    {
+      c.MouseEnter += (_, _) => ShowPreview();
+      c.MouseLeave += (_, _) => HidePreviewIfOutside();
+    }
+    _text.Click += (_, _) => _previewTip.Hide();
+    VisibleChanged += (_, _) => { if (!Visible) _previewTip.Hide(); };
     Controls.Add(_text);
     Controls.Add(_close);
     SetActive(true);
@@ -80,39 +82,17 @@ internal sealed class InputChip : FlowLayoutPanel
     _close.Visible = active;
   }
 
-  private Size PreviewImageSize()
+  private void ShowPreview()
   {
-    if (_preview == null) return Size.Empty;
-    double scale = Math.Min(1.0, Math.Min((double)PreviewMaxWidth / _preview.Width, (double)PreviewMaxHeight / _preview.Height));
-    return new Size(Math.Max(1, (int)(_preview.Width * scale)), Math.Max(1, (int)(_preview.Height * scale)));
+    if (_preview == null || !IsHandleCreated) return;
+    try { _previewTip.Show(_preview, PreviewCaption, this, ClientRectangle, _preview); }
+    catch { /* a preview is a nicety */ }
   }
 
-  private void OnPreviewPopup(object? sender, PopupEventArgs e)
+  /// <summary>Moving between the chip's parts raises MouseLeave too: hide only when the mouse left the chip.</summary>
+  private void HidePreviewIfOutside()
   {
-    if (_preview == null) { e.Cancel = true; return; }
-    var size = PreviewImageSize();
-    int captionHeight = string.IsNullOrEmpty(PreviewCaption) ? 0 : CaptionHeight;
-    e.ToolTipSize = new Size(Math.Max(size.Width, 200) + 8, size.Height + captionHeight + 8);
-  }
-
-  private void OnPreviewDraw(object? sender, DrawToolTipEventArgs e)
-  {
-    var g = e.Graphics;
-    g.FillRectangle(Brushes.White, e.Bounds);
-    if (_preview != null)
-    {
-      var size = PreviewImageSize();
-      g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-      g.DrawImage(_preview, new Rectangle(4, 4, size.Width, size.Height));
-      if (!string.IsNullOrEmpty(PreviewCaption))
-      {
-        var captionBox = new Rectangle(4, 4 + size.Height, e.Bounds.Width - 8, CaptionHeight);
-        TextRenderer.DrawText(g, PreviewCaption, Font, captionBox, Color.FromArgb(0x55, 0x55, 0x55),
-          TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
-      }
-    }
-    using var pen = new Pen(Color.FromArgb(0xB0, 0xB0, 0xB0));
-    g.DrawRectangle(pen, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
+    if (!ClientRectangle.Contains(PointToClient(Cursor.Position))) _previewTip.Hide();
   }
 
   protected override void Dispose(bool disposing)
