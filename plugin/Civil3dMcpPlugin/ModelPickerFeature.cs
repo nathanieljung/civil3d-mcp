@@ -10,7 +10,7 @@ namespace Civil3DMcpPlugin;
 /// default to Claude Code's own settings; a choice applies from the next message on and
 /// the conversation carries on (Claude Code accepts --model and --effort with --resume).
 /// </summary>
-internal sealed class ModelPickerFeature : IPaletteFeature
+internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
 {
   private const string SettingsFile = "palette-model.json";
 
@@ -62,6 +62,68 @@ internal sealed class ModelPickerFeature : IPaletteFeature
     lock (_gate) { model = _model; effort = _effort; }
     if (model != null) launch.Args.AddRange(new[] { "--model", model });
     if (effort != null) launch.Args.AddRange(new[] { "--effort", effort });
+  }
+
+  // ---- Settings --------------------------------------------------------------
+
+  public int SettingsOrder => 5;
+
+  public SettingsSection CreateSettings()
+  {
+    string? model, effort;
+    lock (_gate) { model = _model; effort = _effort; }
+
+    var panel = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+    panel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+    panel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+    var modelBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200, Margin = new Padding(0, 0, 0, 2) };
+    foreach (var m in Models) modelBox.Items.Add(m.Label);
+    modelBox.SelectedIndex = Math.Max(0, Array.FindIndex(Models, m => m.Alias == model));
+    var modelHint = new Label { AutoSize = true, MaximumSize = new Size(320, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(0, 0, 0, 8) };
+    modelBox.SelectedIndexChanged += (_, _) => modelHint.Text = Models[Math.Max(0, modelBox.SelectedIndex)].Hint;
+    modelHint.Text = Models[modelBox.SelectedIndex].Hint;
+
+    var effortBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200, Margin = new Padding(0, 0, 0, 2) };
+    foreach (var level in Efforts) effortBox.Items.Add(level == null ? "Default" : Capitalize(level));
+    effortBox.SelectedIndex = Math.Max(0, Array.IndexOf(Efforts, effort));
+    var effortHint = new Label
+    {
+      Text = "Higher effort thinks longer: better on hard requests, slower and uses more.",
+      AutoSize = true, MaximumSize = new Size(320, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(0, 0, 0, 6),
+    };
+
+    Label Caption(string text) => new() { Text = text, AutoSize = true, Margin = new Padding(0, 4, 8, 0) };
+    panel.Controls.Add(Caption("Model:"), 0, 0);
+    panel.Controls.Add(modelBox, 1, 0);
+    panel.Controls.Add(modelHint, 1, 1);
+    panel.Controls.Add(Caption("Effort:"), 0, 2);
+    panel.Controls.Add(effortBox, 1, 2);
+    panel.Controls.Add(effortHint, 1, 3);
+    var note = new Label
+    {
+      Text = "Default uses Claude Code's own setting. Changes apply to your next message; the conversation continues. " +
+             "The Model button on the toolbar sets the same values.",
+      AutoSize = true, MaximumSize = new Size(390, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(0, 2, 0, 0),
+    };
+    panel.Controls.Add(note, 0, 4);
+    panel.SetColumnSpan(note, 2);
+
+    return new SettingsSection
+    {
+      Title = "Model",
+      Content = panel,
+      Apply = () =>
+      {
+        lock (_gate)
+        {
+          _model = Models[Math.Max(0, modelBox.SelectedIndex)].Alias;
+          _effort = Efforts[Math.Max(0, effortBox.SelectedIndex)];
+        }
+        Save();
+        UpdateButton();
+      },
+    };
   }
 
   private sealed record ModelChoice(string? Alias);
