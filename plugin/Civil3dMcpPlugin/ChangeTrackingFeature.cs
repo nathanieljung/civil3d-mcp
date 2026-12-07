@@ -196,8 +196,8 @@ internal sealed class ChangeTrackingFeature : IPaletteFeature
         name = ReadName(obj);
         if (obj is AcEntity entity)
         {
-          isEntity = true;
           layer = Safe(() => entity.Layer);
+          isEntity = !obj.IsErased && IsInLayout(tr, entity);
         }
       }
       catch
@@ -209,6 +209,19 @@ internal sealed class ChangeTrackingFeature : IPaletteFeature
 
     tr.Commit();
     return set;
+  }
+
+  /// <summary>True when the entity is in model space or a paper space, not inside a block definition.</summary>
+  private static bool IsInLayout(Transaction tr, AcEntity entity)
+  {
+    try
+    {
+      return tr.GetObject(entity.OwnerId, OpenMode.ForRead) is BlockTableRecord owner && owner.IsLayout;
+    }
+    catch
+    {
+      return false;
+    }
   }
 
   /// <summary>Class name of the managed wrapper (Alignment, CogoPoint, Line…), else the DXF name.</summary>
@@ -376,7 +389,8 @@ internal sealed class ChangeTrackingFeature : IPaletteFeature
       string? problem = null;
       await App.DocumentManager.ExecuteInCommandContextAsync(_ =>
       {
-        problem = ZoomAndSelect(doc, ids);
+        try { problem = ZoomAndSelect(doc, ids); }
+        catch (Exception ex) { problem = $"Could not zoom to the changes: {ex.Message}"; }
         return Task.CompletedTask;
       }, null);
 
@@ -388,45 +402,103 @@ internal sealed class ChangeTrackingFeature : IPaletteFeature
     }
   }
 
-  /// <summary>Runs in the command context. Returns a problem to report, or null.</summary>
+  /// <summary>Runs in the command context. Returns a problem to report, or null. Never throws.</summary>
   private static string? ZoomAndSelect(Document doc, ObjectId[] ids)
   {
-    var db = doc.Database;
-    var ed = doc.Editor;
-    Extents3d? extents = null;
-    bool allInModelSpace = true;
-
-    using (doc.LockDocument())
-    using (var tr = db.TransactionManager.StartTransaction())
+    try
     {
+      var db = doc.Database;
+      var ed = doc.Editor;
       var modelSpace = SymbolUtilityServices.GetBlockModelSpaceId(db);
-      foreach (var id in ids)
+
+      // Which space each entity is in (model space or a layout's paper space)
+      var bySpace = new Dictionary<ObjectId, List<ObjectId>>();
+      var layoutOf = new Dictionary<ObjectId, ObjectId>();
+      using (doc.LockDocument())
+      using (var tr = db.TransactionManager.StartTransaction())
       {
-        if (tr.GetObject(id, OpenMode.ForRead) is not AcEntity entity) continue;
-        if (entity.OwnerId != modelSpace) allInModelSpace = false;
-        try
+        foreach (var id in ids)
         {
-          var e = entity.GeometricExtents;
-          if (extents is { } current) { current.AddExtents(e); extents = current; }
-          else extents = e;
+          if (id.IsNull || id.IsErased || !id.IsValid) continue;
+          if (tr.GetObject(id, OpenMode.ForRead, false) is not AcEntity entity) continue;
+          if (tr.GetObject(entity.OwnerId, OpenMode.ForRead) is not BlockTableRecord owner || !owner.IsLayout) continue;
+          if (!bySpace.TryGetValue(owner.ObjectId, out var list)) bySpace[owner.ObjectId] = list = new List<ObjectId>();
+          list.Add(id);
+          layoutOf[owner.ObjectId] = owner.LayoutId;
         }
-        catch
+        tr.Commit();
+      }
+      if (bySpace.Count == 0) return "The changed objects are inside block definitions, so there is nothing to zoom to.";
+
+      // Model space first, else the first paper space
+      var space = bySpace.ContainsKey(modelSpace) ? modelSpace : bySpace.Keys.First();
+      var selected = bySpace[space].ToArray();
+      int skipped = ids.Length - selected.Length;
+
+      if (space == modelSpace)
+      {
+        // Model space objects can't be seen from a layout's paper space: go to the Model tab
+        if (!db.TileMode && Convert.ToInt32(App.GetSystemVariable("CVPORT")) == 1)
         {
-          // Some objects have no extents (empty or not drawn); they're still selected
+          LayoutManager.Current.CurrentLayout = "Model";
         }
       }
-      tr.Commit();
-    }
+      else
+      {
+        string? layoutName = null;
+        using (doc.LockDocument())
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+          if (tr.GetObject(layoutOf[space], OpenMode.ForRead) is Layout layout) layoutName = layout.LayoutName;
+          tr.Commit();
+        }
+        if (layoutName == null) return "Could not find the layout the changed objects are on.";
+        if (db.TileMode || LayoutManager.Current.CurrentLayout != layoutName) LayoutManager.Current.CurrentLayout = layoutName;
+        if (Convert.ToInt32(App.GetSystemVariable("CVPORT")) != 1) ed.SwitchToPaperSpace();
+      }
 
-    // Model space objects can't be seen from a layout's paper space: go to the Model tab
-    if (allInModelSpace && !db.TileMode && Convert.ToInt32(App.GetSystemVariable("CVPORT")) == 1)
+      // Extents of what's selected, read after the switch
+      Extents3d? extents = null;
+      using (doc.LockDocument())
+      using (var tr = db.TransactionManager.StartTransaction())
+      {
+        foreach (var id in selected)
+        {
+          if (tr.GetObject(id, OpenMode.ForRead, false) is not AcEntity entity) continue;
+          try
+          {
+            var e = entity.GeometricExtents;
+            if (!IsSane(e)) continue;
+            if (extents is { } current) { current.AddExtents(e); extents = current; }
+            else extents = e;
+          }
+          catch
+          {
+            // Some objects have no extents (empty or not drawn); they're still selected
+          }
+        }
+        tr.Commit();
+      }
+
+      if (extents is { } box) ZoomTo(ed, box);
+      ed.SetImpliedSelection(selected);
+
+      if (extents == null) return "The changed objects have no extents to zoom to; they are selected.";
+      if (skipped > 0) return $"Showing {selected.Length} changed object(s); {skipped} more are in another layout or inside block definitions.";
+      return null;
+    }
+    catch (Exception ex)
     {
-      LayoutManager.Current.CurrentLayout = "Model";
+      return $"Could not zoom to the changes: {ex.Message}";
     }
+  }
 
-    if (extents is { } box) ZoomTo(ed, box);
-    ed.SetImpliedSelection(ids);
-    return extents == null ? "The changed objects have no extents to zoom to; they are selected." : null;
+  /// <summary>Extents a view can be set to (no NaN, infinity or absurd sizes).</summary>
+  private static bool IsSane(Extents3d e)
+  {
+    double[] values = { e.MinPoint.X, e.MinPoint.Y, e.MinPoint.Z, e.MaxPoint.X, e.MaxPoint.Y, e.MaxPoint.Z };
+    return values.All(v => !double.IsNaN(v) && !double.IsInfinity(v) && Math.Abs(v) < 1e12)
+           && e.MaxPoint.X >= e.MinPoint.X && e.MaxPoint.Y >= e.MinPoint.Y;
   }
 
   /// <summary>Set the current view to show the extents with a margin.</summary>
@@ -448,7 +520,7 @@ internal sealed class ChangeTrackingFeature : IPaletteFeature
     height += 2 * margin;
 
     // Keep the window's aspect ratio so nothing is cut off
-    double aspect = view.Width / view.Height;
+    double aspect = view.Height > 0 && view.Width > 0 ? view.Width / view.Height : 1.0;
     if (width / height < aspect) width = height * aspect; else height = width / aspect;
 
     view.CenterPoint = new Point2d((box.MinPoint.X + box.MaxPoint.X) / 2, (box.MinPoint.Y + box.MaxPoint.Y) / 2);
