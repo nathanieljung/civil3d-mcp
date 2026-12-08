@@ -59,7 +59,7 @@ Both were verified in a rolled-back test on 1st Ave NW.
 | Symptom | Cause / fix |
 |---|---|
 | `Station is out of range of the transition set` | The station is past the region limit, usually from rounding (10098.14 vs. 10098.135474). Use the exact `BaselineRegion.StartStation`/`EndStation`. |
-| Tool call times out, but the change happened | Corridor rebuilds take more than 2 minutes on 6th Ave South. Set `CIVIL3D_COMMAND_TIMEOUT` to 600000, and always re-query before retrying. |
+| Long corridor rebuilds | Rebuilds took more than 2 minutes on 6th Ave South, which used to hit a fixed 2-minute timeout even though the change went through. There's no fixed limit any more: the server waits as long as Civil 3D reports progress, including the time it spends updating the drawing after the script, up to `CIVIL3D_RUN_TIMEOUT` (30 min). If a call does fail as "still running" or "stopped responding", re-query before retrying. |
 | `'Subassembly' is a namespace but is used like a type` | Use `Autodesk.Civil.DatabaseServices.Subassembly`. |
 | `'Entity' is an ambiguous reference` | Use `Autodesk.AutoCAD.DatabaseServices.Entity` (Civil also defines `Entity`). |
 | `AppliedAssembly` has no `Station` | Read it from any link point: `CalculatedPoint.StationOffsetElevationToBaseline.X` (Y = offset, Z = elevation). |
