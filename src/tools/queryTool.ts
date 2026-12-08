@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { withApplicationConnection } from "../utils/ConnectionManager.js";
+import { describeScriptError, scriptTiming } from "../utils/scriptProgress.js";
 import { createLogger } from "../utils/logger.js";
 
 const log = createLogger("QueryTool");
@@ -18,7 +19,8 @@ export function registerQueryTool(server: McpServer) {
     "Execute C# code in Civil 3D in READ-ONLY mode (no changes saved). " +
       "Available globals: Document, CivilDoc, Database, Transaction, Editor. " +
       "All Civil 3D namespaces are auto-imported. Return a value to get results as JSON. " +
-      "Use this for querying data: listing objects, getting properties, analyzing surfaces, etc.",
+      "Use this for querying data: listing objects, getting properties, analyzing surfaces, etc." +
+      " Long-running scripts are fine: there is no fixed time limit while Civil 3D is working (the server waits as long as Civil 3D reports progress, up to 30 minutes), and a script that has to wait for the user to finish a command is never run late.",
     {
       code: z.string().describe(
         "C# code to query data. Has access to Document, CivilDoc, Database, Transaction, Editor. " +
@@ -39,17 +41,18 @@ export function registerQueryTool(server: McpServer) {
       idempotentHint: true,
       openWorldHint: false,
     },
-    async (args) => {
+    async (args, extra) => {
       try {
         log.debug("Executing query", { description: args.description, code: args.code });
 
+        const timing = scriptTiming(extra);
         const result = await withApplicationConnection(async (client) =>
-          await client.sendCommand("executeCode", {
-            code: args.code,
-            readOnly: true,
-            description: args.description,
-          })
+          await client.runScript(
+            { code: args.code, readOnly: true, description: args.description },
+            timing.onProgress
+          )
         );
+        const note = timing.note();
 
         return {
           content: [
@@ -57,10 +60,11 @@ export function registerQueryTool(server: McpServer) {
               type: "text" as const,
               text: JSON.stringify(result, null, 2),
             },
+            ...(note ? [{ type: "text" as const, text: note }] : []),
           ],
         };
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = describeScriptError(error, false);
         log.error("Query failed", { error: message });
         return {
           content: [{ type: "text" as const, text: `Query failed: ${message}` }],

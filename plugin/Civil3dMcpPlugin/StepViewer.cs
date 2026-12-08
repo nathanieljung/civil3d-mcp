@@ -583,7 +583,7 @@ internal sealed partial class StepViewerForm : Form
         ["readOnly"] = !write,
         ["description"] = $"Re-run from step viewer: {step.Text}",
       };
-      var result = await CommandDispatcher.DispatchAsync("executeCode", parameters, CancellationToken.None);
+      var result = await CommandDispatcher.DispatchAsync("executeCode", parameters, RpcRequest.Local);
       text = $"── Re-run at {DateTime.Now:HH:mm:ss} · {ConversationLog.FormatDuration(clock.Elapsed)} ──\n{Pretty(PluginRuntime.ToJson(result))}";
     }
     catch (Exception ex)

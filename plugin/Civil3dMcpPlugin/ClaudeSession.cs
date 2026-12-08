@@ -250,6 +250,10 @@ internal static partial class ClaudeSession
       WorkingDirectory = workDir,
     };
     foreach (var a in ClaudeLaunch.BuildArgs(configPath, launch, connectors, skills)) psi.ArgumentList.Add(a);
+    // Heavy modeling scripts can run for many minutes: let Claude Code wait for the MCP server's own
+    // limits (CIVIL3D_RUN_TIMEOUT, 30 min by default) rather than its own, unless the user set one
+    if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MCP_TOOL_TIMEOUT")))
+      psi.Environment["MCP_TOOL_TIMEOUT"] = "3600000";
     return psi;
   }
 

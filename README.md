@@ -128,8 +128,20 @@ Keep the DLL inside the repo's folder structure: the palette finds the MCP serve
 |----------|---------|-------------|
 | `CIVIL3D_HOST` | `localhost` | Plugin host |
 | `CIVIL3D_PORT` | `8080` | Plugin port |
-| `CIVIL3D_COMMAND_TIMEOUT` | `120000` | Execution timeout (ms) |
+| `CIVIL3D_START_TIMEOUT` | `60000` | How long a script may wait for Civil 3D's command line (a running command, typed text, an open prompt or dialog) before it is given up without running (ms) |
+| `CIVIL3D_RUN_TIMEOUT` | `1800000` | How long to wait for a script that is running; `0` waits as long as it takes (ms) |
+| `CIVIL3D_HEARTBEAT_TIMEOUT` | `30000` | The plugin reports every 5s while a script waits or runs; this long without a report means Civil 3D stopped responding (ms) |
+| `CIVIL3D_COMMAND_TIMEOUT` | `120000` | Timeout for plugins too old to report progress, and for other requests (ms) |
+| `CIVIL3D_CONNECT_TIMEOUT` | `5000` | Connecting to the plugin (ms) |
+| `CIVIL3D_APPROVAL_TIMEOUT` | `900000` | How long the palette's approval dialog waits for an answer (ms) |
 | `LOG_LEVEL` | `info` | Log level |
+
+### Script timeouts
+
+A script can be slow for two different reasons, and they are reported differently:
+
+- **It never started.** Civil 3D only runs scripts at an idle command line. While a command is active, text is typed at the command line, or a prompt or dialog is open, the script waits, and the palette shows "Waiting for the command line (Esc frees it)". After `CIVIL3D_START_TIMEOUT` the plugin gives the script up, so it never runs late, and Claude is told which command was in the way and that nothing changed.
+- **It's running.** Heavy modeling can take minutes. The plugin reports every 5 seconds while the script runs, and the server waits as long as those reports keep coming, up to `CIVIL3D_RUN_TIMEOUT`. If that limit is reached, Claude is told the script may still finish and change the drawing, and not to run it again.
 
 ## Security
 

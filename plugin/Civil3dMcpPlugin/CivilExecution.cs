@@ -16,16 +16,19 @@ public static class CivilExecution
   /// Execute an operation within a proper document lock and transaction.
   /// If <paramref name="write"/> is true, the transaction is committed.
   /// </summary>
-  public static async Task<T> ExecuteAsync<T>(
+  internal static async Task<T> ExecuteAsync<T>(
     Func<Document, CivilDocument, Database, Transaction, T> action,
     bool write,
-    string? code = null)
+    string? code = null,
+    ScriptWatch? watch = null)
   {
     T? result = default;
     Exception? capturedException = null;
 
-    await App.DocumentManager.ExecuteInCommandContextAsync(async _ =>
+    DocumentCollection.ExecutionResult Queue() => App.DocumentManager.ExecuteInCommandContextAsync(async _ =>
     {
+      // Given up while waiting for the command line: the server already reported it, so never run late
+      if (watch != null && !watch.TryStart()) return;
       try
       {
         var doc = App.DocumentManager.MdiActiveDocument
@@ -64,9 +67,17 @@ public static class CivilExecution
       {
         capturedException = ex;
       }
+      finally
+      {
+        watch?.Finish();
+      }
 
       await Task.CompletedTask;
     }, null);
+
+    // With a watch, the script is queued only once the user isn't in a command (see ScriptWatch)
+    if (watch != null) await watch.RunAsync(() => Completion(Queue()));
+    else await Queue();
 
     if (capturedException != null)
     {
@@ -75,6 +86,8 @@ public static class CivilExecution
 
     return result!;
   }
+
+  private static async Task Completion(DocumentCollection.ExecutionResult queued) => await queued;
 
   /// <summary>
   /// Raised on the main thread, in the command context, before a write locks the drawing

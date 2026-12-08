@@ -40,6 +40,7 @@ public sealed class PluginEntry : IExtensionApplication
   {
     PluginLog.Write("Starting UI thread helper");
     UiThread.Initialize();
+    CommandWatch.Start();
     PluginLog.Write($"Starting listener on port {PluginRuntime.Port}");
     PluginRuntime.StartServer();
     PluginLog.Write("Loading palette features");

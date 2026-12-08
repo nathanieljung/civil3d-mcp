@@ -1,7 +1,12 @@
 import { test, describe, before, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { ApplicationClientConnection } from "../src/utils/SocketClient.js";
-import { FakePlugin } from "./helpers/fakePlugin.js";
+import { ApplicationClientConnection, CommandTimeoutError, ScriptProgress } from "../src/utils/SocketClient.js";
+import { FakePlugin, RpcRequest } from "./helpers/fakePlugin.js";
+
+/** One line of the plugin's newline-delimited replies. */
+const line = (message: unknown) => JSON.stringify(message) + "\n";
+const progress = (req: RpcRequest, stage: "waiting" | "running", elapsedMs: number, detail?: string) =>
+  line({ jsonrpc: "2.0", method: "progress", params: { id: req.id, stage, elapsedMs, detail } });
 
 describe("ApplicationClientConnection.sendCommand", () => {
   let plugin: FakePlugin;
@@ -52,6 +57,61 @@ describe("ApplicationClientConnection.sendCommand", () => {
 
   test("times out when the plugin never answers", async () => {
     plugin.respond = () => null;
-    await assert.rejects(connect().sendCommand("executeCode", {}, 150), /timed out after 150ms: executeCode/);
+    await assert.rejects(connect().sendCommand("executeCode", {}, 150), (e: any) =>
+      e instanceof CommandTimeoutError && e.kind === "no-answer" && /timed out after 150ms: executeCode/.test(e.message));
+  });
+
+  test("reads newline-delimited progress, then the response", async () => {
+    plugin.respond = (req) => [
+      progress(req, "waiting", 0, "the OFFSET command is active in Civil 3D"),
+      progress(req, "running", 0) + progress(req, "running", 5000),
+      line({ jsonrpc: "2.0", id: req.id, result: { done: true } }),
+    ];
+    const seen: ScriptProgress[] = [];
+    const result = await connect().sendCommand("executeCode", {}, 1000, { onProgress: (p) => seen.push(p) });
+
+    assert.deepEqual(result, { done: true });
+    assert.deepEqual(seen.map((p) => p.stage), ["waiting", "running", "running"]);
+    assert.equal(seen[0].detail, "the OFFSET command is active in Civil 3D");
+  });
+
+  test("a script that keeps reporting outlives the overall timeout", async () => {
+    // Overall timeout 100ms, but reports every 20ms for ~200ms
+    plugin.respond = (req) => [
+      ...Array.from({ length: 10 }, (_, i) => progress(req, "running", i * 20)),
+      line({ jsonrpc: "2.0", id: req.id, result: 42 }),
+    ];
+    const result = await connect().sendCommand("executeCode", {}, 100, { heartbeatTimeoutMs: 100, runTimeoutMs: 0 });
+    assert.equal(result, 42);
+  });
+
+  test("fails as 'silent' when a running script stops reporting", async () => {
+    plugin.respond = (req) => progress(req, "running", 0);
+    await assert.rejects(
+      connect().sendCommand("executeCode", {}, 1000, { heartbeatTimeoutMs: 100, runTimeoutMs: 0 }),
+      (e: any) => e instanceof CommandTimeoutError && e.kind === "silent" && /while the script was running/.test(e.message)
+    );
+  });
+
+  test("says a script waiting to start did not run when the plugin goes quiet", async () => {
+    plugin.respond = (req) => progress(req, "waiting", 0, "busy");
+    await assert.rejects(
+      connect().sendCommand("executeCode", {}, 1000, { heartbeatTimeoutMs: 100 }),
+      (e: any) => e instanceof CommandTimeoutError && e.kind === "silent" && /It did not run/.test(e.message)
+    );
+  });
+
+  test("stops waiting at the run limit and says the script may still change the drawing", async () => {
+    plugin.respond = (req) => Array.from({ length: 20 }, (_, i) => progress(req, "running", i * 20));
+    await assert.rejects(
+      connect().sendCommand("executeCode", {}, 1000, { heartbeatTimeoutMs: 1000, runTimeoutMs: 150 }),
+      (e: any) => e instanceof CommandTimeoutError && e.kind === "still-running" && /Don't run it again/.test(e.message)
+    );
+  });
+
+  test("runScript asks for progress and the start limit", async () => {
+    plugin.respond = (req) => line({ jsonrpc: "2.0", id: req.id, result: 1 });
+    await connect().runScript({ code: "return 1;", readOnly: true });
+    assert.deepEqual(plugin.requests.at(-1)!.params, { code: "return 1;", readOnly: true, progress: true, startTimeoutMs: 60000 });
   });
 });

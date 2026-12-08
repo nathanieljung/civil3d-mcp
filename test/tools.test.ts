@@ -2,6 +2,9 @@ import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { FakeMcpServer, FakePlugin, resultText } from "./helpers/fakePlugin.js";
 
+/** What every script request adds: progress reports and the default start limit. */
+const SCRIPT = { progress: true, startTimeoutMs: 60000 };
+
 // The tools connect through ConnectionManager, which reads the port when first
 // imported: start the fake plugin and set the environment before importing them.
 const plugin = await new FakePlugin().start();
@@ -55,7 +58,7 @@ describe("civil3d_query and civil3d_execute", () => {
 
     const result = await server.call("civil3d_query", { code: "return 1;" });
 
-    assert.deepEqual(plugin.requests.at(-1)?.params, { code: "return 1;", readOnly: true });
+    assert.deepEqual(plugin.requests.at(-1)?.params, { code: "return 1;", readOnly: true, ...SCRIPT });
     assert.deepEqual(JSON.parse(resultText(result)), [{ Name: "EG" }]);
     assert.notEqual(result.isError, true);
   });
@@ -67,7 +70,7 @@ describe("civil3d_query and civil3d_execute", () => {
 
     await server.call("civil3d_query", { code: "return 3;", description: "Count surfaces" });
 
-    assert.deepEqual(plugin.requests.at(-1)?.params, { code: "return 3;", readOnly: true, description: "Count surfaces" });
+    assert.deepEqual(plugin.requests.at(-1)?.params, { code: "return 3;", readOnly: true, description: "Count surfaces", ...SCRIPT });
   });
 
   test("execute runs code with write access and passes the description", async () => {
@@ -77,7 +80,36 @@ describe("civil3d_query and civil3d_execute", () => {
 
     await server.call("civil3d_execute", { code: "x", description: "Add points" });
 
-    assert.deepEqual(plugin.requests.at(-1)?.params, { code: "x", readOnly: false, description: "Add points" });
+    assert.deepEqual(plugin.requests.at(-1)?.params, { code: "x", readOnly: false, description: "Add points", ...SCRIPT });
+  });
+
+  test("a long script's result says how long it took, including Civil 3D's update", async () => {
+    plugin.respond = (req) => [
+      JSON.stringify({ jsonrpc: "2.0", method: "progress", params: { id: req.id, stage: "running", elapsedMs: 0 } }) + "\n",
+      JSON.stringify({
+        jsonrpc: "2.0", method: "progress",
+        params: { id: req.id, stage: "done", elapsedMs: 669000, scriptMs: 184800, updatingMs: 484200 },
+      }) + "\n",
+      JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { sections: 95351 } }) + "\n",
+    ];
+    const server = new FakeMcpServer();
+    registerExecuteTool(server as any);
+    const result = await server.call("civil3d_execute", { code: "x", description: "Densify corridor" });
+
+    assert.equal(result.content.length, 2);
+    assert.match(result.content[1].text, /ran for 3\.1 min, then Civil 3D spent 8\.1 min updating the drawing/);
+    assert.match(result.content[1].text, /11\.2 min in all/);
+  });
+
+  test("a quick script's result has no timing note", async () => {
+    plugin.respond = (req) => [
+      JSON.stringify({ jsonrpc: "2.0", method: "progress", params: { id: req.id, stage: "done", elapsedMs: 800, scriptMs: 800, updatingMs: 0 } }) + "\n",
+      JSON.stringify({ jsonrpc: "2.0", id: req.id, result: 1 }) + "\n",
+    ];
+    const server = new FakeMcpServer();
+    registerQueryTool(server as any);
+    const result = await server.call("civil3d_query", { code: "return 1;" });
+    assert.equal(result.content.length, 1);
   });
 
   test("plugin errors come back as tool errors", async () => {

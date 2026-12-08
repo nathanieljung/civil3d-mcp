@@ -80,6 +80,7 @@ public static class PluginRuntime
   /// </summary>
   public static async Task<string> HandleRawRequestAsync(
     string rawRequest,
+    Func<string, Task> send,
     CancellationToken cancellationToken)
   {
     JsonNode? parsed;
@@ -117,7 +118,7 @@ public static class PluginRuntime
         _currentOperation = method;
       }
 
-      var result = await CommandDispatcher.DispatchAsync(method, parameters, cancellationToken);
+      var result = await CommandDispatcher.DispatchAsync(method, parameters, new RpcRequest(id, send, cancellationToken));
       return SerializeResult(id, result);
     }
     catch (JsonRpcDispatchException ex)
