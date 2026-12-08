@@ -141,8 +141,28 @@ Keep the DLL inside the repo's folder structure: the palette finds the MCP serve
 
 A script can be slow for two different reasons, and they are reported differently:
 
-- **It never started.** Civil 3D only runs scripts at an idle command line. While a command is active, text is typed at the command line, or a prompt or dialog is open, the script waits, and the palette shows "Waiting for the command line (Esc frees it)". After `CIVIL3D_START_TIMEOUT` the plugin gives the script up, so it never runs late, and Claude is told which command was in the way and that nothing changed.
+- **It never started.** Civil 3D only runs scripts at an idle command line, and your work comes first: while a command, prompt, dialog or script is active, Claude's script waits. The palette asks what to do: wait 1 or 5 more minutes, drop the script, or cancel your command and run it. If nobody answers, after `CIVIL3D_START_TIMEOUT` the plugin gives the script up, so it never runs late, and Claude is told which command was in the way and that nothing changed.
 - **It's running.** Heavy modeling can take minutes. The plugin reports every 5 seconds while the script runs, and the server waits as long as those reports keep coming, up to `CIVIL3D_RUN_TIMEOUT`. If that limit is reached, Claude is told the script may still finish and change the drawing, and not to run it again.
+
+## Palette appearance
+
+Settings > Appearance picks the palette's look. By default it matches Civil 3D: Autodesk's current dark or light UI colors and its Artifakt Element font, switching when Civil 3D's color theme (`COLORTHEME`) does. Autodesk dark, Autodesk light and Classic (the original Windows look) can also be chosen, along with text size and a compact density for a narrow palette.
+
+### Custom skins
+
+A skin is a small JSON file that starts from a built-in theme and changes only what it lists:
+
+```json
+{ "name": "Night Shift", "base": "Autodesk dark",
+  "colors": { "background": "#1E1E1E", "accent": "#D97757", "user": "#F5B48A" },
+  "fonts": { "ui": "Segoe UI", "uiSize": 9.5, "code": "Cascadia Mono", "codeSize": 9 } }
+```
+
+- Put skins in your skins folder (`%LOCALAPPDATA%\Civil3dMcp\claude\skins`; Settings > Appearance > *Open my skins folder*). *New skin from current theme* writes a complete file listing every color to start from.
+- Saving a skin file restyles the palette right away.
+- A **shared skins folder** (a network or Teams folder) lets a whole team pick the same skins. A personal skin with the same name wins.
+- *Design a skin with Claude* asks Claude for a skin from a description; its reply gets a **Use this skin** link that saves and applies it.
+- Unknown keys and bad values are listed under the skin in Settings; the rest of the skin still applies. The color keys are listed in `SkinFile.ColorKeys` (`plugin/Civil3dMcpPlugin/SkinFile.cs`).
 
 ## Security
 

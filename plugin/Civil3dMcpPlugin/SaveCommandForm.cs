@@ -27,6 +27,7 @@ internal sealed class SaveCommandForm : Form
     MinimizeBox = false;
     MaximizeBox = false;
     Font = new Font("Segoe UI", 9f);
+    Load += (_, _) => DialogTheme.Apply(this);
     Padding = new Padding(10);
 
     Label Caption(string text) => new() { Text = text, Dock = DockStyle.Top, Height = 22, TextAlign = ContentAlignment.BottomLeft };
@@ -40,13 +41,13 @@ internal sealed class SaveCommandForm : Form
     {
       Dock = DockStyle.Bottom,
       Height = 50,
-      ForeColor = Color.FromArgb(0x6B, 0x6B, 0x6B),
+      ForeColor = SystemColors.GrayText,
       Padding = new Padding(0, 6, 0, 0),
       Text = "Type the name in Civil 3D to run these steps again, on whatever drawing is open. " +
              "Saved commands run without the approval dialog, since you saved them yourself. " +
              "Only the changes are saved, not Claude's reasoning: steps that relied on earlier answers may need a look first.",
     };
-    _error = new Label { Dock = DockStyle.Bottom, Height = 22, ForeColor = Color.FromArgb(0xC6, 0x28, 0x28) };
+    _error = new Label { Dock = DockStyle.Bottom, Height = 22, ForeColor = Theme.Current.Error, Tag = DialogTheme.KeepColors };
 
     var save = new Button { Text = "Save", AutoSize = true, DialogResult = DialogResult.None };
     save.Click += (_, _) => TrySave(prompt, drawing);

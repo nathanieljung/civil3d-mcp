@@ -120,28 +120,33 @@ internal sealed class PromptBox : TextBox
 }
 
 /// <summary>
-/// A push button drawn by the plugin. Civil 3D 2027 doesn't give the palette modern visual
-/// styles, so a disabled standard button drew etched text (grey plus an offset white copy).
-/// This one shows plain grey text when disabled, and simple hover and pressed states.
+/// A push button drawn by the plugin in the current theme's colors. Civil 3D 2027 doesn't give
+/// the palette modern visual styles, so a disabled standard button drew etched text (grey plus
+/// an offset white copy). This one shows plain dimmed text when disabled, and simple hover and
+/// pressed states. <see cref="Primary"/> buttons are filled with the accent color, like the
+/// blue Create button in Autodesk's dialogs.
 /// </summary>
 internal sealed class PaletteButton : Button
 {
-  private static readonly Color Back = Color.FromArgb(0xFD, 0xFD, 0xFD);
-  private static readonly Color Border = Color.FromArgb(0xC8, 0xC8, 0xC8);
-  private static readonly Color HoverBack = Color.FromArgb(0xE5, 0xF1, 0xFB);
-  private static readonly Color HoverBorder = Color.FromArgb(0x00, 0x78, 0xD4);
-  private static readonly Color PressedBack = Color.FromArgb(0xCC, 0xE4, 0xF7);
-  private static readonly Color PressedBorder = Color.FromArgb(0x00, 0x54, 0x99);
-  private static readonly Color DisabledBack = Color.FromArgb(0xF4, 0xF4, 0xF4);
-  private static readonly Color DisabledBorder = Color.FromArgb(0xDD, 0xDD, 0xDD);
-  private static readonly Color DisabledText = Color.FromArgb(0xA0, 0xA0, 0xA0);
-
   private bool _hover, _pressed;
+
+  /// <summary>The main action: filled with the theme's accent color.</summary>
+  [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+  public bool Primary { get; set; }
 
   public PaletteButton()
   {
     SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
              ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+    Theme.Changed += OnThemeChanged;
+  }
+
+  private void OnThemeChanged(PaletteTheme old, PaletteTheme now) => Invalidate();
+
+  protected override void Dispose(bool disposing)
+  {
+    if (disposing) Theme.Changed -= OnThemeChanged;
+    base.Dispose(disposing);
   }
 
   protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
@@ -153,18 +158,25 @@ internal sealed class PaletteButton : Button
   protected override void OnPaint(PaintEventArgs e)
   {
     var g = e.Graphics;
+    var t = Theme.Current;
     (Color back, Color border, Color text) =
-      !Enabled ? (DisabledBack, DisabledBorder, DisabledText)
-      : _pressed ? (PressedBack, PressedBorder, ForeColor)
-      : _hover ? (HoverBack, HoverBorder, ForeColor)
-      : (Back, Border, ForeColor);
+      !Enabled ? (Primary ? Blend(t.Accent, t.Panel, 0.55) : t.Button, Primary ? Color.Empty : t.ButtonBorder, t.Disabled)
+      : Primary ? (_pressed ? Blend(t.Accent, Color.Black, 0.2) : _hover ? t.AccentHover : t.Accent, Color.Empty, t.AccentText)
+      : _pressed ? (t.ButtonPressed, t.Accent, t.Text)
+      : _hover ? (t.ButtonHover, t.Accent, t.Text)
+      : (t.Button, t.ButtonBorder, t.Text);
 
-    using (var parentBack = new SolidBrush(Parent?.BackColor ?? SystemColors.Control)) g.FillRectangle(parentBack, ClientRectangle);
+    using (var parentBack = new SolidBrush(Parent?.BackColor ?? t.Panel)) g.FillRectangle(parentBack, ClientRectangle);
     var box = new Rectangle(0, 0, Width - 1, Height - 1);
     using (var fill = new SolidBrush(back)) g.FillRectangle(fill, box);
-    using (var pen = new Pen(Focused && Enabled && !_hover ? HoverBorder : border)) g.DrawRectangle(pen, box);
+    var outline = Focused && Enabled && !_hover && !Primary ? t.Accent : border;
+    if (!outline.IsEmpty) using (var pen = new Pen(outline)) g.DrawRectangle(pen, box);
 
     TextRenderer.DrawText(g, Text, Font, ClientRectangle, text,
       TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
   }
+
+  /// <summary>Mix <paramref name="a"/> toward <paramref name="b"/> by <paramref name="amount"/> (0..1).</summary>
+  internal static Color Blend(Color a, Color b, double amount) => Color.FromArgb(
+    (int)(a.R + (b.R - a.R) * amount), (int)(a.G + (b.G - a.G) * amount), (int)(a.B + (b.B - a.B) * amount));
 }

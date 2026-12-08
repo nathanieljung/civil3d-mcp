@@ -31,9 +31,8 @@ internal sealed class PlanFirstFeature : IPaletteFeature
     _palette = palette;
     _enabled = Load();
 
-    _button = new ToolStripButton("Plan first")
+    _button = new ToolStripToggle("Plan first")
     {
-      CheckOnClick = true,
       Checked = _enabled,
       ToolTipText = "Claude reads the drawing and replies with a numbered plan instead of making changes.\n" +
                     "Click Go under the plan to carry it out (changes ask for approval unless Settings > Require approval says otherwise).",

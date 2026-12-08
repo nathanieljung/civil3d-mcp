@@ -14,3 +14,9 @@ C_References/*.dll
 
 # Compiled tests (npm test)
 build-test/
+
+# Palette skins (custom themes) stay out of the repo: they live in each user's skins folder
+# or a shared team folder. Only the built-in themes in PaletteTheme.cs (Autodesk dark/light,
+# Classic) are tracked.
+skins/
+*.skin.json

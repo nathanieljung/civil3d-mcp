@@ -33,7 +33,7 @@ internal sealed class ApprovalForm : Form
       Dock = DockStyle.Top,
       AutoSize = false,
       Height = 28,
-      Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+      Font = Theme.Current.CreateFont(FontStyle.Bold, Theme.Current.FontSize + 2),
       Padding = new Padding(8, 6, 8, 0),
     };
 
@@ -43,8 +43,9 @@ internal sealed class ApprovalForm : Form
       Dock = DockStyle.Top,
       AutoSize = false,
       Height = 22,
-      ForeColor = Color.FromArgb(0xB0, 0x50, 0x00),
-      Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+      ForeColor = Theme.Current.Warning,
+      Font = Theme.Current.CreateFont(FontStyle.Bold),
+      Tag = DialogTheme.KeepColors,
       Padding = new Padding(8, 3, 8, 0),
     };
 
@@ -65,8 +66,7 @@ internal sealed class ApprovalForm : Form
       ReadOnly = true,
       ScrollBars = ScrollBars.Both,
       WordWrap = false,
-      Font = new Font("Consolas", 9.5f),
-      BackColor = SystemColors.Window,
+      Font = Theme.Current.CreateCodeFont(),
     };
 
     Button Make(string text, DialogResult result, ApprovalScope scope)
@@ -109,5 +109,11 @@ internal sealed class ApprovalForm : Form
 
     CancelButton = deny;
     Shown += (_, _) => deny.Focus();
+
+    // Approve is drawn as the primary button; Deny keeps focus, so Enter never approves
+    var headingFont = headingLabel.Font;
+    DialogTheme.Apply(this, primary: approve);
+    headingLabel.Font = headingFont;
+    bodyBox.Font = Theme.Current.CreateCodeFont();
   }
 }
