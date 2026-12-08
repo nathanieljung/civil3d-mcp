@@ -10,7 +10,9 @@
   "scripts": {
     "clean": "rimraf build",
     "prebuild": "npm run clean",
-    "build": "tsc"
+    "build": "tsc",
+    "pretest": "rimraf build-test && tsc -p tsconfig.test.json",
+    "test": "node --test --test-reporter=spec \"build-test/test/**/*.test.js\""
   },
   "files": [
     "build"
