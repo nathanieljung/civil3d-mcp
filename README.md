@@ -54,6 +54,7 @@ Skills are documented C# code templates in `skills/`:
 skills/
 ├── surfaces/           # Surface operations
 ├── alignments/         # Alignment + station/offset
+├── corridors/          # Corridor transitions: list, audit, edit, annotate (+ API notes)
 ├── points/             # COGO points
 ├── geometry/           # Lines, polylines, text
 ├── drawing/            # Drawing info
