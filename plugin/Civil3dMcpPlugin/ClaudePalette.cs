@@ -1,0 +1,608 @@
+using System.Diagnostics;
+using System.Drawing;
+using System.Text;
+using System.Windows.Forms;
+using Autodesk.AutoCAD.Windows;
+
+namespace Civil3DMcpPlugin;
+
+/// <summary>Dockable "Claude" palette that shows the conversation.</summary>
+internal static class ClaudePalette
+{
+  private static readonly Guid PaletteId = new("6f0c2a8e-3f4b-4d6a-9a51-2b7c1d9e4c30");
+  private static PaletteSet? _paletteSet;
+  private static ClaudePaletteControl? _control;
+
+  /// <summary>Create (first time) and show the palette. Main thread only.</summary>
+  public static void Show()
+  {
+    if (_paletteSet == null)
+    {
+      _control = new ClaudePaletteControl();
+      _paletteSet = new PaletteSet("Claude", PaletteId)
+      {
+        Style = PaletteSetStyles.ShowCloseButton | PaletteSetStyles.ShowAutoHideButton | PaletteSetStyles.ShowPropertiesMenu,
+        MinimumSize = new Size(320, 300),
+        KeepFocus = true,
+      };
+      _paletteSet.Add("Claude", _control);
+      _paletteSet.Visible = true;
+      try { _paletteSet.Dock = DockSides.Right; } catch { /* keep saved position */ }
+    }
+    else
+    {
+      _paletteSet.Visible = true;
+    }
+  }
+
+  /// <summary>Update the palette from any thread (no-op if it was never created).</summary>
+  public static void Post(Action<ClaudePaletteControl> action)
+  {
+    UiThread.Post(() =>
+    {
+      if (_control != null && !_control.IsDisposed) action(_control);
+    });
+  }
+}
+
+/// <summary>
+/// Palette content: status line, conversation log, a toolbar (Skills, Connectors and
+/// whatever optional features add), input accessories and the input box.
+/// Partial so features can add to it in their own files; most only need the public
+/// API below and <see cref="IPaletteFeature.Attach"/>.
+/// </summary>
+internal sealed partial class ClaudePaletteControl : UserControl
+{
+  private readonly RichTextBox _log;
+  private readonly PromptBox _input;
+  private readonly PaletteButton _send;
+  private readonly PaletteButton _stop;
+  private readonly PaletteButton _new;
+  private readonly Label _status;
+  private readonly ToolStrip _toolbar;
+  private readonly FlowLayoutPanel _accessories;
+  private readonly ToolStripDropDownButton _connectors;
+  private readonly ContextMenuStrip _connectorMenu = new() { ShowItemToolTips = true };
+  private bool _keepMenuOpen;
+  private readonly ToolStripDropDownButton _skills;
+  private readonly ContextMenuStrip _skillMenu = new() { ShowItemToolTips = true };
+  private bool _keepSkillMenuOpen;
+
+  private static readonly Color ToolColor = Color.FromArgb(0x6B, 0x6B, 0x6B);
+  private static readonly Color SpinnerColor = Color.FromArgb(0xD9, 0x77, 0x57);
+
+  // Spinner like Claude Code's: a star that grows and shrinks, plus a verb, elapsed time and tokens
+  private static readonly string[] SpinnerFrames = { "·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢" };
+  private static readonly string[] Verbs =
+  {
+    "Working", "Pondering", "Surveying", "Grading", "Triangulating", "Computing",
+    "Drafting", "Calculating", "Leveling", "Staking", "Benchmarking", "Profiling",
+  };
+
+  private readonly System.Windows.Forms.Timer _spinnerTimer = new() { Interval = 120 };
+  private readonly Stopwatch _turnClock = new();
+  private int _spinnerFrame;
+  private string _turnVerb = "Working";
+  private string? _activity;
+  private int _tokens;
+
+  // Turns, collapsible work lines and the recap (see ConversationLog)
+  private readonly ConversationLog _conversation;
+
+  public ClaudePaletteControl()
+  {
+    Font = new Font("Segoe UI", 9f);
+
+    _log = new RichTextBox
+    {
+      Dock = DockStyle.Fill,
+      ReadOnly = true,
+      BorderStyle = BorderStyle.None,
+      BackColor = SystemColors.Window,
+      DetectUrls = true,
+      HideSelection = false,
+    };
+
+    _conversation = new ConversationLog(_log);
+
+    // Click a work line ("▸ Read the drawing (4)") to list its steps, or a step to open its code
+    _log.MouseUp += (_, e) =>
+    {
+      if (e.Button != MouseButtons.Left || _log.SelectionLength > 0) return;
+      _conversation.ClickAt(e.Location);
+    };
+    _log.MouseMove += (_, e) =>
+      _log.Cursor = _conversation.IsOverClickable(e.Location) ? Cursors.Hand : Cursors.IBeam;
+
+    _conversation.StepClicked += (turn, step) => StepViewer.ShowStep(_conversation, turn, step);
+    _conversation.StepsChanged += turn => StepViewer.TurnChanged(turn);
+
+    var logMenu = new ContextMenuStrip();
+    var viewer = new ToolStripMenuItem("Open step viewer", null, (_, _) => StepViewer.ShowStep(_conversation, null, null));
+    var expandAll = new ToolStripMenuItem("Expand all steps", null, (_, _) => _conversation.SetAll(expanded: true));
+    var collapseAll = new ToolStripMenuItem("Collapse all steps", null, (_, _) => _conversation.SetAll(expanded: false));
+    var copy = new ToolStripMenuItem("Copy", null, (_, _) => _log.Copy());
+    logMenu.Items.AddRange(new ToolStripItem[] { viewer, new ToolStripSeparator(), expandAll, collapseAll, new ToolStripSeparator(), copy });
+    logMenu.Opening += (_, _) =>
+    {
+      viewer.Enabled = _conversation.Turns.Any(t => t.ToolSteps.Any());
+      expandAll.Enabled = _conversation.AnyCollapsed;
+      collapseAll.Enabled = _conversation.AnyExpanded;
+      copy.Enabled = _log.SelectionLength > 0;
+    };
+    _log.ContextMenuStrip = logMenu;
+
+    _status = new Label { Dock = DockStyle.Fill, Padding = new Padding(4, 5, 4, 0), ForeColor = ToolColor, Text = "Ready", AutoEllipsis = true };
+
+    _connectors = new ToolStripDropDownButton { DropDown = _connectorMenu };
+    _connectorMenu.Opening += (_, _) => RebuildConnectorMenu();
+    _connectorMenu.ItemClicked += OnConnectorMenuItemClicked;
+    _connectorMenu.Closing += (_, e) =>
+    {
+      // Keep the menu open while ticking connectors on and off
+      if (_keepMenuOpen && e.CloseReason == ToolStripDropDownCloseReason.ItemClicked) e.Cancel = true;
+      _keepMenuOpen = false;
+    };
+    ConnectorCatalog.Changed += OnConnectorCatalogChanged;
+    UpdateConnectorButton();
+
+    _skills = new ToolStripDropDownButton { DropDown = _skillMenu };
+    _skillMenu.Opening += (_, _) => RebuildSkillMenu();
+    _skillMenu.ItemClicked += OnSkillMenuItemClicked;
+    _skillMenu.Closing += (_, e) =>
+    {
+      // Keep the menu open while ticking skills on and off
+      if (_keepSkillMenuOpen && e.CloseReason == ToolStripDropDownCloseReason.ItemClicked) e.Cancel = true;
+      _keepSkillMenuOpen = false;
+    };
+    SkillCatalog.Changed += OnSkillCatalogChanged;
+    UpdateSkillButton();
+
+    var top = new Panel { Dock = DockStyle.Top, Height = 26 };
+    top.Controls.Add(_status);
+    _spinnerTimer.Tick += (_, _) => { _spinnerFrame = (_spinnerFrame + 1) % SpinnerFrames.Length; RefreshStatus(); };
+
+    _input = new PromptBox { Dock = DockStyle.Fill };
+    _input.Submitted += () => Submit(newConversation: false);
+
+    // Buttons are exactly as tall as the input box and sit on the same line
+    int rowHeight = _input.Height;
+    PaletteButton RowButton(string text) => new()
+    {
+      Text = text,
+      AutoSize = false,
+      Size = new Size(Math.Max(48, TextRenderer.MeasureText(text, _input.Font).Width + 16), rowHeight),
+      Margin = new Padding(4, 0, 0, 0),
+    };
+    _send = RowButton("Send");
+    _send.Click += (_, _) => Submit(newConversation: false);
+    _stop = RowButton("Stop");
+    _stop.Enabled = false;
+    _stop.Click += (_, _) => ClaudeSession.Stop();
+    _new = RowButton("New");
+    _new.Click += (_, _) => ClaudeSession.ResetConversation();
+
+    var buttons = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, Padding = Padding.Empty, Margin = Padding.Empty };
+    buttons.Controls.AddRange(new Control[] { _send, _stop, _new });
+
+    var bottom = new Panel { Dock = DockStyle.Bottom, Height = rowHeight + 8, Padding = new Padding(4) };
+    bottom.Controls.Add(_input);
+    bottom.Controls.Add(buttons);
+
+    // Toolbar above the input: Skills, Connectors, then the optional features' items.
+    // Items that don't fit go into the overflow (») menu.
+    _toolbar = new ToolStrip
+    {
+      Dock = DockStyle.Bottom,
+      GripStyle = ToolStripGripStyle.Hidden,
+      RenderMode = ToolStripRenderMode.System,
+      CanOverflow = true,
+      ShowItemToolTips = true,
+      Padding = new Padding(2, 0, 2, 0),
+    };
+    _toolbar.Items.Add(_skills);
+    _toolbar.Items.Add(_connectors);
+
+    // Input accessories: chips such as "3 objects selected ✕". The row stays Visible and
+    // collapses to zero height when empty: inside a hidden panel every chip reports
+    // Visible == false, so a hidden row could never notice a chip being shown.
+    _accessories = new FlowLayoutPanel
+    {
+      Dock = DockStyle.Bottom,
+      AutoSize = true,
+      AutoSizeMode = AutoSizeMode.GrowAndShrink,
+      WrapContents = true,
+      Padding = Padding.Empty,
+      MinimumSize = Size.Empty,
+    };
+    _accessories.ControlAdded += (_, e) => { e.Control!.VisibleChanged += (_, _) => UpdateAccessories(); UpdateAccessories(); };
+    _accessories.ControlRemoved += (_, _) => UpdateAccessories();
+
+    Controls.Add(_log);
+    Controls.Add(top);
+    Controls.Add(_toolbar);
+    Controls.Add(_accessories);
+    Controls.Add(bottom);
+
+    AppendInfo("Ask Claude about the active drawing. Type below or use the CLAUDE command. Changes to the drawing need your approval.");
+
+    // Optional features add their toolbar items and hooks
+    PaletteFeatures.ForEach(f => f.Attach(this));
+
+    // Keep AutoCAD's MFC dialog-key handling out of the palette (see DialogKeyGuard)
+    DialogKeyGuard.Protect(this);
+  }
+
+  // ---- For features ------------------------------------------------------
+
+  /// <summary>The conversation: turns, steps, turn events, footer lines and links.</summary>
+  public ConversationLog Conversation => _conversation;
+
+  /// <summary>Add an item to the toolbar above the input (after Skills and Connectors).</summary>
+  public void AddToolbarItem(ToolStripItem item) => _toolbar.Items.Add(item);
+
+  /// <summary>The control the conversation is drawn in, for hover effects (see <see cref="ConversationLog.PromptAt"/>).</summary>
+  public Control ConversationView => _log;
+
+  /// <summary>Add a control (e.g. a chip) to the row just above the input. The row hides when nothing in it is visible.</summary>
+  public void AddInputAccessory(Control control) => _accessories.Controls.Add(control);
+
+  /// <summary>The text in the input box.</summary>
+  [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+  public string InputText
+  {
+    get => _input.Text;
+    set { _input.Text = value; _input.SelectionStart = _input.TextLength; }
+  }
+
+  public void FocusInput() => _input.Focus();
+
+  /// <summary>Send a prompt as if typed (ignored while Claude is busy, with a message).</summary>
+  public void Send(string prompt, string? displayText = null) => ClaudeSession.Start(prompt, newConversation: false, displayText);
+
+  /// <summary>True while a Claude turn is running.</summary>
+  public bool IsBusy { get; private set; }
+
+  /// <summary>Raised when a turn starts (true) or ends (false).</summary>
+  public event Action<bool>? BusyChanged;
+
+  private void UpdateAccessories()
+  {
+    bool any = _accessories.Controls.Cast<Control>().Any(c => c.Visible);
+    var padding = any ? new Padding(4, 2, 4, 0) : Padding.Empty;
+    if (_accessories.Padding != padding) _accessories.Padding = padding;
+    _accessories.PerformLayout();
+    PerformLayout();
+  }
+
+  private void Submit(bool newConversation)
+  {
+    var text = _input.Text.Trim();
+    if (text.Length == 0) return;
+    _input.Clear();
+    ClaudeSession.Start(text, newConversation);
+  }
+
+  public void SetBusy(bool busy)
+  {
+    _send.Enabled = !busy;
+    _new.Enabled = !busy;
+    _stop.Enabled = busy;
+    IsBusy = busy;
+
+    if (busy)
+    {
+      _turnVerb = Verbs[Random.Shared.Next(Verbs.Length)];
+      _activity = null;
+      _tokens = 0;
+      _spinnerFrame = 0;
+      _turnClock.Restart();
+      _spinnerTimer.Start();
+      _status.ForeColor = SpinnerColor;
+    }
+    else
+    {
+      // The turn is over: draw it with its recap and footer
+      _conversation.EndTurn();
+      _spinnerTimer.Stop();
+      _turnClock.Stop();
+      _status.ForeColor = ToolColor;
+    }
+    RefreshStatus();
+    BusyChanged?.Invoke(busy);
+  }
+
+  /// <summary>What Claude is doing right now, shown in the status line (null = generic verb).</summary>
+  public void SetActivity(string? activity)
+  {
+    _activity = activity;
+    RefreshStatus();
+  }
+
+  /// <summary>Output tokens so far this turn (estimated while streaming).</summary>
+  public void SetTokens(int tokens)
+  {
+    _tokens = tokens;
+    RefreshStatus();
+  }
+
+  private void RefreshStatus()
+  {
+    if (!_spinnerTimer.Enabled)
+    {
+      _status.Text = "Ready";
+      return;
+    }
+
+    string verb = _conversation.IsThinking ? "Thinking" : _activity ?? _turnVerb;
+    var details = new List<string> { FormatSeconds(_turnClock.Elapsed) };
+    if (_tokens > 0) details.Add($"↓ {FormatTokens(_tokens)} tokens");
+    _status.Text = $"{SpinnerFrames[_spinnerFrame]} {verb}… ({string.Join(" · ", details)})";
+  }
+
+  // ---- Skills menu -----------------------------------------------------
+
+  private void UpdateSkillButton()
+  {
+    int n = SkillCatalog.Enabled.Count;
+    _skills.Text = n == 0 ? "Skills" : $"Skills ({n})";
+  }
+
+  private void OnSkillCatalogChanged() => UiThread.Post(() =>
+  {
+    if (IsDisposed) return;
+    UpdateSkillButton();
+    if (_skillMenu.Visible) RebuildSkillMenu();
+  });
+
+  private enum SkillAction { Refresh, DisableAll }
+
+  private void RebuildSkillMenu()
+  {
+    var items = _skillMenu.Items;
+    items.Clear();
+
+    var known = SkillCatalog.Known;
+    if (known.Count == 0)
+    {
+      items.Add(Note("No skills found in ~/.claude/skills.\nBuilt-in skills appear after your first message."));
+    }
+
+    AddSkillGroup(items, "Your skills", known.Where(s => s.Source == SkillInfo.User));
+    AddSkillGroup(items, "claude.ai skills", known.Where(s => s.Source == SkillInfo.ClaudeAi));
+
+    // Built-in Claude Code skills are mostly about coding, so keep them out of the way in a submenu
+    var builtIn = known.Where(s => s.Source == SkillInfo.BuiltIn).ToList();
+    if (builtIn.Count > 0)
+    {
+      if (items.Count > 0) items.Add(new ToolStripSeparator());
+      int on = builtIn.Count(s => SkillCatalog.IsEnabled(s.Name));
+      var sub = new ToolStripMenuItem(on > 0 ? $"Built-in Claude Code skills ({on} on)" : "Built-in Claude Code skills");
+      sub.DropDown = new ToolStripDropDownMenu { ShowItemToolTips = true };
+      sub.DropDownItemClicked += OnSkillMenuItemClicked;
+      AddSkillItems(sub.DropDownItems, builtIn);
+      items.Add(sub);
+    }
+
+    items.Add(new ToolStripSeparator());
+    items.Add(new ToolStripMenuItem("Turn all off") { Tag = SkillAction.DisableAll, Enabled = SkillCatalog.Enabled.Count > 0 });
+    items.Add(new ToolStripMenuItem("Refresh list") { Tag = SkillAction.Refresh });
+    items.Add(Note("Changes apply to your next message.\nClaude here has no file or shell tools, so skills\nmarked \"limited\" may only partly work."));
+  }
+
+  private void AddSkillGroup(ToolStripItemCollection items, string title, IEnumerable<SkillInfo> skills)
+  {
+    var list = skills.ToList();
+    if (list.Count == 0) return;
+    if (items.Count > 0) items.Add(new ToolStripSeparator());
+    items.Add(new ToolStripMenuItem(title) { Enabled = false, Font = new Font(Font, FontStyle.Bold) });
+    AddSkillItems(items, list);
+  }
+
+  private static void AddSkillItems(ToolStripItemCollection items, IEnumerable<SkillInfo> skills)
+  {
+    foreach (var s in skills)
+    {
+      var tip = s.Description ?? s.Name;
+      if (tip.Length > 300) tip = tip[..300].TrimEnd() + "…";
+      if (s.HasExtraFiles) tip += "\n\nLimited: this skill comes with scripts or other files, which Claude can't use from the palette.";
+      items.Add(new ToolStripMenuItem(s.DisplayName + (s.HasExtraFiles ? "  (limited)" : ""))
+      {
+        Tag = s,
+        Checked = SkillCatalog.IsEnabled(s.Name),
+        ToolTipText = WrapTip(tip),
+      });
+    }
+  }
+
+  /// <summary>Tooltips don't wrap on their own; break long descriptions into lines.</summary>
+  private static string WrapTip(string text, int width = 70)
+  {
+    var lines = new List<string>();
+    foreach (var paragraph in text.Split('\n'))
+    {
+      var line = new StringBuilder();
+      foreach (var word in paragraph.Split(' '))
+      {
+        if (line.Length + word.Length + 1 > width && line.Length > 0) { lines.Add(line.ToString()); line.Clear(); }
+        if (line.Length > 0) line.Append(' ');
+        line.Append(word);
+      }
+      lines.Add(line.ToString());
+    }
+    return string.Join("\n", lines);
+  }
+
+  private void OnSkillMenuItemClicked(object? sender, ToolStripItemClickedEventArgs e)
+  {
+    switch (e.ClickedItem?.Tag)
+    {
+      case SkillInfo s when e.ClickedItem is ToolStripMenuItem item:
+        item.Checked = !item.Checked;
+        SkillCatalog.SetEnabled(s.Name, item.Checked);
+        UpdateSkillButton();
+        _keepSkillMenuOpen = true;
+        // Keep a submenu open too
+        if (sender is ToolStripMenuItem parent) BeginInvoke(() => parent.ShowDropDown());
+        break;
+      case SkillAction.DisableAll:
+        SkillCatalog.DisableAll();
+        UpdateSkillButton();
+        break;
+      case SkillAction.Refresh:
+        _keepSkillMenuOpen = true;
+        SkillCatalog.Refresh();
+        BeginInvoke((Action)RebuildSkillMenu);
+        break;
+    }
+  }
+
+  // ---- Connectors menu -------------------------------------------------
+
+  private void UpdateConnectorButton()
+  {
+    int n = ConnectorCatalog.Enabled.Count;
+    _connectors.Text = n == 0 ? "Connectors" : $"Connectors ({n})";
+  }
+
+  private void OnConnectorCatalogChanged() => UiThread.Post(() =>
+  {
+    if (IsDisposed) return;
+    UpdateConnectorButton();
+    if (_connectorMenu.Visible) RebuildConnectorMenu();
+  });
+
+  private void RebuildConnectorMenu()
+  {
+    var items = _connectorMenu.Items;
+    items.Clear();
+
+    if (!ConnectorCatalog.HasList)
+    {
+      if (!ConnectorCatalog.IsRefreshing) ConnectorCatalog.Refresh();
+      items.Add(Note(ConnectorCatalog.IsRefreshing
+        ? "Loading connectors… (can take a minute)"
+        : ConnectorCatalog.LastError ?? "No connectors found."));
+    }
+    else
+    {
+      var known = ConnectorCatalog.Known;
+      AddConnectorGroup("claude.ai connectors", known.Where(c => c.IsClaudeAi));
+      AddConnectorGroup("Local MCP servers", known.Where(c => !c.IsClaudeAi));
+    }
+
+    items.Add(new ToolStripSeparator());
+    items.Add(new ToolStripMenuItem("Turn all off") { Tag = MenuAction.DisableAll, Enabled = ConnectorCatalog.Enabled.Count > 0 });
+    items.Add(ConnectorCatalog.IsRefreshing
+      ? new ToolStripMenuItem("Refreshing…") { Enabled = false }
+      : new ToolStripMenuItem("Refresh list") { Tag = MenuAction.Refresh });
+    items.Add(Note("Changes apply to your next message.\nEach connector action asks for your approval."));
+  }
+
+  private void AddConnectorGroup(string title, IEnumerable<ConnectorInfo> connectors)
+  {
+    var list = connectors.ToList();
+    if (list.Count == 0) return;
+
+    if (_connectorMenu.Items.Count > 0) _connectorMenu.Items.Add(new ToolStripSeparator());
+    _connectorMenu.Items.Add(new ToolStripMenuItem(title) { Enabled = false, Font = new Font(Font, FontStyle.Bold) });
+
+    foreach (var c in list)
+    {
+      bool on = ConnectorCatalog.IsEnabled(c.Name);
+      string suffix = c.IsConnected ? "" : c.NeedsAuth ? "  (sign-in needed)" : "  (unavailable)";
+      _connectorMenu.Items.Add(new ToolStripMenuItem(c.DisplayName + suffix)
+      {
+        Tag = c,
+        Checked = on,
+        // Can always be turned off; only turned on when it can actually connect
+        Enabled = on || c.IsConnected,
+        ToolTipText = c.NeedsAuth
+          ? "Connect it in Claude Desktop or claude.ai, then click Refresh list."
+          : c.IsConnected ? c.Target : "Claude Code could not connect to this server.",
+      });
+    }
+  }
+
+  private static ToolStripMenuItem Note(string text) =>
+    new(text) { Enabled = false, Font = new Font("Segoe UI", 8f, FontStyle.Italic) };
+
+  private enum MenuAction { Refresh, DisableAll }
+
+  private void OnConnectorMenuItemClicked(object? sender, ToolStripItemClickedEventArgs e)
+  {
+    switch (e.ClickedItem?.Tag)
+    {
+      case ConnectorInfo c when e.ClickedItem is ToolStripMenuItem item:
+        item.Checked = !item.Checked;
+        ConnectorCatalog.SetEnabled(c.Name, item.Checked);
+        UpdateConnectorButton();
+        _keepMenuOpen = true;
+        break;
+      case MenuAction.DisableAll:
+        ConnectorCatalog.DisableAll();
+        UpdateConnectorButton();
+        break;
+      case MenuAction.Refresh:
+        ConnectorCatalog.Refresh();
+        _keepMenuOpen = true;
+        BeginInvoke((Action)RebuildConnectorMenu); // shows "Refreshing…" until the list comes back
+        break;
+    }
+  }
+
+  // ---- Conversation (drawn by ConversationLog) ---------------------------
+
+  public void AppendUser(string text) => _conversation.BeginTurn(text);
+  public void AppendAssistant(string text) => _conversation.AppendAssistant(text);
+  public void AppendInfo(string text) => _conversation.AppendInfo(text);
+  public void AppendError(string text) => _conversation.AppendError(text);
+
+  /// <summary>A tool call, filed under its work line ("Read the drawing", "Used Microsoft 365"…).</summary>
+  public void AppendToolCall(string toolName, string summary, string? toolUseId = null, System.Text.Json.Nodes.JsonObject? input = null) =>
+    _conversation.AppendToolCall(toolName, summary, toolUseId, input);
+
+  /// <summary>What a tool call returned (or its error), matched to the step by id.</summary>
+  public void AppendToolResult(string? toolUseId, string result, bool isError) =>
+    _conversation.AppendToolResult(toolUseId, result, isError);
+
+  /// <summary>The user's answer in the approval dialog.</summary>
+  public void NoteApproval(bool approved, string what, bool automatic = false) => _conversation.NoteApproval(approved, what, automatic);
+
+  /// <summary>A quiet line at the end of the turn, e.g. "done in 4.2s".</summary>
+  public void AppendFooter(string text) => _conversation.AppendFooter(text);
+
+  public void BeginThinking() { _conversation.BeginThinking(); RefreshStatus(); }
+  public void AppendThinking(string delta) => _conversation.AppendThinking(delta);
+  public void EndThinking() { _conversation.EndThinking(); RefreshStatus(); }
+
+  /// <summary>A complete (non-streamed) thinking block.</summary>
+  public void AppendThinkingBlock(string text)
+  {
+    _conversation.BeginThinking();
+    _conversation.AppendThinking(text);
+    _conversation.EndThinking();
+  }
+
+  public void AppendTextDelta(string delta) { _conversation.AppendTextDelta(delta); RefreshStatus(); }
+
+  /// <summary>End of a streamed text block. Nothing to do: the turn decides at the end what is recap.</summary>
+  public void EndText() { }
+
+  private static string FormatSeconds(TimeSpan t) => ConversationLog.FormatSeconds(t);
+
+  private static string FormatTokens(int n) => n < 1000 ? n.ToString() : $"{n / 1000.0:0.0}k";
+
+  protected override void Dispose(bool disposing)
+  {
+    if (disposing)
+    {
+      ConnectorCatalog.Changed -= OnConnectorCatalogChanged;
+      SkillCatalog.Changed -= OnSkillCatalogChanged;
+      _skillMenu.Dispose();
+      _spinnerTimer.Dispose();
+      _connectorMenu.Dispose();
+    }
+    base.Dispose(disposing);
+  }
+}

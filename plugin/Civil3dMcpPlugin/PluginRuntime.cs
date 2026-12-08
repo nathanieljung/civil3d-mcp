@@ -80,6 +80,7 @@ public static class PluginRuntime
   /// </summary>
   public static async Task<string> HandleRawRequestAsync(
     string rawRequest,
+    Func<string, Task> send,
     CancellationToken cancellationToken)
   {
     JsonNode? parsed;
@@ -117,7 +118,7 @@ public static class PluginRuntime
         _currentOperation = method;
       }
 
-      var result = await CommandDispatcher.DispatchAsync(method, parameters, cancellationToken);
+      var result = await CommandDispatcher.DispatchAsync(method, parameters, new RpcRequest(id, send, cancellationToken));
       return SerializeResult(id, result);
     }
     catch (JsonRpcDispatchException ex)
@@ -180,6 +181,12 @@ public static class PluginRuntime
     => parameters?[name] != null ? parameters[name]!.GetValue<bool>() : null;
 
   // ── JSON-RPC serialization ──
+
+  /// <summary>A script result as JSON, serialized the same way RPC responses are (used by the step viewer's Re-run).</summary>
+  internal static string ToJson(object? value) =>
+    value == null ? "null" : JsonSerializer.SerializeToNode(value, JsonSerializerOptions)?.ToJsonString(IndentedJson) ?? "null";
+
+  private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
 
   private static string SerializeResult(JsonNode? id, object? result)
   {

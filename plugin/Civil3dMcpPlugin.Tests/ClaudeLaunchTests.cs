@@ -1,0 +1,299 @@
+using System.Text.Json.Nodes;
+using Civil3DMcpPlugin;
+using Xunit;
+
+namespace Civil3dMcpPlugin.Tests;
+
+public class ClaudeLaunchTests
+{
+  private static readonly ConnectorInfo M365 =
+    new("claude.ai Microsoft 365", "https://microsoft365.mcp.claude.com/mcp", "connected");
+
+  private static readonly SkillInfo Docx = new("anthropic-skills:docx", SkillInfo.ClaudeAi, "Word files", false);
+  private static readonly SkillInfo Pdf = new("pdf", SkillInfo.User, null, false);
+  private static readonly SkillInfo Review = new("review", SkillInfo.BuiltIn, null, false);
+  private static readonly SkillInfo[] Known = { Docx, Pdf, Review };
+
+  private static LaunchContext Launch(string drawing = "C:\\jobs\\site.dwg", string? resume = null) => new()
+  {
+    Prompt = "List the surfaces",
+    NewConversation = resume == null,
+    Drawing = drawing,
+    SessionId = resume,
+  };
+
+  private static List<string> Args(
+    IReadOnlyList<ConnectorInfo>? connectors = null, IReadOnlyList<SkillInfo>? skills = null, LaunchContext? launch = null) =>
+    ClaudeLaunch.BuildArgs("C:\\work\\mcp-config.json", launch ?? Launch(),
+      connectors ?? Array.Empty<ConnectorInfo>(), skills ?? Array.Empty<SkillInfo>(), Known);
+
+  private static string ValueAfter(List<string> args, string flag)
+  {
+    int i = args.IndexOf(flag);
+    Assert.True(i >= 0 && i + 1 < args.Count, $"{flag} is missing a value");
+    return args[i + 1];
+  }
+
+  private static JsonNode Settings(List<string> args) => JsonNode.Parse(ValueAfter(args, "--settings"))!;
+
+  // ---- defaults ----
+
+  [Fact]
+  public void RunsHeadless_WithStreamingJsonAndPartialMessages()
+  {
+    var args = Args();
+    Assert.Equal("-p", args[0]);
+    Assert.Equal("stream-json", ValueAfter(args, "--output-format"));
+    Assert.Contains("--verbose", args);
+    Assert.Contains("--include-partial-messages", args);
+    Assert.Equal("C:\\work\\mcp-config.json", ValueAfter(args, "--mcp-config"));
+    Assert.DoesNotContain("--input-format", args);
+  }
+
+  [Fact]
+  public void DisablesAllBuiltInTools()
+  {
+    Assert.Equal("", ValueAfter(Args(), "--tools"));
+  }
+
+  [Fact]
+  public void AutoApprovesOnlyReadOnlyCivil3dTools()
+  {
+    var allowed = ValueAfter(Args(new[] { M365 }), "--allowedTools").Split(',');
+    Assert.Equal(new[] { "mcp__civil3d__civil3d_query", "mcp__civil3d__civil3d_skills" }, allowed);
+    // Drawing changes and connector tools must always reach the approval dialog
+    Assert.DoesNotContain("mcp__civil3d__civil3d_execute", allowed);
+    Assert.DoesNotContain(allowed, a => a.Contains("claude_ai"));
+  }
+
+  [Fact]
+  public void RoutesPermissionPromptsToTheCivil3dApprovalTool()
+  {
+    Assert.Equal("mcp__civil3d__civil3d_approve", ValueAfter(Args(), "--permission-prompt-tool"));
+  }
+
+  [Fact]
+  public void WithoutConnectorsOrSkills_UsesStrictMcpConfig_AndNoSettings()
+  {
+    var args = Args();
+    Assert.Contains("--strict-mcp-config", args);
+    Assert.DoesNotContain("--settings", args);
+    Assert.DoesNotContain("--disallowedTools", args);
+  }
+
+  [Fact]
+  public void WithConnectors_UsesAnAllowlistInsteadOfStrictConfig()
+  {
+    var args = Args(new[] { M365 });
+    Assert.DoesNotContain("--strict-mcp-config", args);
+
+    var allowed = Settings(args)["allowedMcpServers"]!.AsArray().Select(n => n!.ToJsonString()).ToList();
+    Assert.Equal(new[]
+    {
+      """{"serverName":"civil3d"}""",
+      """{"serverUrl":"https://microsoft365.mcp.claude.com/mcp"}""",
+    }, allowed);
+  }
+
+  [Fact]
+  public void ResumesTheConversation_OnlyWhenASessionIdIsGiven()
+  {
+    Assert.DoesNotContain("--resume", Args());
+    Assert.Equal("abc-123", ValueAfter(Args(launch: Launch(resume: "abc-123")), "--resume"));
+  }
+
+  // ---- skills ----
+
+  [Fact]
+  public void WithSkills_TurnsOnTheSkillTool_AndAutoApprovesOnlyThoseSkills()
+  {
+    var args = Args(skills: new[] { Docx });
+    Assert.Equal("Skill", ValueAfter(args, "--tools"));
+    var allowed = ValueAfter(args, "--allowedTools").Split(',');
+    Assert.Contains("Skill(anthropic-skills:docx)", allowed);
+    Assert.DoesNotContain(allowed, a => a.StartsWith("Skill(") && a != "Skill(anthropic-skills:docx)");
+  }
+
+  [Fact]
+  public void WithSkills_HidesEveryOtherKnownSkill_ButKeepsStrictMcpConfig()
+  {
+    var args = Args(skills: new[] { Docx });
+    Assert.Contains("--strict-mcp-config", args);
+    var overrides = Settings(args)["skillOverrides"]!.AsObject();
+    Assert.Equal(new[] { "pdf", "review" }, overrides.Select(p => p.Key));
+    Assert.All(overrides, p => Assert.Equal("off", p.Value!.ToString()));
+    Assert.Null(Settings(args)["allowedMcpServers"]);
+  }
+
+  [Fact]
+  public void WithConnectorsAndSkills_PutsBothInOneSettingsArgument()
+  {
+    var args = Args(new[] { M365 }, new[] { Pdf });
+    Assert.Single(args, a => a == "--settings");
+    var settings = Settings(args);
+    Assert.NotNull(settings["allowedMcpServers"]);
+    Assert.NotNull(settings["skillOverrides"]);
+  }
+
+  // ---- what features add (LaunchContext) ----
+
+  [Fact]
+  public void FeatureTools_AreAddedToTheAllowAndDenyLists()
+  {
+    var launch = Launch();
+    launch.AllowedTools.Add("mcp__civil3d__civil3d_execute");
+    launch.DisallowedTools.Add("Skill");
+    launch.DisallowedTools.Add("mcp__x__y");
+
+    var args = Args(launch: launch);
+    Assert.EndsWith(",mcp__civil3d__civil3d_execute", ValueAfter(args, "--allowedTools"));
+    Assert.Equal("Skill,mcp__x__y", ValueAfter(args, "--disallowedTools"));
+  }
+
+  [Fact]
+  public void ApproveReads_TakesQueryOffTheAutoAllowList()
+  {
+    var launch = Launch();
+    launch.ApproveReads = true;
+
+    var allowed = ValueAfter(Args(launch: launch), "--allowedTools").Split(',');
+    Assert.Equal(new[] { "mcp__civil3d__civil3d_skills" }, allowed);
+  }
+
+  [Fact]
+  public void FeatureSettings_AreMergedIntoTheSettingsArgument()
+  {
+    var launch = Launch();
+    launch.Settings["model"] = "opus";
+    var args = Args(new[] { M365 }, launch: launch);
+    var settings = Settings(args);
+    Assert.Equal("opus", settings["model"]!.ToString());
+    Assert.NotNull(settings["allowedMcpServers"]);
+  }
+
+  [Fact]
+  public void FeatureArgs_ComeLast()
+  {
+    var launch = Launch(resume: "s1");
+    launch.Args.AddRange(new[] { "--model", "sonnet" });
+    var args = Args(launch: launch);
+    Assert.Equal(new[] { "--model", "sonnet" }, args.TakeLast(2));
+  }
+
+  [Fact]
+  public void FeatureSystemPrompt_IsAppendedToThePalettePrompt()
+  {
+    var launch = Launch();
+    launch.SystemPrompt.Add("Plan first.");
+    var prompt = ValueAfter(Args(launch: launch), "--append-system-prompt");
+    Assert.StartsWith("You are running inside Autodesk Civil 3D", prompt);
+    Assert.EndsWith(" Plan first.", prompt);
+  }
+
+  [Fact]
+  public void WithImages_ThePromptGoesInAsStreamJson()
+  {
+    var launch = Launch();
+    launch.Content.Add(Image());
+    Assert.Equal("stream-json", ValueAfter(Args(launch: launch), "--input-format"));
+  }
+
+  // ---- stdin ----
+
+  private static JsonObject Image() => new()
+  {
+    ["type"] = "image",
+    ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = "image/png", ["data"] = "iVBOR" },
+  };
+
+  [Fact]
+  public void Stdin_IsThePlainPrompt_WithoutExtraContent()
+  {
+    Assert.Equal("List the surfaces", ClaudeLaunch.StdinPayload(Launch()));
+  }
+
+  [Fact]
+  public void Stdin_IsOneUserMessage_WithThePromptAndImages()
+  {
+    var launch = Launch();
+    launch.Content.Add(Image());
+
+    var payload = ClaudeLaunch.StdinPayload(launch);
+    Assert.EndsWith("\n", payload);
+    Assert.Single(payload.TrimEnd('\n').Split('\n'));
+
+    var message = JsonNode.Parse(payload)!;
+    Assert.Equal("user", message["type"]!.ToString());
+    Assert.Equal("user", message["message"]!["role"]!.ToString());
+    var content = message["message"]!["content"]!.AsArray();
+    Assert.Equal("text", content[0]!["type"]!.ToString());
+    Assert.Equal("List the surfaces", content[0]!["text"]!.ToString());
+    Assert.Equal("image", content[1]!["type"]!.ToString());
+    Assert.Equal("iVBOR", content[1]!["source"]!["data"]!.ToString());
+  }
+
+  [Fact]
+  public void Stdin_CanBeBuiltTwice()
+  {
+    // The content blocks are copied, not moved, so building again still works
+    var launch = Launch();
+    launch.Content.Add(Image());
+    Assert.Equal(ClaudeLaunch.StdinPayload(launch), ClaudeLaunch.StdinPayload(launch));
+  }
+
+  // ---- system prompt ----
+
+  private static readonly ConnectorInfo[] NoConnectors = Array.Empty<ConnectorInfo>();
+  private static readonly SkillInfo[] NoSkills = Array.Empty<SkillInfo>();
+
+  [Fact]
+  public void SystemPrompt_NamesTheActiveDrawing()
+  {
+    Assert.Contains("The active drawing is: C:\\jobs\\site.dwg.", ValueAfter(Args(), "--append-system-prompt"));
+    Assert.Contains("No drawing is open.", ClaudeLaunch.SystemPrompt("", NoConnectors, NoSkills));
+  }
+
+  [Fact]
+  public void SystemPrompt_NamesTheProduct()
+  {
+    Assert.StartsWith("You are running inside Autodesk Civil 3D, ", ClaudeLaunch.SystemPrompt("a.dwg", NoConnectors, NoSkills));
+    var launch = new LaunchContext { Prompt = "x", NewConversation = true, Drawing = "a.dwg", Product = "Autodesk Civil 3D 2027" };
+    Assert.StartsWith("You are running inside Autodesk Civil 3D 2027, ", ValueAfter(Args(launch: launch), "--append-system-prompt"));
+  }
+
+  [Fact]
+  public void SystemPrompt_AsksForShortStepDescriptions()
+  {
+    Assert.Contains("short description", ClaudeLaunch.SystemPrompt("a.dwg", NoConnectors, NoSkills));
+  }
+
+  [Fact]
+  public void SystemPrompt_ListsConnectors_OnlyWhenSomeAreOn()
+  {
+    Assert.DoesNotContain("connectors", ClaudeLaunch.SystemPrompt("a.dwg", NoConnectors, NoSkills));
+    var prompt = ClaudeLaunch.SystemPrompt("a.dwg", new[] { M365, new ConnectorInfo("bluebeam", "python s.py", "connected") }, NoSkills);
+    Assert.Contains("these connectors: Microsoft 365, bluebeam.", prompt);
+  }
+
+  [Fact]
+  public void SystemPrompt_ListsSkills_OnlyWhenSomeAreOn()
+  {
+    Assert.DoesNotContain("skills:", ClaudeLaunch.SystemPrompt("a.dwg", NoConnectors, NoSkills));
+    var prompt = ClaudeLaunch.SystemPrompt("a.dwg", NoConnectors, new[] { Docx, Pdf });
+    Assert.Contains("these skills: anthropic-skills:docx, pdf.", prompt);
+    Assert.Contains("no file or shell tools", prompt);
+  }
+
+  // ---- MCP config ----
+
+  [Fact]
+  public void McpConfig_TurnsOnTheApprovalTool_AndPassesThePluginPort()
+  {
+    var config = ClaudeLaunch.BuildMcpConfig("C:\\node\\node.exe", "C:\\repo\\build\\index.js", 8123);
+    var server = config["mcpServers"]!["civil3d"]!;
+    Assert.Equal("C:\\node\\node.exe", server["command"]!.ToString());
+    Assert.Equal("C:\\repo\\build\\index.js", server["args"]![0]!.ToString());
+    Assert.Equal("1", server["env"]!["CIVIL3D_APPROVAL_TOOL"]!.ToString());
+    Assert.Equal("8123", server["env"]!["CIVIL3D_PORT"]!.ToString());
+  }
+}

@@ -1,0 +1,731 @@
+using System.Diagnostics;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Windows.Forms;
+
+namespace Civil3DMcpPlugin;
+
+/// <summary>
+/// The palette's conversation, drawn into a RichTextBox. Each turn ends up as:
+///
+///   You: how much fill is needed?
+///   ▸ ∴ Thought for 14s
+///   ▸ Read the drawing (4)
+///   ▸ Changed the drawing (1)
+///   ▸ Progress notes (2)
+///   The recap: the last thing Claude wrote.
+///   done in 31.0s
+///
+/// The work lines are collapsed; click one to list its steps, and click a step's
+/// ‹code› link to open it in the step viewer. While the turn runs, the lines update
+/// in place and Claude's text streams in below them. Text that is followed by more
+/// work moves into "Progress notes", so what remains at the end is the recap.
+/// Turns are kept as data and re-drawn when their structure changes. Features can
+/// add footer lines and links ("Undo turn") to a finished turn.
+/// </summary>
+internal sealed partial class ConversationLog
+{
+  private static readonly Color UserColor = Color.FromArgb(0x1F, 0x4E, 0x8C);
+  private static readonly Color WorkColor = Color.FromArgb(0x6B, 0x6B, 0x6B);
+  private static readonly Color DetailColor = Color.FromArgb(0x8A, 0x8A, 0x8A);
+  private static readonly Color LinkColor = Color.FromArgb(0x1F, 0x6F, 0xB5);
+  private static readonly Color InfoColor = Color.FromArgb(0x2E, 0x7D, 0x32);
+  private static readonly Color ErrorColor = Color.FromArgb(0xC6, 0x28, 0x28);
+
+  private const string ThinkingKey = "∴thinking";
+  private const string NotesKey = "∴notes";
+  private const string CodeLink = "‹code›";
+
+  private readonly RichTextBox _box;
+  private readonly List<Turn> _turns = new();
+  private Turn? _live;
+
+  public ConversationLog(RichTextBox box)
+  {
+    _box = box;
+  }
+
+  /// <summary>Raised when a turn's tool steps change (a call starts, finishes or is approved).</summary>
+  public event Action<Turn>? StepsChanged;
+
+  /// <summary>Raised when the user clicks a step's ‹code› link.</summary>
+  public event Action<Turn, ToolStep>? StepClicked;
+
+  /// <summary>Raised when a turn starts (UI thread).</summary>
+  public event Action<Turn>? TurnStarted;
+
+  /// <summary>Raised when a turn is over and drawn with its recap (UI thread).</summary>
+  public event Action<Turn>? TurnEnded;
+
+  public bool IsThinking => _live?.ThinkingClock.IsRunning == true;
+
+  public IReadOnlyList<Turn> Turns => _turns;
+
+  /// <summary>The running turn, if any.</summary>
+  public Turn? LiveTurn => _live;
+
+  // ---- Model -------------------------------------------------------------
+
+  internal sealed class Turn
+  {
+    public int Number;                // 1-based, for "Turn 3" in the step viewer
+    public int Start;                 // position of the turn's first character in the log
+    public int Length;                // characters the turn currently occupies
+    public required string Prompt;
+    public readonly List<Group> Groups = new();
+    public readonly List<string> Errors = new();
+    public readonly List<(string Text, Color Color)> Footer = new();
+    public readonly StringBuilder Text = new();   // Claude's current text: the recap, if no work follows it
+    public string TextShown = "";                 // recap text as currently drawn
+    public bool Live = true;
+
+    public readonly Stopwatch ThinkingClock = new();
+    public readonly StringBuilder ThinkingText = new();
+
+    /// <summary>Links drawn under a finished turn, e.g. "Undo turn" (see <see cref="AddAction"/>).</summary>
+    public readonly List<TurnAction> Actions = new();
+
+    /// <summary>Somewhere for features to keep per-turn state.</summary>
+    public readonly Dictionary<string, object> Data = new();
+
+    /// <summary>Tool calls in the order they happened (groups hold them by kind).</summary>
+    public IEnumerable<ToolStep> ToolSteps =>
+      Groups.Where(g => g.Key is not (ThinkingKey or NotesKey))
+            .SelectMany(g => g.Steps).OfType<ToolStep>().OrderBy(s => s.Order);
+  }
+
+  /// <summary>A link under a finished turn. Disabled links are drawn gray and can't be clicked.</summary>
+  internal sealed class TurnAction
+  {
+    public required string Text;
+    public required Action<Turn> Run;
+    public bool Enabled = true;
+    public int Offset = -1;           // where the link was drawn, relative to the turn start
+    public int Length;
+  }
+
+  internal sealed class Group
+  {
+    public required string Key;
+    public required string Label;
+    public readonly List<Step> Steps = new();
+    public bool Expanded;
+    public int HeaderOffset;          // where the header was drawn, relative to the turn start
+    public int HeaderLength;
+    public bool CanExpand => Steps.Count > 0;
+  }
+
+  internal class Step
+  {
+    private static int _next;
+    public readonly int Order = Interlocked.Increment(ref _next);   // when it happened, across groups
+    public required string Text;
+    public int LineOffset = -1;       // where the step was drawn (when expanded), relative to the turn start
+    public int LineLength;
+  }
+
+  /// <summary>One tool call: what was asked, what came back and how long it took.</summary>
+  internal sealed class ToolStep : Step
+  {
+    public required string ToolName;
+    public string? ToolUseId;
+    public JsonObject? Input;
+    public string? Result;
+    public bool IsError;
+    public bool? Approved;            // null when no approval was needed
+    public bool AutoApproved;         // approved by the approval settings, without a dialog
+    public readonly Stopwatch Clock = Stopwatch.StartNew();
+    public bool Done => Result != null;
+    public bool Pending => !Done && Clock.IsRunning;   // false once the turn ended without a result
+
+    public string ShortName => ToolNames.Short(ToolName);
+    public string? Code => Input?["code"]?.ToString();
+    public bool IsCivil3dCode => ShortName is "civil3d_query" or "civil3d_execute" && Code != null;
+  }
+
+  // ---- Plain entries (outside a turn) --------------------------------------
+
+  public void AppendInfo(string text)
+  {
+    if (_live != null) { _live.Footer.Add((text, InfoColor)); Render(_live); return; }
+    AppendPlain(text + "\n", InfoColor);
+  }
+
+  public void AppendError(string text)
+  {
+    if (_live != null) { _live.Errors.Add(text); Render(_live); return; }
+    AppendPlain(text + "\n", ErrorColor);
+  }
+
+  /// <summary>A quiet gray line at the end of the turn, e.g. "done in 4.2s".</summary>
+  public void AppendFooter(string text)
+  {
+    if (_live != null) { _live.Footer.Add((text, DetailColor)); Render(_live); return; }
+    AppendPlain(text + "\n", DetailColor, italic: true);
+  }
+
+  // ---- Turn lifecycle ------------------------------------------------------
+
+  public void BeginTurn(string prompt)
+  {
+    if (_live != null) EndTurn();
+    var turn = new Turn { Prompt = prompt, Start = _box.TextLength, Number = _turns.Count + 1 };
+    _turns.Add(turn);
+    _live = turn;
+    Render(turn);
+    StepsChanged?.Invoke(turn);
+    TurnStarted?.Invoke(turn);
+  }
+
+  public void EndTurn()
+  {
+    var turn = _live;
+    if (turn == null) return;
+    EndThinking();
+    // Calls that never got a result (stopped turn, tools Claude Code ran internally) stop timing
+    foreach (var step in turn.ToolSteps.Where(s => !s.Done)) step.Clock.Stop();
+    turn.Live = false;
+    _live = null;
+    Render(turn);
+    StepsChanged?.Invoke(turn);
+    TurnEnded?.Invoke(turn);
+  }
+
+  // ---- Feature additions to a turn -------------------------------------------
+
+  /// <summary>Add a quiet line to a turn's footer (shown once the turn is over).</summary>
+  public void AddFooter(Turn turn, string text)
+  {
+    turn.Footer.Add((text, DetailColor));
+    Render(turn, keepView: !turn.Live);
+  }
+
+  /// <summary>Add a link under a turn (shown once the turn is over).</summary>
+  public TurnAction AddAction(Turn turn, string text, Action<Turn> run)
+  {
+    var action = new TurnAction { Text = text, Run = run };
+    turn.Actions.Add(action);
+    Render(turn, keepView: !turn.Live);
+    return action;
+  }
+
+  public void RemoveAction(Turn turn, TurnAction action)
+  {
+    if (turn.Actions.Remove(action)) Render(turn, keepView: true);
+  }
+
+  /// <summary>Re-draw a turn after a feature changed it (e.g. an action's text or Enabled).</summary>
+  public void Refresh(Turn turn) => Render(turn, keepView: true);
+
+  // ---- Thinking --------------------------------------------------------------
+
+  public void BeginThinking()
+  {
+    var turn = EnsureLive();
+    if (turn.ThinkingClock.IsRunning) EndThinking();
+    MoveTextToNotes(turn);
+    GetGroup(turn, ThinkingKey, "Thinking");
+    turn.ThinkingText.Clear();
+    turn.ThinkingClock.Start();
+    Render(turn);
+  }
+
+  /// <summary>Thinking text, when the model sends it. Shown in the group when the block ends.</summary>
+  public void AppendThinking(string delta)
+  {
+    var turn = EnsureLive();
+    if (!turn.ThinkingClock.IsRunning) BeginThinking();
+    turn.ThinkingText.Append(delta);
+  }
+
+  public void EndThinking()
+  {
+    var turn = _live;
+    if (turn == null || !turn.ThinkingClock.IsRunning) return;
+    turn.ThinkingClock.Stop();
+    var text = turn.ThinkingText.ToString().Trim();
+    if (text.Length > 0) GetGroup(turn, ThinkingKey, "Thinking").Steps.Add(new Step { Text = text });
+    turn.ThinkingText.Clear();
+    Render(turn);
+  }
+
+  // ---- Claude's text ---------------------------------------------------------
+
+  public void AppendTextDelta(string delta)
+  {
+    var turn = EnsureLive();
+    if (turn.ThinkingClock.IsRunning) EndThinking();
+    turn.Text.Append(delta.Replace("\r\n", "\n"));
+
+    // Fast path: streamed text usually just extends what's drawn, at the end of the log
+    var shown = turn.Text.ToString().Trim();
+    if (turn.TextShown.Length > 0 && shown.StartsWith(turn.TextShown, StringComparison.Ordinal) && IsLast(turn))
+    {
+      var added = shown[turn.TextShown.Length..];
+      if (added.Length == 0) return;
+      InsertRuns(_box.TextLength, new[] { new Run(added, _box.ForeColor) });
+      turn.Length += added.Length;
+      turn.TextShown = shown;
+      _box.ScrollToCaret();
+    }
+    else if (shown.Length > 0)
+    {
+      Render(turn);
+    }
+  }
+
+  /// <summary>A whole (non-streamed) message from Claude.</summary>
+  public void AppendAssistant(string text)
+  {
+    var turn = EnsureLive();
+    if (turn.Text.Length > 0) turn.Text.Append("\n\n");
+    AppendTextDelta(text);
+  }
+
+  // ---- Tools -----------------------------------------------------------------
+
+  public void AppendToolCall(string toolName, string summary, string? toolUseId = null, JsonObject? input = null)
+  {
+    var turn = EnsureLive();
+    if (turn.ThinkingClock.IsRunning) EndThinking();
+    MoveTextToNotes(turn);
+
+    var shortName = ToolNames.Short(toolName);
+    var (key, label) = shortName switch
+    {
+      "civil3d_query" => ("civil3d_query", "Read the drawing"),
+      "civil3d_execute" => ("civil3d_execute", "Changed the drawing"),
+      "civil3d_skills" => ("civil3d_skills", "Looked up code skills"),
+      _ when shortName.Contains(": ") => ("server:" + shortName[..shortName.IndexOf(": ")], "Used " + shortName[..shortName.IndexOf(": ")]),
+      _ => (shortName, shortName),
+    };
+
+    // summary looks like "→ civil3d_query: List surfaces"; keep the part after the tool name
+    var prefix = $"→ {shortName}";
+    var text = summary.StartsWith(prefix, StringComparison.Ordinal) ? summary[prefix.Length..].TrimStart(':', ' ') : summary;
+    if (text.Length == 0) text = shortName.Contains(": ") ? shortName[(shortName.IndexOf(": ") + 2)..] : shortName;
+
+    GetGroup(turn, key, label).Steps.Add(new ToolStep { Text = text, ToolName = toolName, ToolUseId = toolUseId, Input = input });
+    Render(turn);
+    StepsChanged?.Invoke(turn);
+  }
+
+  /// <summary>What a tool call returned. Matched to its step by tool_use id.</summary>
+  public void AppendToolResult(string? toolUseId, string result, bool isError)
+  {
+    var (turn, step) = FindStep(toolUseId);
+    if (turn == null || step == null)
+    {
+      if (isError) AppendError("Tool error: " + FirstLine(result));
+      return;
+    }
+    step.Clock.Stop();
+    step.Result = result;
+    step.IsError = isError;
+    Render(turn, keepView: !turn.Live);
+    StepsChanged?.Invoke(turn);
+  }
+
+  /// <summary>Record the user's answer in the approval dialog against the matching step.</summary>
+  public void NoteApproval(bool approved, string what, bool automatic = false)
+  {
+    var turn = _live;
+    if (turn == null) { AppendInfo((automatic ? "✔ Auto-approved: " : approved ? "✔ Approved: " : "✖ Denied: ") + what); return; }
+
+    var waiting = turn.ToolSteps.Where(s => s.Approved == null && !s.Done).ToList();
+    var step = waiting.LastOrDefault(s => s.Text == what) ?? waiting.LastOrDefault();
+    if (step == null) return;
+    step.Approved = approved;
+    step.AutoApproved = automatic;
+    Render(turn);
+    StepsChanged?.Invoke(turn);
+  }
+
+  private (Turn? Turn, ToolStep? Step) FindStep(string? toolUseId)
+  {
+    // Newest turns first: results almost always belong to the live turn
+    for (int i = _turns.Count - 1; i >= 0; i--)
+    {
+      var turn = _turns[i];
+      var step = toolUseId != null
+        ? turn.ToolSteps.FirstOrDefault(s => s.ToolUseId == toolUseId)
+        : turn.ToolSteps.LastOrDefault(s => !s.Done);
+      if (step != null) return (turn, step);
+      if (toolUseId == null) break;
+    }
+    return (null, null);
+  }
+
+  // ---- Clicks: expand / collapse, open a step ------------------------------------
+
+  /// <summary>Handle a click: toggle a work line or open a step. Returns false if nothing was hit.</summary>
+  public bool ClickAt(Point location)
+  {
+    switch (HitTest(location))
+    {
+      case (Turn turn, _, _, TurnAction action):
+        action.Run(turn);
+        return true;
+      case (Turn turn, Group group, null, null):
+        group.Expanded = !group.Expanded;
+        Render(turn, keepView: true);
+        return true;
+      case (Turn turn, _, ToolStep step, _):
+        StepClicked?.Invoke(turn, step);
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  public bool IsOverClickable(Point location) => HitTest(location) != null;
+
+  /// <summary>Text before the prompt on a turn's first line.</summary>
+  private const string PromptPrefix = "\nYou: ";
+
+  /// <summary>
+  /// The prompt under the mouse: the turn, the character index within <see cref="Turn.Prompt"/>,
+  /// and the hovered line (client coordinates, from the start of the prompt). Null when the
+  /// mouse isn't over a prompt. For features that show something on hover.
+  /// </summary>
+  public (Turn Turn, int Index, Rectangle Line)? PromptAt(Point location)
+  {
+    if (_turns.Count == 0 || _box.TextLength == 0) return null;
+    int index = _box.GetCharIndexFromPosition(location);
+    var pos = _box.GetPositionFromCharIndex(index);
+    int lineHeight = _box.Font.Height + 4;
+    if (location.Y < pos.Y || location.Y > pos.Y + lineHeight) return null;
+
+    foreach (var turn in _turns)
+    {
+      if (turn.Prompt.Length == 0) continue;
+      int start = turn.Start + PromptPrefix.Length;
+      if (index < start || index >= start + turn.Prompt.Length) continue;
+      var first = _box.GetPositionFromCharIndex(start);
+      int left = first.Y == pos.Y ? first.X : 0;
+      return (turn, index - start, new Rectangle(left, pos.Y, Math.Max(1, _box.ClientSize.Width - left), lineHeight));
+    }
+    return null;
+  }
+
+  public bool AnyCollapsed => _turns.Any(t => t.Groups.Any(g => g.CanExpand && !g.Expanded));
+  public bool AnyExpanded => _turns.Any(t => t.Groups.Any(g => g.Expanded));
+
+  public void SetAll(bool expanded)
+  {
+    foreach (var turn in _turns)
+    {
+      var changed = turn.Groups.Where(g => g.CanExpand && g.Expanded != expanded).ToList();
+      if (changed.Count == 0) continue;
+      foreach (var g in changed) g.Expanded = expanded;
+      Render(turn, keepView: true);
+    }
+  }
+
+  private (Turn Turn, Group? Group, ToolStep? Step, TurnAction? Action)? HitTest(Point location)
+  {
+    if (_turns.Count == 0) return null;
+    int index = _box.GetCharIndexFromPosition(location);
+
+    // GetCharIndexFromPosition snaps to the nearest character: make sure the
+    // mouse is actually on that character's line
+    var pos = _box.GetPositionFromCharIndex(index);
+    if (location.Y < pos.Y || location.Y > pos.Y + _box.Font.Height + 4) return null;
+
+    foreach (var turn in _turns)
+    {
+      if (index < turn.Start || index > turn.Start + turn.Length) continue;
+      foreach (var action in turn.Actions)
+      {
+        int start = turn.Start + action.Offset;
+        if (action.Enabled && action.Offset >= 0 && index >= start && index < start + action.Length) return (turn, null, null, action);
+      }
+      foreach (var group in turn.Groups)
+      {
+        int start = turn.Start + group.HeaderOffset;
+        if (group.CanExpand && index >= start && index <= start + group.HeaderLength) return (turn, group, null, null);
+        if (!group.Expanded) continue;
+
+        foreach (var step in group.Steps.OfType<ToolStep>())
+        {
+          int lineStart = turn.Start + step.LineOffset;
+          if (step.LineOffset >= 0 && index >= lineStart && index < lineStart + step.LineLength) return (turn, group, step, null);
+        }
+      }
+    }
+    return null;
+  }
+
+  // ---- Helpers ---------------------------------------------------------------
+
+  /// <summary>The running turn. Output that arrives without one starts an untitled turn rather than throwing on the UI thread.</summary>
+  private Turn EnsureLive()
+  {
+    if (_live == null) BeginTurn("");
+    return _live!;
+  }
+
+  private bool IsLast(Turn turn) => turn.Start + turn.Length == _box.TextLength;
+
+  private static Group GetGroup(Turn turn, string key, string label)
+  {
+    var group = turn.Groups.FirstOrDefault(g => g.Key == key);
+    if (group == null)
+    {
+      group = new Group { Key = key, Label = label };
+      turn.Groups.Add(group);
+    }
+    return group;
+  }
+
+  /// <summary>Text followed by more work isn't the recap: file it under "Progress notes".</summary>
+  private static void MoveTextToNotes(Turn turn)
+  {
+    var text = turn.Text.ToString().Trim();
+    turn.Text.Clear();
+    if (text.Length > 0) GetGroup(turn, NotesKey, "Progress notes").Steps.Add(new Step { Text = text });
+  }
+
+  internal static string FirstLine(string text, int max = 90)
+  {
+    var line = text.Trim().Split('\n')[0].Trim();
+    return line.Length <= max ? line : line[..max] + "…";
+  }
+
+  /// <summary>
+  /// The informative line of an error: for "C# compilation failed:\n(1,8): error CS0103: …"
+  /// that's "CS0103: …", not the generic first line.
+  /// </summary>
+  internal static string ErrorSummary(string error, int max = 90)
+  {
+    var lines = error.Replace("\r\n", "\n").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+    var line = lines.FirstOrDefault(l => l.Contains("error CS", StringComparison.Ordinal))
+               ?? lines.FirstOrDefault(l => !l.EndsWith(':'))
+               ?? lines.FirstOrDefault()
+               ?? "";
+    int cs = line.IndexOf("error CS", StringComparison.Ordinal);
+    if (cs >= 0) line = line[(cs + "error ".Length)..];
+    return line.Length <= max ? line : line[..max] + "…";
+  }
+
+  internal static string FormatDuration(TimeSpan t) =>
+    t.TotalSeconds < 10 ? $"{t.TotalSeconds:0.0}s" : FormatSeconds(t);
+
+  private string HeaderText(Turn turn, Group group)
+  {
+    string arrow = group.CanExpand ? (group.Expanded ? "▾ " : "▸ ") : "";
+
+    if (group.Key == ThinkingKey)
+    {
+      return arrow + (turn.ThinkingClock.IsRunning
+        ? "✻ Thinking…"
+        : $"∴ Thought for {FormatSeconds(turn.ThinkingClock.Elapsed)}");
+    }
+
+    var text = $"{arrow}{group.Label} ({group.Steps.Count})";
+    var tools = group.Steps.OfType<ToolStep>().ToList();
+    int denied = tools.Count(s => s.Approved == false);
+    int errors = tools.Count(s => s.IsError && s.Approved != false);
+    if (denied > 0) text += $" · {denied} denied";
+    if (errors > 0) text += $" · {errors} failed";
+    return text;
+  }
+
+  /// <summary>"0.4s", "approved, 2.1s", "denied", "error: CS0103 …", "running…"</summary>
+  internal static string StepStatus(ToolStep step, bool live)
+  {
+    var parts = new List<string>();
+    if (step.Approved == true) parts.Add(step.AutoApproved ? "auto-approved" : "approved");
+    if (step.Approved == false) parts.Add("denied");
+    else if (step.IsError) parts.Add("error: " + ErrorSummary(step.Result ?? "", 60));
+    if (step.Done && step.Approved != false) parts.Add(FormatDuration(step.Clock.Elapsed));
+    if (!step.Done && live && step.Approved != false) parts.Add("running…");
+    return string.Join(", ", parts);
+  }
+
+  // ---- Drawing ---------------------------------------------------------------
+
+  private readonly record struct Run(string Text, Color Color, bool Bold = false, bool Italic = false, bool Underline = false);
+
+  private List<Run> BuildRuns(Turn turn)
+  {
+    var runs = new List<Run> { new(turn.Prompt.Length > 0 ? PromptPrefix + turn.Prompt + "\n" : "\n", UserColor, Bold: true) };
+    int offset = runs[0].Text.Length;
+    void Add(Run run) { runs.Add(run); offset += run.Text.Length; }
+
+    // Work lines in the order they first happened, with progress notes last, just above the recap
+    foreach (var group in turn.Groups.OrderBy(g => g.Key == NotesKey ? 1 : 0))
+    {
+      var header = HeaderText(turn, group);
+      group.HeaderOffset = offset;
+      group.HeaderLength = header.Length;
+      Add(new Run(header + "\n", WorkColor, Italic: true));
+
+      foreach (var step in group.Steps) step.LineOffset = -1;
+      if (!group.Expanded) continue;
+
+      foreach (var step in group.Steps)
+      {
+        int lineStart = offset;
+        if (step is ToolStep tool)
+        {
+          bool bad = tool.Approved == false || tool.IsError;
+          Add(new Run("    • " + tool.Text, bad ? ErrorColor : DetailColor));
+          var status = StepStatus(tool, turn.Live);
+          if (status.Length > 0) Add(new Run($"  ({status})", bad ? ErrorColor : DetailColor));
+          Add(new Run("  ", DetailColor));
+          Add(new Run(CodeLink, LinkColor, Underline: true));
+          tool.LineOffset = lineStart;
+          tool.LineLength = offset - lineStart;
+          Add(new Run("\n", DetailColor));
+        }
+        else
+        {
+          Add(new Run("    • " + step.Text.Replace("\n", "\n      ") + "\n", DetailColor));
+        }
+      }
+    }
+
+    foreach (var error in turn.Errors) Add(new Run(error + "\n", ErrorColor));
+
+    // The recap goes last while the turn is live, so streamed text can be appended at the end
+    turn.TextShown = turn.Text.ToString().Trim();
+    if (turn.TextShown.Length > 0) Add(new Run(turn.TextShown + (turn.Live ? "" : "\n"), _box.ForeColor));
+
+    foreach (var action in turn.Actions) action.Offset = -1;
+    if (!turn.Live)
+    {
+      foreach (var (text, color) in turn.Footer) Add(new Run(text + "\n", color, Italic: color == DetailColor));
+
+      // Feature links on one line: "Undo turn   Save as command"
+      for (int i = 0; i < turn.Actions.Count; i++)
+      {
+        var action = turn.Actions[i];
+        if (i > 0) Add(new Run("   ", DetailColor));
+        action.Offset = offset;
+        action.Length = action.Text.Length;
+        Add(action.Enabled ? new Run(action.Text, LinkColor, Underline: true) : new Run(action.Text, DetailColor));
+      }
+      if (turn.Actions.Count > 0) Add(new Run("\n", DetailColor));
+    }
+    return runs;
+  }
+
+  /// <summary>Re-draw a turn in place, moving the turns after it if its length changed.</summary>
+  private void Render(Turn turn, bool keepView = false)
+  {
+    var runs = BuildRuns(turn);
+    bool wasAtEnd = turn.Start + turn.Length >= _box.TextLength;
+
+    var scroll = GetScroll();
+    SetRedraw(false);
+    try
+    {
+      Replace(turn.Start, turn.Length, runs);
+    }
+    finally
+    {
+      SetRedraw(true);
+    }
+
+    int newLength = runs.Sum(r => r.Text.Length);
+    int delta = newLength - turn.Length;
+    turn.Length = newLength;
+    if (delta != 0)
+    {
+      foreach (var other in _turns)
+      {
+        if (other != turn && other.Start > turn.Start) other.Start += delta;
+      }
+    }
+
+    if (keepView || !wasAtEnd)
+    {
+      _box.Select(turn.Start, 0);
+      SetScroll(scroll);
+    }
+    else
+    {
+      _box.Select(_box.TextLength, 0);
+      _box.ScrollToCaret();
+    }
+    _box.Invalidate();
+  }
+
+  private void Replace(int start, int length, IReadOnlyList<Run> runs)
+  {
+    // A read-only RichTextBox ignores replacing a selection with "", so lift it for the edit
+    _box.ReadOnly = false;
+    try
+    {
+      if (length > 0)
+      {
+        _box.Select(start, Math.Min(length, _box.TextLength - start));
+        _box.SelectedText = "";
+      }
+      InsertRunsCore(start, runs);
+    }
+    finally
+    {
+      _box.ReadOnly = true;
+    }
+  }
+
+  private void InsertRuns(int position, IReadOnlyList<Run> runs)
+  {
+    _box.ReadOnly = false;
+    try { InsertRunsCore(position, runs); }
+    finally { _box.ReadOnly = true; }
+  }
+
+  private void InsertRunsCore(int position, IReadOnlyList<Run> runs)
+  {
+    foreach (var run in runs)
+    {
+      _box.Select(position, 0);
+      _box.SelectionColor = run.Color;
+      _box.SelectionFont = new Font(_box.Font,
+        (run.Bold ? FontStyle.Bold : 0) | (run.Italic ? FontStyle.Italic : 0) | (run.Underline ? FontStyle.Underline : 0));
+      _box.SelectedText = run.Text;
+      position += run.Text.Length;
+    }
+  }
+
+  private void AppendPlain(string text, Color color, bool bold = false, bool italic = false)
+  {
+    InsertRuns(_box.TextLength, new[] { new Run(text.Replace("\r\n", "\n"), color, bold, italic) });
+    _box.Select(_box.TextLength, 0);
+    _box.ScrollToCaret();
+  }
+
+  internal static string FormatSeconds(TimeSpan t) =>
+    t.TotalSeconds < 60 ? $"{Math.Max(1, (int)Math.Round(t.TotalSeconds))}s" : $"{(int)t.TotalMinutes}m {t.Seconds}s";
+
+  // ---- Win32: freeze drawing and keep the scroll position while re-drawing ----
+
+  private const int WM_SETREDRAW = 0x000B;
+  private const int EM_GETSCROLLPOS = 0x0400 + 221;
+  private const int EM_SETSCROLLPOS = 0x0400 + 222;
+
+  [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref Point lParam);
+
+  private void SetRedraw(bool on)
+  {
+    if (_box.IsHandleCreated) SendMessage(_box.Handle, WM_SETREDRAW, (IntPtr)(on ? 1 : 0), IntPtr.Zero);
+  }
+
+  private Point GetScroll()
+  {
+    var p = Point.Empty;
+    if (_box.IsHandleCreated) SendMessage(_box.Handle, EM_GETSCROLLPOS, IntPtr.Zero, ref p);
+    return p;
+  }
+
+  private void SetScroll(Point p)
+  {
+    if (_box.IsHandleCreated) SendMessage(_box.Handle, EM_SETSCROLLPOS, IntPtr.Zero, ref p);
+  }
+}

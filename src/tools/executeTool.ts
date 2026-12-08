@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { withApplicationConnection } from "../utils/ConnectionManager.js";
+import { describeScriptError, scriptTiming } from "../utils/scriptProgress.js";
 import { createLogger } from "../utils/logger.js";
 
 const log = createLogger("ExecuteTool");
@@ -25,39 +26,50 @@ export function registerExecuteTool(server: McpServer) {
     "Execute C# code in Civil 3D with write access. The code runs inside a committed transaction. " +
       "Available globals: Document, CivilDoc, Database, Transaction, Editor. " +
       "All Civil 3D namespaces are auto-imported. Return a value to get results back as JSON. " +
-      "Use this for operations that MODIFY the drawing (create, edit, delete objects).",
+      "Use this for operations that MODIFY the drawing (create, edit, delete objects)." +
+      " Long-running scripts are fine: there is no fixed time limit while Civil 3D is working (the server waits as long as Civil 3D reports progress, up to 30 minutes), and a script that has to wait for the user to finish a command is never run late.",
     {
       code: z.string().describe(
         "C# code to execute. Has access to Document, CivilDoc, Database, Transaction, Editor. " +
           "Example: var id = TinSurface.Create(Database, \"MySurface\"); return new { success = true };"
       ),
       description: z.string().optional().describe(
-        "Brief description of what this code does (for logging/audit trail)."
+        "Short title for this change, shown to the user as the step name and in the approval " +
+          "dialog (e.g. \"Add volume label\"). Always provide one."
       ),
     },
-    async (args) => {
+    {
+      title: "Modify Civil 3D drawing",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+    async (args, extra) => {
       try {
         log.info("Executing write operation", { description: args.description });
         log.debug("Code", { code: args.code });
 
+        const timing = scriptTiming(extra);
         const result = await withApplicationConnection(async (client) =>
-          await client.sendCommand("executeCode", {
-            code: args.code,
-            readOnly: false,
-            description: args.description,
-          })
+          await client.runScript(
+            { code: args.code, readOnly: false, description: args.description },
+            timing.onProgress
+          )
         );
 
+        const note = timing.note();
         return {
           content: [
             {
               type: "text" as const,
               text: JSON.stringify(result, null, 2),
             },
+            ...(note ? [{ type: "text" as const, text: note }] : []),
           ],
         };
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = describeScriptError(error, true);
         log.error("Execute failed", { error: message });
         return {
           content: [{ type: "text" as const, text: `Execution failed: ${message}` }],

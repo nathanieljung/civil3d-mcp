@@ -25,6 +25,45 @@ public static class ScriptSandbox
   };
 
   /// <summary>
+  /// Extra patterns blocked for read-only (civil3d_query) requests. Changes made
+  /// through the outer transaction are rolled back automatically, so these target
+  /// the ways a script could persist changes *outside* that transaction. MCP clients
+  /// may auto-approve read-only calls, so this path must not be able to write.
+  /// </summary>
+  private static readonly (string Pattern, string Reason)[] ReadOnlyBlockedPatterns = new[]
+  {
+    (@"\.\s*Commit\s*\(", "Committing a transaction"),
+    (@"StartOpenCloseTransaction", "Open/close transactions bypass rollback"),
+    (@"\.\s*Open\s*\(\s*OpenMode", "Direct ObjectId.Open bypasses the transaction"),
+    (@"\bSaveAs\b|\.\s*Save\s*\(|CloseAndSave|CloseAndDiscard", "Saving or closing drawings"),
+    (@"SendStringToExecute|\.\s*Command(Async)?\s*\(|PostCommand", "Running AutoCAD commands"),
+    (@"SetSystemVariable", "Changing system variables"),
+    (@"DocumentManager\s*\.\s*(Add|Open)", "Opening or creating drawings"),
+    (@"\bFile\s*\.\s*(Write|Append|Create|Copy|Move|Replace|Open)|\bDirectory\s*\.\s*(Create|Move)|StreamWriter|FileStream", "Writing files"),
+    (@"System\s*\.\s*Reflection|\bGetMethod\s*\(|\bInvokeMember\b|\bdynamic\b", "Reflection/dynamic dispatch"),
+    (@"\bApplication\s*\.\s*Quit", "Quitting the application"),
+  };
+
+  /// <summary>
+  /// Validate code for a read-only request: base rules plus write-escape rules.
+  /// </summary>
+  public static void ValidateReadOnly(string code)
+  {
+    Validate(code);
+
+    foreach (var (pattern, reason) in ReadOnlyBlockedPatterns)
+    {
+      if (Regex.IsMatch(code, pattern, RegexOptions.IgnoreCase))
+      {
+        throw new JsonRpcDispatchException(
+          "CIVIL3D.READONLY_VIOLATION",
+          $"Blocked in read-only query: {reason}. Use civil3d_execute (requires approval) instead. Pattern: {pattern}"
+        );
+      }
+    }
+  }
+
+  /// <summary>
   /// Validate code against the sandbox rules.
   /// Throws JsonRpcDispatchException if blocked patterns are found.
   /// </summary>

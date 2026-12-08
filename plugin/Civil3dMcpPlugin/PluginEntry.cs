@@ -3,6 +3,8 @@ using Autodesk.AutoCAD.Runtime;
 using App = Autodesk.AutoCAD.ApplicationServices.Application;
 
 [assembly: ExtensionApplication(typeof(Civil3DMcpPlugin.PluginEntry))]
+// Needed because GenerateAssemblyInfo is off; silences CA1416 for WinForms/AutoCAD UI
+[assembly: System.Runtime.Versioning.SupportedOSPlatform("windows6.1")]
 [assembly: CommandClass(typeof(Civil3DMcpPlugin.PluginEntry))]
 
 namespace Civil3DMcpPlugin;
@@ -16,19 +18,38 @@ public sealed class PluginEntry : IExtensionApplication
 {
   public void Initialize()
   {
+    PluginLog.StartSession();
     try
     {
-      PluginRuntime.StartServer();
-      WriteMessage("Civil3D MCP plugin initialized.");
+      // In its own method so that a type .NET can't load (which fails when the method is
+      // compiled, before it runs) is caught here instead of escaping to AutoCAD silently
+      InitializeCore();
+      PluginLog.Write("Plugin initialized");
+      WriteMessage("Civil3D MCP plugin initialized. Type CLAUDE to ask Claude about this drawing.");
     }
     catch (System.Exception ex)
     {
-      WriteMessage($"Civil3D MCP plugin failed to initialize: {ex.Message}");
+      PluginLog.Write("Plugin failed to initialize", ex);
+      WriteMessage($"Civil3D MCP plugin failed to initialize: {ex.Message}\nDetails: {PluginLog.FilePath}");
     }
+    PluginLog.LogLoaded("Microsoft.CodeAnalysis");
+  }
+
+  [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+  private static void InitializeCore()
+  {
+    PluginLog.Write("Starting UI thread helper");
+    UiThread.Initialize();
+    CommandWatch.Start();
+    PluginLog.Write($"Starting listener on port {PluginRuntime.Port}");
+    PluginRuntime.StartServer();
+    PluginLog.Write("Loading palette features");
+    PaletteFeatures.ForEach(f => f.OnPluginLoaded());
   }
 
   public void Terminate()
   {
+    ClaudeSession.Stop();
     PluginRuntime.StopServer();
   }
 
@@ -63,7 +84,14 @@ public sealed class PluginEntry : IExtensionApplication
 
   private static void WriteMessage(string message)
   {
-    var doc = App.DocumentManager.MdiActiveDocument;
-    doc?.Editor.WriteMessage($"\n{message}");
+    try
+    {
+      var doc = App.DocumentManager.MdiActiveDocument;
+      doc?.Editor.WriteMessage($"\n{message}");
+    }
+    catch (System.Exception ex)
+    {
+      PluginLog.Write("Could not write to the command line", ex);
+    }
   }
 }

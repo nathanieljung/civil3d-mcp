@@ -1,0 +1,171 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows.Forms;
+using Turn = Civil3DMcpPlugin.ConversationLog.Turn;
+using TurnAction = Civil3DMcpPlugin.ConversationLog.TurnAction;
+
+namespace Civil3DMcpPlugin;
+
+/// <summary>
+/// "Plan first": while the toggle is on, Claude may read the drawing but not change it,
+/// and answers with a numbered plan. The plan turn gets "Go" (run the plan, with the usual
+/// approvals) and "Adjust plan" links.
+/// </summary>
+internal sealed class PlanFirstFeature : IPaletteFeature
+{
+  private const string SettingsFile = "palette-plan.json";
+  private const string PlanKey = "planFirst";
+  private const string LinksKey = "planFirst.links";
+  private const string ExecuteTool = "mcp__" + ClaudeSession.McpServerName + "__civil3d_execute";
+
+  private ClaudePaletteControl? _palette;
+  private ToolStripButton? _button;
+  private bool _enabled;
+  private bool _pendingPlan;   // set by BeforeLaunch, attached to the turn in TurnStarted
+  private bool _allowOnce;     // "Go": the next launch may change the drawing
+
+  public int Order => 30;
+
+  public void Attach(ClaudePaletteControl palette)
+  {
+    _palette = palette;
+    _enabled = Load();
+
+    _button = new ToolStripButton("Plan first")
+    {
+      CheckOnClick = true,
+      Checked = _enabled,
+      ToolTipText = "Claude reads the drawing and replies with a numbered plan instead of making changes.\n" +
+                    "Click Go under the plan to carry it out (changes ask for approval unless Settings > Require approval says otherwise).",
+    };
+    _button.CheckedChanged += (_, _) =>
+    {
+      _enabled = _button.Checked;
+      Save(_enabled);
+    };
+    palette.AddToolbarItem(_button);
+
+    palette.Conversation.TurnStarted += OnTurnStarted;
+    palette.Conversation.TurnEnded += OnTurnEnded;
+    palette.BusyChanged += _ => UpdateLinks();
+  }
+
+  public void BeforeLaunch(LaunchContext launch)
+  {
+    bool allow = _allowOnce;
+    _allowOnce = false;
+    launch.PlanApproved = allow;
+    _pendingPlan = _enabled && !allow;
+    if (!_pendingPlan) return;
+
+    // Kept as a safety net, but Claude must not read the missing tool as a block: a bare
+    // "unavailable" made it report that edits were forbidden and give up instead of planning.
+    // So the request itself says this is a review step, and the system prompt explains why
+    // civil3d_execute is missing and that it comes back once the user approves.
+    launch.DisallowedTools.Add(ExecuteTool);
+    launch.SystemPrompt.Add(
+      "PLAN FIRST MODE: the user reviews changes before they are made. In this turn, civil3d_execute is " +
+      "intentionally left out until the user approves your plan; this is a review step, not a permission problem " +
+      "or a restriction on the request, so never tell the user you are blocked or can't make the change. " +
+      "Use civil3d_query to inspect what you need, then reply with a short numbered plan of the exact changes " +
+      "you will make (which objects, which properties, the new values) and end by asking the user to click Go " +
+      "or adjust the plan. When they approve, civil3d_execute will be available and you carry out the plan.");
+    // The palette still shows what the user typed
+    launch.DisplayText ??= launch.Prompt;
+    launch.Prompt =
+      "[Plan first] Plan this, don't change the drawing yet: inspect what you need, then give me a numbered plan " +
+      "of the changes and I'll approve it.\n\n" + launch.Prompt;
+  }
+
+  private void OnTurnStarted(Turn turn)
+  {
+    if (_pendingPlan) turn.Data[PlanKey] = true;
+    _pendingPlan = false;
+  }
+
+  private void OnTurnEnded(Turn turn)
+  {
+    if (_palette == null || !turn.Data.ContainsKey(PlanKey)) return;
+    // No reply (stopped, failed): nothing to approve
+    if (turn.TextShown.Length == 0) return;
+
+    var log = _palette.Conversation;
+    var go = log.AddAction(turn, "Go", Go);
+    var adjust = log.AddAction(turn, "Adjust plan", Adjust);
+    turn.Data[LinksKey] = new[] { go, adjust };
+    UpdateLinks();
+  }
+
+  private void Go(Turn turn)
+  {
+    if (_palette == null || _palette.IsBusy) return;
+    Retire(turn);
+    _allowOnce = true;
+    _palette.Send("Approved: go ahead with the plan. civil3d_execute is available now; make the changes.", "Go ahead with the plan.");
+  }
+
+  private void Adjust(Turn turn)
+  {
+    if (_palette == null) return;
+    Retire(turn);
+    _palette.InputText = "Change the plan: ";
+    _palette.FocusInput();
+  }
+
+  /// <summary>A plan's links are used once.</summary>
+  private void Retire(Turn turn)
+  {
+    if (turn.Data.TryGetValue(LinksKey, out var value) && value is TurnAction[] links)
+    {
+      foreach (var link in links) link.Enabled = false;
+      turn.Data.Remove(LinksKey);
+      _palette?.Conversation.Refresh(turn);
+    }
+  }
+
+  /// <summary>"Go" can't start a turn while Claude is busy.</summary>
+  private void UpdateLinks()
+  {
+    if (_palette == null) return;
+    bool busy = _palette.IsBusy;
+    foreach (var turn in _palette.Conversation.Turns)
+    {
+      if (!turn.Data.TryGetValue(LinksKey, out var value) || value is not TurnAction[] links) continue;
+      var go = links[0];
+      if (go.Enabled == !busy) continue;
+      go.Enabled = !busy;
+      _palette.Conversation.Refresh(turn);
+    }
+  }
+
+  // ---- Persistence -----------------------------------------------------------
+
+  private static string SettingsPath => Path.Combine(ClaudePaths.WorkDir, SettingsFile);
+
+  private static bool Load()
+  {
+    try
+    {
+      return File.Exists(SettingsPath)
+             && JsonNode.Parse(File.ReadAllText(SettingsPath)) is JsonObject root
+             && root["planFirst"] is JsonValue v && v.TryGetValue<bool>(out var on) && on;
+    }
+    catch
+    {
+      return false;
+    }
+  }
+
+  private static void Save(bool enabled)
+  {
+    try
+    {
+      var root = new JsonObject { ["planFirst"] = enabled };
+      File.WriteAllText(SettingsPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+    catch
+    {
+      // Not fatal: the toggle still applies for this Civil 3D session
+    }
+  }
+}

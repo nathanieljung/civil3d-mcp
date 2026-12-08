@@ -1,0 +1,137 @@
+using System.Text.Json.Nodes;
+
+namespace Civil3DMcpPlugin;
+
+/// <summary>
+/// Command line, MCP config and stdin for the headless Claude Code process the palette
+/// starts. Kept free of AutoCAD types so it can be unit tested.
+/// </summary>
+internal static class ClaudeLaunch
+{
+  public const string DefaultProduct = "Autodesk Civil 3D";
+
+  private static string Tool(string name) => $"mcp__{ToolNames.Civil3dServer}__{name}";
+
+  /// <summary>Private MCP config: only this repo's server, with the approval tool turned on.</summary>
+  public static JsonObject BuildMcpConfig(string node, string server, int port) => new()
+  {
+    ["mcpServers"] = new JsonObject
+    {
+      [ToolNames.Civil3dServer] = new JsonObject
+      {
+        ["command"] = node,
+        ["args"] = new JsonArray(server),
+        ["env"] = new JsonObject
+        {
+          ["CIVIL3D_APPROVAL_TOOL"] = "1",
+          ["CIVIL3D_PORT"] = port.ToString(),
+        },
+      },
+    },
+  };
+
+  /// <summary>
+  /// The claude command line for one turn: the palette's defaults, the connectors and skills
+  /// turned on, and whatever features added to <paramref name="launch"/>. <paramref name="knownSkills"/>
+  /// (default: every skill the palette knows) are the ones hidden unless turned on.
+  /// </summary>
+  public static List<string> BuildArgs(
+    string configPath, LaunchContext launch, IReadOnlyList<ConnectorInfo> connectors, IReadOnlyList<SkillInfo> skills,
+    IEnumerable<SkillInfo>? knownSkills = null)
+  {
+    var args = new List<string>
+    {
+      "-p",
+      "--output-format", "stream-json",
+      "--verbose",
+      // Stream thinking and text as they are generated, not one block at a time
+      "--include-partial-messages",
+      "--mcp-config", configPath,
+      // No built-in tools (shell, file edits, web), only MCP tools; plus the Skill tool
+      // when skills are turned on in the palette
+      "--tools", skills.Count > 0 ? "Skill" : "",
+      // Civil 3D reads and the chosen skills run automatically; anything else (drawing
+      // changes, every connector tool, any other skill) goes through the approval dialog
+      "--allowedTools", string.Join(",",
+        (launch.ApproveReads ? new[] { Tool("civil3d_skills") } : new[] { Tool("civil3d_query"), Tool("civil3d_skills") })
+          .Concat(skills.Select(s => $"Skill({s.Name})"))
+          .Concat(launch.AllowedTools)),
+      "--permission-prompt-tool", Tool("civil3d_approve"),
+      "--append-system-prompt", string.Join(" ", new[] { SystemPrompt(launch.Drawing, connectors, skills, launch.Product) }.Concat(launch.SystemPrompt)),
+    };
+    if (launch.DisallowedTools.Count > 0)
+    {
+      args.Add("--disallowedTools");
+      args.Add(string.Join(",", launch.DisallowedTools));
+    }
+    if (launch.Content.Count > 0)
+    {
+      // The prompt goes in as a stream-json message so it can carry images (see StdinPayload)
+      args.Add("--input-format");
+      args.Add("stream-json");
+    }
+
+    var settings = new JsonObject();
+    if (connectors.Count == 0)
+    {
+      // Only the Civil 3D server: ignore every other configured MCP server and connector
+      args.Add("--strict-mcp-config");
+    }
+    else
+    {
+      // Load the Civil 3D server plus only the connectors chosen in the palette
+      settings["allowedMcpServers"] = ConnectorCatalog.BuildAllowlistSettings(connectors)["allowedMcpServers"]!.DeepClone();
+    }
+    // Hide every skill except the chosen ones
+    if (SkillCatalog.BuildOverrides(skills, knownSkills) is { } overrides) settings["skillOverrides"] = overrides;
+    foreach (var (key, value) in launch.Settings) settings[key] = value?.DeepClone();
+    if (settings.Count > 0)
+    {
+      args.Add("--settings");
+      args.Add(settings.ToJsonString());
+    }
+
+    if (launch.SessionId != null)
+    {
+      args.Add("--resume");
+      args.Add(launch.SessionId);
+    }
+    args.AddRange(launch.Args);
+    return args;
+  }
+
+  /// <summary>
+  /// What goes to Claude Code's stdin: the plain prompt, or, when features added content
+  /// such as images, one stream-json user message with the prompt and that content.
+  /// </summary>
+  public static string StdinPayload(LaunchContext launch)
+  {
+    if (launch.Content.Count == 0) return launch.Prompt;
+
+    var content = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = launch.Prompt });
+    foreach (var block in launch.Content) content.Add(block.DeepClone());
+    var message = new JsonObject
+    {
+      ["type"] = "user",
+      ["message"] = new JsonObject { ["role"] = "user", ["content"] = content },
+    };
+    return message.ToJsonString() + "\n";
+  }
+
+  public static string SystemPrompt(
+    string drawing, IReadOnlyList<ConnectorInfo> connectors, IReadOnlyList<SkillInfo> skills, string product = DefaultProduct) =>
+    $"You are running inside {product}, launched by the user from the CLAUDE command. " +
+    (string.IsNullOrEmpty(drawing) ? "No drawing is open. " : $"The active drawing is: {drawing}. ") +
+    "Use civil3d_query for reading drawing data (runs automatically), civil3d_execute for changes " +
+    "(the user approves each change in a dialog), and civil3d_skills for code templates. " +
+    "Give every civil3d_query and civil3d_execute call a short description (3-6 words, e.g. \"List surfaces\", " +
+    "\"Add volume label\"): it is shown to the user as the step's title. " +
+    (connectors.Count == 0 ? "" :
+      $"The user also turned on these connectors: {string.Join(", ", connectors.Select(c => c.DisplayName))}. " +
+      "Each connector tool call needs the user's approval in a dialog, so only call them when they help with the request. ") +
+    (skills.Count == 0 ? "" :
+      $"The user turned on these skills: {string.Join(", ", skills.Select(s => s.Name))}. " +
+      "Load one with the Skill tool when the request matches it. You have no file or shell tools, so skip skill " +
+      "steps that need them and tell the user what you skipped. ") +
+    "Your replies appear in a narrow palette: keep them short, use plain text, avoid tables and heavy Markdown.";
+}

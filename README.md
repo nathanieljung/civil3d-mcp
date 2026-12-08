@@ -54,6 +54,7 @@ Skills are documented C# code templates in `skills/`:
 skills/
 ├── surfaces/           # Surface operations
 ├── alignments/         # Alignment + station/offset
+├── corridors/          # Corridor transitions: list, audit, edit, annotate (+ API notes)
 ├── points/             # COGO points
 ├── geometry/           # Lines, polylines, text
 ├── drawing/            # Drawing info
@@ -83,16 +84,32 @@ npm install && npm run build
 
 ### 2. Build Plugin
 ```bash
-# Copy DLLs from Civil 3D to C_References/ (see C_References/README.md)
 cd plugin/Civil3dMcpPlugin
-dotnet build
+dotnet build -c Release                          # Civil 3D 2027 (.NET 10) → bin/Release/net10.0-windows
+dotnet build -c Release -p:Civil3DVersion=2025   # Civil 3D 2025 (.NET 8)  → bin/Release/net8.0-windows
 ```
 
+The Autodesk DLLs are referenced from `C:\Program Files\Autodesk\AutoCAD <version>`. To build without Civil 3D installed, copy them to a folder and pass `-p:Civil3DReferencesPath=<folder>` (see C_References/README.md).
+
 ### 3. Load in Civil 3D
+
+First make the plugin's folder a trusted location. **Civil 3D 2027 requires this**: from a folder that isn't trusted, NETLOAD fails with only "Unable to load … assembly", with no security prompt, and nothing in any log. (2025 shows a security prompt instead, but trusting the folder skips that prompt too.)
+
+1. In Civil 3D, run `OPTIONS` → **Files** tab → **Trusted Locations** → **Add**.
+2. Add the folder that holds `Civil3dMcpPlugin.dll`, e.g. `<repo>\plugin\Civil3dMcpPlugin\bin\Release\net10.0-windows` (2027) or `...\net8.0-windows` (2025).
+3. If Civil 3D warns that the folder can be written to, click **OK**, then **Apply**.
+
+Trusted locations are saved per profile, so repeat this for each profile you use. Then:
+
 ```
-NETLOAD → select Civil3dMcpPlugin.dll
+NETLOAD → select Civil3dMcpPlugin.dll from the folder for your Civil 3D version
 C3DMCPSTATUS → verify running
+CLAUDE → open the Claude palette
 ```
+
+Keep the DLL inside the repo's folder structure: the palette finds the MCP server by looking for `build\index.js` in the folders above the DLL. If you copy the plugin somewhere else, set the `CIVIL3D_MCP_SERVER` environment variable to the full path of `build\index.js`.
+
+**If it doesn't load:** check `%LOCALAPPDATA%\Civil3dMcp\plugin.log`. If the plugin started at all, each startup step and any error is written there. If the file doesn't exist, Civil 3D refused the DLL before the plugin ran, which usually means the folder isn't trusted.
 
 ### 4. Configure AI
 ```json
@@ -112,8 +129,20 @@ C3DMCPSTATUS → verify running
 |----------|---------|-------------|
 | `CIVIL3D_HOST` | `localhost` | Plugin host |
 | `CIVIL3D_PORT` | `8080` | Plugin port |
-| `CIVIL3D_COMMAND_TIMEOUT` | `120000` | Execution timeout (ms) |
+| `CIVIL3D_START_TIMEOUT` | `60000` | How long a script may wait for Civil 3D's command line (a running command, typed text, an open prompt or dialog) before it is given up without running (ms) |
+| `CIVIL3D_RUN_TIMEOUT` | `1800000` | How long to wait for a script that is running; `0` waits as long as it takes (ms) |
+| `CIVIL3D_HEARTBEAT_TIMEOUT` | `30000` | The plugin reports every 5s while a script waits or runs; this long without a report means Civil 3D stopped responding (ms) |
+| `CIVIL3D_COMMAND_TIMEOUT` | `120000` | Timeout for plugins too old to report progress, and for other requests (ms) |
+| `CIVIL3D_CONNECT_TIMEOUT` | `5000` | Connecting to the plugin (ms) |
+| `CIVIL3D_APPROVAL_TIMEOUT` | `900000` | How long the palette's approval dialog waits for an answer (ms) |
 | `LOG_LEVEL` | `info` | Log level |
+
+### Script timeouts
+
+A script can be slow for two different reasons, and they are reported differently:
+
+- **It never started.** Civil 3D only runs scripts at an idle command line. While a command is active, text is typed at the command line, or a prompt or dialog is open, the script waits, and the palette shows "Waiting for the command line (Esc frees it)". After `CIVIL3D_START_TIMEOUT` the plugin gives the script up, so it never runs late, and Claude is told which command was in the way and that nothing changed.
+- **It's running.** Heavy modeling can take minutes. The plugin reports every 5 seconds while the script runs, and the server waits as long as those reports keep coming, up to `CIVIL3D_RUN_TIMEOUT`. If that limit is reached, Claude is told the script may still finish and change the drawing, and not to run it again.
 
 ## Security
 
@@ -125,6 +154,20 @@ The Roslyn sandbox blocks:
 - Dynamic assembly loading
 
 All Civil 3D API operations are allowed.
+
+## Tests
+
+Neither test suite needs Civil 3D. GitHub Actions runs both on every pull request (`.github/workflows/tests.yml`).
+
+```bash
+# MCP server: skills parsing, socket client, tools and approval flow (Node's built-in test runner)
+npm test
+
+# Plugin: Claude stream parsing, launch arguments, connectors, skills (xUnit)
+dotnet test plugin/Civil3dMcpPlugin.Tests
+```
+
+The plugin project needs Autodesk's DLLs, so it can't build on CI. The test project compiles the plugin's AutoCAD-free source files (`ClaudeStreamParser.cs`, `ClaudeLaunch.cs`, `LaunchContext.cs`, `ConnectorCatalog.cs`, `SkillCatalog.cs`, `ClaudePaths.cs`) directly. Keep AutoCAD types out of those files so they stay testable.
 
 ## License
 

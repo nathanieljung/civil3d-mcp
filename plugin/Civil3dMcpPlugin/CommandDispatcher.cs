@@ -11,19 +11,21 @@ namespace Civil3DMcpPlugin;
 /// </summary>
 public static class CommandDispatcher
 {
-  public static async Task<object?> DispatchAsync(
+  internal static async Task<object?> DispatchAsync(
     string method,
     JsonObject? parameters,
-    CancellationToken cancellationToken)
+    RpcRequest request)
   {
     return method switch
     {
-      "executeCode" => await ExecuteCodeAsync(parameters),
+      "executeCode" => await ExecuteCodeAsync(parameters, request),
       "getCivil3DHealth" => await GetHealthAsync(),
+      // Only sent by the approval tool in CLAUDE-command sessions
+      "requestApproval" => ApprovalService.RequestApproval(parameters),
 
       _ => throw new JsonRpcDispatchException(
         "CIVIL3D.INVALID_INPUT",
-        $"Unknown method '{method}'. Available: executeCode, getCivil3DHealth"
+        $"Unknown method '{method}'. Available: executeCode, getCivil3DHealth, requestApproval"
       ),
     };
   }
@@ -31,14 +33,20 @@ public static class CommandDispatcher
   /// <summary>
   /// Execute C# code via Roslyn in the Civil 3D context.
   /// </summary>
-  private static async Task<object?> ExecuteCodeAsync(JsonObject? parameters)
+  private static async Task<object?> ExecuteCodeAsync(JsonObject? parameters, RpcRequest request)
   {
     var code = PluginRuntime.GetRequiredString(parameters, "code");
     var readOnly = parameters?["readOnly"]?.GetValue<bool>() ?? false;
     var description = PluginRuntime.GetOptionalString(parameters, "description") ?? "Script execution";
 
     // Log the execution
-    System.Diagnostics.Debug.WriteLine($"[C3D-MCP] {(readOnly ? "QUERY" : "EXECUTE")}: {description}");
+    PluginLog.Write($"{(readOnly ? "QUERY" : "EXECUTE")}: {description}");
+
+    // Read-only requests get stricter validation before touching the drawing
+    if (readOnly)
+    {
+      ScriptSandbox.ValidateReadOnly(code);
+    }
 
     // Execute on Civil 3D main thread with proper document locking
     return await CivilExecution.ExecuteAsync((doc, civilDoc, db, tr) =>
@@ -51,7 +59,14 @@ public static class CommandDispatcher
       task.Wait(); // Safe because we're in ExecuteInCommandContextAsync
 
       return task.Result;
-    }, write: !readOnly);
+    }, write: !readOnly, code: code, watch: new ScriptWatch(request, description, StartTimeout(parameters), report: parameters?["progress"] is JsonValue p && p.TryGetValue<bool>(out var on) && on));
+  }
+
+  /// <summary>How long a script may wait for the command line before it is given up ("startTimeoutMs", default 60s).</summary>
+  private static TimeSpan StartTimeout(JsonObject? parameters)
+  {
+    var ms = parameters?["startTimeoutMs"] is JsonValue v && v.TryGetValue<double>(out var d) && d > 0 ? d : 60_000;
+    return TimeSpan.FromMilliseconds(ms);
   }
 
   /// <summary>Health check — verifies the plugin is alive and Civil 3D is responsive.</summary>

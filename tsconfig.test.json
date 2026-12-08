@@ -1,0 +1,11 @@
+{
+  // Compiles the server source and the tests together for `npm test`.
+  // Output goes to build-test/ so tests never ship in build/.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "./build-test",
+    "sourceMap": true
+  },
+  "include": ["src/**/*", "test/**/*"]
+}
