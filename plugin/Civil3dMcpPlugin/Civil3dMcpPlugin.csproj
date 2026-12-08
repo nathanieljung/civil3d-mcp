@@ -1,6 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Civil 3D version to build for (default 2027). 2027 runs on .NET 10; 2025 and 2026 on .NET 8:
+      dotnet build -c Release                          (Civil 3D 2027)
+      dotnet build -c Release -p:Civil3DVersion=2025   (Civil 3D 2025)
+    The Autodesk DLLs are referenced from the Civil 3D install folder. To use copies instead
+    (e.g. C_References), pass -p:Civil3DReferencesPath=<folder with all five DLLs>.
+  -->
   <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <Civil3DVersion Condition="'$(Civil3DVersion)' == ''">2027</Civil3DVersion>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework Condition="$(Civil3DVersion) &lt; 2027">net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- WinForms for the Claude palette and approval dialog -->
@@ -8,7 +17,18 @@
     <NoWarn>$(NoWarn);MSB3277</NoWarn>
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
-    <Civil3DReferencesPath Condition="'$(Civil3DReferencesPath)' == ''">..\..\C_References</Civil3DReferencesPath>
+    <Civil3DInstallPath Condition="'$(Civil3DInstallPath)' == ''">C:\Program Files\Autodesk\AutoCAD $(Civil3DVersion)</Civil3DInstallPath>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Civil3DReferencesPath)' != ''">
+    <AcadReferencesPath>$(Civil3DReferencesPath)</AcadReferencesPath>
+    <AecReferencesPath>$(Civil3DReferencesPath)</AecReferencesPath>
+    <AeccReferencesPath>$(Civil3DReferencesPath)</AeccReferencesPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Civil3DReferencesPath)' == ''">
+    <AcadReferencesPath>$(Civil3DInstallPath)</AcadReferencesPath>
+    <AecReferencesPath>$(Civil3DInstallPath)\ACA</AecReferencesPath>
+    <AeccReferencesPath>$(Civil3DInstallPath)\C3D</AeccReferencesPath>
   </PropertyGroup>
 
   <!-- Keep WinForms out of implicit usings to avoid clashes with AutoCAD types (Application, etc.) -->
@@ -17,31 +37,38 @@
     <Using Remove="System.Drawing" />
   </ItemGroup>
 
-  <!-- Roslyn scripting for code execution -->
+  <!--
+    Roslyn scripting for code execution. AutoCAD 2027 ships and loads Roslyn 4.10 itself,
+    and .NET can't load a second version into the same process, so match it there.
+  -->
+  <PropertyGroup>
+    <RoslynVersion>4.12.0</RoslynVersion>
+    <RoslynVersion Condition="$(Civil3DVersion) &gt;= 2027">4.10.0</RoslynVersion>
+  </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="4.12.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="$(RoslynVersion)" />
   </ItemGroup>
 
   <!-- Civil 3D / AutoCAD references -->
   <ItemGroup>
     <Reference Include="accoremgd">
-      <HintPath>$(Civil3DReferencesPath)\accoremgd.dll</HintPath>
+      <HintPath>$(AcadReferencesPath)\accoremgd.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Acdbmgd">
-      <HintPath>$(Civil3DReferencesPath)\AcDbMgd.dll</HintPath>
+      <HintPath>$(AcadReferencesPath)\AcDbMgd.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="Acmgd">
-      <HintPath>$(Civil3DReferencesPath)\acmgd.dll</HintPath>
+      <HintPath>$(AcadReferencesPath)\acmgd.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="AecBaseMgd">
-      <HintPath>$(Civil3DReferencesPath)\AecBaseMgd.dll</HintPath>
+      <HintPath>$(AecReferencesPath)\AecBaseMgd.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="AeccDbMgd">
-      <HintPath>$(Civil3DReferencesPath)\AeccDbMgd.dll</HintPath>
+      <HintPath>$(AeccReferencesPath)\AeccDbMgd.dll</HintPath>
       <Private>False</Private>
     </Reference>
   </ItemGroup>

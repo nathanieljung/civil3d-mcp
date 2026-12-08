@@ -242,6 +242,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
   public void AddInputAccessory(Control control) => _accessories.Controls.Add(control);
 
   /// <summary>The text in the input box.</summary>
+  [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
   public string InputText
   {
     get => _input.Text;

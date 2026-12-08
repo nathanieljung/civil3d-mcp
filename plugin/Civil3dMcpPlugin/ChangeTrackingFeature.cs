@@ -170,7 +170,7 @@ internal sealed class ChangeTrackingFeature : IPaletteFeature
     }
     catch (Exception ex)
     {
-      System.Diagnostics.Debug.WriteLine($"[C3D-MCP] change tracking failed: {ex.Message}");
+      PluginLog.Write($"change tracking failed: {ex.Message}");
     }
   }
 

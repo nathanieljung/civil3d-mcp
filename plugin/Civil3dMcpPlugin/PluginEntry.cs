@@ -18,17 +18,32 @@ public sealed class PluginEntry : IExtensionApplication
 {
   public void Initialize()
   {
+    PluginLog.StartSession();
     try
     {
-      UiThread.Initialize();
-      PluginRuntime.StartServer();
-      PaletteFeatures.ForEach(f => f.OnPluginLoaded());
+      // In its own method so that a type .NET can't load (which fails when the method is
+      // compiled, before it runs) is caught here instead of escaping to AutoCAD silently
+      InitializeCore();
+      PluginLog.Write("Plugin initialized");
       WriteMessage("Civil3D MCP plugin initialized. Type CLAUDE to ask Claude about this drawing.");
     }
     catch (System.Exception ex)
     {
-      WriteMessage($"Civil3D MCP plugin failed to initialize: {ex.Message}");
+      PluginLog.Write("Plugin failed to initialize", ex);
+      WriteMessage($"Civil3D MCP plugin failed to initialize: {ex.Message}\nDetails: {PluginLog.FilePath}");
     }
+    PluginLog.LogLoaded("Microsoft.CodeAnalysis");
+  }
+
+  [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+  private static void InitializeCore()
+  {
+    PluginLog.Write("Starting UI thread helper");
+    UiThread.Initialize();
+    PluginLog.Write($"Starting listener on port {PluginRuntime.Port}");
+    PluginRuntime.StartServer();
+    PluginLog.Write("Loading palette features");
+    PaletteFeatures.ForEach(f => f.OnPluginLoaded());
   }
 
   public void Terminate()
@@ -68,7 +83,14 @@ public sealed class PluginEntry : IExtensionApplication
 
   private static void WriteMessage(string message)
   {
-    var doc = App.DocumentManager.MdiActiveDocument;
-    doc?.Editor.WriteMessage($"\n{message}");
+    try
+    {
+      var doc = App.DocumentManager.MdiActiveDocument;
+      doc?.Editor.WriteMessage($"\n{message}");
+    }
+    catch (System.Exception ex)
+    {
+      PluginLog.Write("Could not write to the command line", ex);
+    }
   }
 }

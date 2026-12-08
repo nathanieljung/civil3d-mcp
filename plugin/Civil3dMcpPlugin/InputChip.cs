@@ -22,6 +22,7 @@ internal sealed class InputChip : FlowLayoutPanel
   private Image? _preview;
 
   /// <summary>A picture shown above the chip while the mouse is over it (null for none).</summary>
+  [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
   public Image? Preview
   {
     get => _preview;
@@ -34,6 +35,7 @@ internal sealed class InputChip : FlowLayoutPanel
   }
 
   /// <summary>Line under the preview picture.</summary>
+  [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
   public string? PreviewCaption { get; set; }
 
   /// <summary>Raised when the user clicks ✕.</summary>
