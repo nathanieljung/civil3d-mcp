@@ -68,8 +68,12 @@ internal sealed partial class ClaudePaletteControl : UserControl
   private readonly ContextMenuStrip _skillMenu = new() { ShowItemToolTips = true };
   private bool _keepSkillMenuOpen;
 
-  private static readonly Color ToolColor = Color.FromArgb(0x6B, 0x6B, 0x6B);
-  private static readonly Color SpinnerColor = Color.FromArgb(0xD9, 0x77, 0x57);
+  private static Color ToolColor => Theme.Current.TextMuted;
+  private static Color SpinnerColor => Theme.Current.Spinner;
+
+  private readonly Panel _top;
+  private readonly Panel _bottom;
+  private readonly Panel _logHost;
 
   // Spinner like Claude Code's: a star that grows and shrinks, plus a verb, elapsed time and tokens
   private static readonly string[] SpinnerFrames = { "·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢" };
@@ -91,14 +95,18 @@ internal sealed partial class ClaudePaletteControl : UserControl
 
   public ClaudePaletteControl()
   {
-    Font = new Font("Segoe UI", 9f);
+    var theme = Theme.Current;
+    Font = theme.CreateFont();
 
     _log = new RichTextBox
     {
       Dock = DockStyle.Fill,
       ReadOnly = true,
       BorderStyle = BorderStyle.None,
-      BackColor = SystemColors.Window,
+      BackColor = theme.Background,
+      ForeColor = theme.Text,
+      // Set explicitly so a palette font change never resets the conversation's formatting
+      Font = theme.CreateFont(),
       DetectUrls = true,
       HideSelection = false,
     };
@@ -131,6 +139,8 @@ internal sealed partial class ClaudePaletteControl : UserControl
       copy.Enabled = _log.SelectionLength > 0;
     };
     _log.ContextMenuStrip = logMenu;
+    PaletteRenderer.Attach(logMenu);
+    ScrollBarTheme.Follow(_log);
 
     _status = new Label { Dock = DockStyle.Fill, Padding = new Padding(4, 5, 4, 0), ForeColor = ToolColor, Text = "Ready", AutoEllipsis = true };
 
@@ -158,15 +168,17 @@ internal sealed partial class ClaudePaletteControl : UserControl
     SkillCatalog.Changed += OnSkillCatalogChanged;
     UpdateSkillButton();
 
-    var top = new Panel { Dock = DockStyle.Top, Height = 26 };
-    top.Controls.Add(_status);
+    _top = new Panel { Dock = DockStyle.Top, Height = 26 };
+    _top.Controls.Add(_status);
     _spinnerTimer.Tick += (_, _) => { _spinnerFrame = (_spinnerFrame + 1) % SpinnerFrames.Length; RefreshStatus(); };
 
     _input = new PromptBox { Dock = DockStyle.Fill };
     _input.Submitted += () => Submit(newConversation: false);
 
-    // Buttons are exactly as tall as the input box and sit on the same line
+    // Buttons are exactly as tall as the input box (as a standard bordered box) and sit on the same line
     int rowHeight = _input.Height;
+    // The box sits in a frame whose border turns the accent color while typing
+    var inputFrame = new FieldFrame(_input) { Dock = DockStyle.Fill };
     PaletteButton RowButton(string text) => new()
     {
       Text = text,
@@ -175,6 +187,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
       Margin = new Padding(4, 0, 0, 0),
     };
     _send = RowButton("Send");
+    _send.Primary = true;
     _send.Click += (_, _) => Submit(newConversation: false);
     _stop = RowButton("Stop");
     _stop.Enabled = false;
@@ -185,9 +198,9 @@ internal sealed partial class ClaudePaletteControl : UserControl
     var buttons = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, Padding = Padding.Empty, Margin = Padding.Empty };
     buttons.Controls.AddRange(new Control[] { _send, _stop, _new });
 
-    var bottom = new Panel { Dock = DockStyle.Bottom, Height = rowHeight + 8, Padding = new Padding(4) };
-    bottom.Controls.Add(_input);
-    bottom.Controls.Add(buttons);
+    _bottom = new Panel { Dock = DockStyle.Bottom, Height = rowHeight + 8, Padding = new Padding(4) };
+    _bottom.Controls.Add(inputFrame);
+    _bottom.Controls.Add(buttons);
 
     // Toolbar above the input: Skills, Connectors, then the optional features' items.
     // Items that don't fit go into the overflow (») menu.
@@ -195,11 +208,16 @@ internal sealed partial class ClaudePaletteControl : UserControl
     {
       Dock = DockStyle.Bottom,
       GripStyle = ToolStripGripStyle.Hidden,
-      RenderMode = ToolStripRenderMode.System,
+      Renderer = PaletteRenderer.Instance,
       CanOverflow = true,
       ShowItemToolTips = true,
       Padding = new Padding(2, 0, 2, 0),
     };
+    // Every toolbar menu (features' too, and the overflow menu) is drawn in the theme
+    _toolbar.ItemAdded += (_, e) => { if (e.Item != null) PaletteRenderer.AttachItem(e.Item); };
+    PaletteRenderer.Attach(_toolbar.OverflowButton.DropDown);
+    _toolbar.OverflowButton.Padding = new Padding(4, 0, 4, 0);
+    _toolbar.OverflowButton.ToolTipText = "More";
     _toolbar.Items.Add(_skills);
     _toolbar.Items.Add(_connectors);
 
@@ -218,11 +236,19 @@ internal sealed partial class ClaudePaletteControl : UserControl
     _accessories.ControlAdded += (_, e) => { e.Control!.VisibleChanged += (_, _) => UpdateAccessories(); UpdateAccessories(); };
     _accessories.ControlRemoved += (_, _) => UpdateAccessories();
 
-    Controls.Add(_log);
-    Controls.Add(top);
+    // Inset like Autodesk's panels; the host takes the palette's background color
+    _logHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 6, 2, 0) };
+    _logHost.Controls.Add(_log);
+    Controls.Add(_logHost);
+    Controls.Add(_top);
     Controls.Add(_toolbar);
     Controls.Add(_accessories);
-    Controls.Add(bottom);
+    Controls.Add(_bottom);
+
+    ApplyColors(theme);
+    ApplyMetrics(theme);
+    Theme.Changed += OnThemeChanged;
+    Disposed += (_, _) => Theme.Changed -= OnThemeChanged;
 
     AppendInfo("Ask Claude about the active drawing. Type below or use the CLAUDE command. Changes to the drawing need your approval.");
 
@@ -231,6 +257,51 @@ internal sealed partial class ClaudePaletteControl : UserControl
 
     // Keep AutoCAD's MFC dialog-key handling out of the palette (see DialogKeyGuard)
     DialogKeyGuard.Protect(this);
+  }
+
+  // ---- Theme -------------------------------------------------------------
+
+  private void OnThemeChanged(PaletteTheme old, PaletteTheme now)
+  {
+    // The conversation first: it sets its own font, so the palette's new font can't reset it
+    _conversation.ApplyTheme(old, now);
+    if (Font.Name != now.CreateFont().Name || Math.Abs(Font.Size - now.FontSize) > 0.01f) Font = now.CreateFont();
+    ApplyColors(now);
+    ApplyMetrics(now);
+    RefreshStatus();
+  }
+
+  /// <summary>Sizes that follow the font and density: the input row, its buttons, the status strip, the conversation inset.</summary>
+  private void ApplyMetrics(PaletteTheme theme)
+  {
+    bool compact = theme.Compact;
+    // As tall as a standard bordered text box in this font
+    int row = Font.Height + (compact ? 5 : 8);
+    int pad = compact ? 2 : 4;
+    foreach (var button in new[] { _send, _stop, _new })
+      button.Size = new Size(Math.Max(compact ? 40 : 48, TextRenderer.MeasureText(button.Text, Font).Width + (compact ? 10 : 16)), row);
+    _bottom.Padding = new Padding(pad);
+    _bottom.Height = row + pad * 2;
+    _top.Height = Font.Height + (compact ? 6 : 11);
+    _status.Padding = new Padding(compact ? 6 : 8, compact ? 3 : 5, 4, 0);
+    _logHost.Padding = compact ? new Padding(4, 2, 2, 0) : new Padding(8, 6, 2, 0);
+    PerformLayout();
+  }
+
+  /// <summary>Colors of the palette's own controls (chips and features theme themselves).</summary>
+  private void ApplyColors(PaletteTheme theme)
+  {
+    BackColor = theme.Background;
+    _logHost.BackColor = theme.Background;
+    _top.BackColor = theme.Header;
+    _status.ForeColor = IsBusy ? theme.Spinner : theme.TextMuted;
+    _toolbar.BackColor = theme.Panel;
+    _toolbar.ForeColor = theme.Text;
+    _accessories.BackColor = theme.Panel;
+    _bottom.BackColor = theme.Panel;
+    foreach (Control c in _bottom.Controls) if (c is FlowLayoutPanel row) row.BackColor = theme.Panel;
+    foreach (var button in new[] { _send, _stop, _new }) button.Invalidate();
+    Invalidate(true);
   }
 
   // ---- For features ------------------------------------------------------
@@ -525,7 +596,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
   }
 
   private static ToolStripMenuItem Note(string text) =>
-    new(text) { Enabled = false, Font = new Font("Segoe UI", 8f, FontStyle.Italic) };
+    new(text) { Enabled = false, Font = Theme.Current.CreateFont(FontStyle.Italic, Theme.Current.FontSize - 1) };
 
   private enum MenuAction { Refresh, DisableAll }
 

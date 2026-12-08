@@ -27,12 +27,13 @@ namespace Civil3DMcpPlugin;
 /// </summary>
 internal sealed partial class ConversationLog
 {
-  private static readonly Color UserColor = Color.FromArgb(0x1F, 0x4E, 0x8C);
-  private static readonly Color WorkColor = Color.FromArgb(0x6B, 0x6B, 0x6B);
-  private static readonly Color DetailColor = Color.FromArgb(0x8A, 0x8A, 0x8A);
-  private static readonly Color LinkColor = Color.FromArgb(0x1F, 0x6F, 0xB5);
-  private static readonly Color InfoColor = Color.FromArgb(0x2E, 0x7D, 0x32);
-  private static readonly Color ErrorColor = Color.FromArgb(0xC6, 0x28, 0x28);
+  // From the current theme; text already drawn is recolored by ApplyTheme
+  private static Color UserColor => Theme.Current.User;
+  private static Color WorkColor => Theme.Current.TextMuted;
+  private static Color DetailColor => Theme.Current.TextDetail;
+  private static Color LinkColor => Theme.Current.Link;
+  private static Color InfoColor => Theme.Current.Info;
+  private static Color ErrorColor => Theme.Current.Error;
 
   private const string ThinkingKey = "∴thinking";
   private const string NotesKey = "∴notes";
@@ -702,6 +703,49 @@ internal sealed partial class ConversationLog
 
   internal static string FormatSeconds(TimeSpan t) =>
     t.TotalSeconds < 60 ? $"{Math.Max(1, (int)Math.Round(t.TotalSeconds))}s" : $"{(int)t.TotalMinutes}m {t.Seconds}s";
+
+  // ---- Theme ---------------------------------------------------------------
+
+  /// <summary>
+  /// Recolor (and re-font) everything already in the conversation for a new theme. Each text
+  /// color of the old theme maps to the same role in the new one, through the RTF color table,
+  /// so turns don't need re-drawing and lines that aren't part of a turn change too.
+  /// </summary>
+  public void ApplyTheme(PaletteTheme old, PaletteTheme now)
+  {
+    if (_box.IsDisposed) return;
+    var map = new Dictionary<int, Color>();
+    var from = old.ConversationRoles; var to = now.ConversationRoles;
+    for (int i = 0; i < from.Length; i++) map.TryAdd(from[i].ToArgb() & 0xFFFFFF, to[i]);
+
+    foreach (var turn in _turns)
+      for (int i = 0; i < turn.Footer.Count; i++)
+        if (map.TryGetValue(turn.Footer[i].Color.ToArgb() & 0xFFFFFF, out var c)) turn.Footer[i] = (turn.Footer[i].Text, c);
+
+    var rtf = RtfTheme.Remap(_box.Rtf ?? "", map,
+      Fonts.Resolve(old.FontFamily), Fonts.Resolve(now.FontFamily), old.FontSize, now.FontSize);
+
+    var scroll = GetScroll();
+    int selStart = _box.SelectionStart, selLength = _box.SelectionLength;
+    SetRedraw(false);
+    _box.ReadOnly = false;
+    try
+    {
+      // Setting Font resets every run's formatting; the RTF below puts it back
+      _box.Font = now.CreateFont();
+      _box.BackColor = now.Background;
+      _box.ForeColor = now.Text;
+      _box.Rtf = rtf;
+      _box.Select(Math.Min(selStart, _box.TextLength), selLength);
+    }
+    finally
+    {
+      _box.ReadOnly = true;
+      SetScroll(scroll);
+      SetRedraw(true);
+      _box.Invalidate();
+    }
+  }
 
   // ---- Win32: freeze drawing and keep the scroll position while re-drawing ----
 

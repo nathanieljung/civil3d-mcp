@@ -78,8 +78,8 @@ internal static class StepViewer
 /// </summary>
 internal sealed partial class StepViewerForm : Form
 {
-  private static readonly Color Muted = Color.FromArgb(0x6B, 0x6B, 0x6B);
-  private static readonly Color Bad = Color.FromArgb(0xC6, 0x28, 0x28);
+  private static Color Muted => Theme.Current.TextMuted;
+  private static Color Bad => Theme.Current.Error;
   private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
   private readonly ConversationLog _log;
@@ -111,7 +111,8 @@ internal sealed partial class StepViewerForm : Form
     ShowInTaskbar = false;
     Font = new Font("Segoe UI", 9f);
 
-    var mono = new Font("Consolas", 9.5f);
+    var mono = Theme.Current.CreateCodeFont();
+    Load += (_, _) => DialogTheme.Apply(this);
 
     // ---- Top: which turn ----
     _turnPicker = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };

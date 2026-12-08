@@ -10,10 +10,7 @@ namespace Civil3DMcpPlugin;
 /// </summary>
 internal sealed class InputChip : FlowLayoutPanel
 {
-  private static readonly Color OnBack = Color.FromArgb(0xE8, 0xF0, 0xFA);
-  private static readonly Color OnText = Color.FromArgb(0x1F, 0x4E, 0x8C);
-  private static readonly Color OffBack = Color.FromArgb(0xF0, 0xF0, 0xF0);
-  private static readonly Color OffText = Color.FromArgb(0x8A, 0x8A, 0x8A);
+  private bool _active = true;
 
   private readonly Label _text;
   private readonly Label _close;
@@ -53,8 +50,11 @@ internal sealed class InputChip : FlowLayoutPanel
     Padding = new Padding(4, 1, 2, 1);
     Visible = false;
 
-    _text = new Label { AutoSize = true, Margin = new Padding(0, 2, 2, 0), UseMnemonic = false };
-    _close = new Label { AutoSize = true, Text = "✕", Margin = new Padding(2, 2, 0, 0), Cursor = Cursors.Hand };
+    SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+    _text = new Label { AutoSize = true, Margin = new Padding(0, 2, 2, 0), UseMnemonic = false, BackColor = Color.Transparent };
+    // (Artifakt Element has no ✕; a symbol font draws it the same in every theme)
+    _close = new Label { AutoSize = true, Text = "✕", Margin = new Padding(2, 2, 0, 0), Cursor = Cursors.Hand, BackColor = Color.Transparent,
+                         Font = new Font("Segoe UI Symbol", 8f) };
     _close.Click += (_, _) => Dismissed?.Invoke();
     _text.Click += (_, _) => TextClicked?.Invoke();
     foreach (var c in new Control[] { this, _text, _close })
@@ -67,7 +67,10 @@ internal sealed class InputChip : FlowLayoutPanel
     Controls.Add(_text);
     Controls.Add(_close);
     SetActive(true);
+    Theme.Changed += OnThemeChanged;
   }
+
+  private void OnThemeChanged(PaletteTheme old, PaletteTheme now) => SetActive(_active);
 
   public void SetText(string text, string? tooltip = null)
   {
@@ -78,10 +81,30 @@ internal sealed class InputChip : FlowLayoutPanel
   /// <summary>Active chips are blue; inactive (excluded) ones are gray.</summary>
   public void SetActive(bool active)
   {
-    BackColor = active ? OnBack : OffBack;
-    _text.ForeColor = active ? OnText : OffText;
-    _close.ForeColor = active ? OnText : OffText;
+    _active = active;
+    var t = Theme.Current;
+    Invalidate();
+    _text.ForeColor = active ? t.ChipText : t.ChipOffText;
+    _close.ForeColor = active ? t.ChipText : t.ChipOffText;
     _close.Visible = active;
+  }
+
+  /// <summary>A rounded pill on the row's color (the panel itself stays the row's color).</summary>
+  protected override void OnPaintBackground(PaintEventArgs e)
+  {
+    var t = Theme.Current;
+    using (var row = new SolidBrush(Parent?.BackColor ?? t.Panel)) e.Graphics.FillRectangle(row, ClientRectangle);
+    e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+    var r = new Rectangle(0, 0, Width - 1, Height - 1);
+    using var path = new System.Drawing.Drawing2D.GraphicsPath();
+    int d = Math.Min(8, r.Height);
+    path.AddArc(r.Left, r.Top, d, d, 180, 90);
+    path.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+    path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+    path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+    path.CloseFigure();
+    using var fill = new SolidBrush(_active ? t.ChipBack : t.ChipOffBack);
+    e.Graphics.FillPath(fill, path);
   }
 
   private void ShowPreview()
@@ -101,6 +124,7 @@ internal sealed class InputChip : FlowLayoutPanel
   {
     if (disposing)
     {
+      Theme.Changed -= OnThemeChanged;
       _tip.Dispose();
       _previewTip.Dispose();
     }

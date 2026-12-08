@@ -381,6 +381,7 @@ internal sealed class CostFeature : IPaletteFeature, ISettingsProvider
     form.Controls.AddRange(new Control[] { label, box, ok, cancel });
     form.AcceptButton = ok;
     form.CancelButton = cancel;
+    DialogTheme.Apply(form);
 
     while (form.ShowDialog(palette) == DialogResult.OK)
     {

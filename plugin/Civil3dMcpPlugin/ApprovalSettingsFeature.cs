@@ -138,7 +138,7 @@ internal sealed class ApprovalSettingsFeature : IPaletteFeature, ISettingsProvid
     }
     panel.Controls.Add(modeGroup);
 
-    var risky = new CheckBox
+    var risky = new ToggleCheckBox
     {
       Text = "Always ask for risky scripts",
       AutoSize = true,
