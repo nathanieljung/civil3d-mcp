@@ -54,10 +54,10 @@ internal static class ClaudePalette
 internal sealed partial class ClaudePaletteControl : UserControl
 {
   private readonly RichTextBox _log;
-  private readonly TextBox _input;
-  private readonly Button _send;
-  private readonly Button _stop;
-  private readonly Button _new;
+  private readonly PromptBox _input;
+  private readonly PaletteButton _send;
+  private readonly PaletteButton _stop;
+  private readonly PaletteButton _new;
   private readonly Label _status;
   private readonly ToolStrip _toolbar;
   private readonly FlowLayoutPanel _accessories;
@@ -162,27 +162,30 @@ internal sealed partial class ClaudePaletteControl : UserControl
     top.Controls.Add(_status);
     _spinnerTimer.Tick += (_, _) => { _spinnerFrame = (_spinnerFrame + 1) % SpinnerFrames.Length; RefreshStatus(); };
 
-    _input = new TextBox { Dock = DockStyle.Fill };
-    _input.KeyDown += (_, e) =>
-    {
-      if (e.KeyCode == Keys.Enter)
-      {
-        e.SuppressKeyPress = true;
-        Submit(newConversation: false);
-      }
-    };
+    _input = new PromptBox { Dock = DockStyle.Fill };
+    _input.Submitted += () => Submit(newConversation: false);
 
-    _send = new Button { Text = "Send", AutoSize = true };
+    // Buttons are exactly as tall as the input box and sit on the same line
+    int rowHeight = _input.Height;
+    PaletteButton RowButton(string text) => new()
+    {
+      Text = text,
+      AutoSize = false,
+      Size = new Size(Math.Max(48, TextRenderer.MeasureText(text, _input.Font).Width + 16), rowHeight),
+      Margin = new Padding(4, 0, 0, 0),
+    };
+    _send = RowButton("Send");
     _send.Click += (_, _) => Submit(newConversation: false);
-    _stop = new Button { Text = "Stop", AutoSize = true, Enabled = false };
+    _stop = RowButton("Stop");
+    _stop.Enabled = false;
     _stop.Click += (_, _) => ClaudeSession.Stop();
-    _new = new Button { Text = "New", AutoSize = true };
+    _new = RowButton("New");
     _new.Click += (_, _) => ClaudeSession.ResetConversation();
 
-    var buttons = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, Padding = new Padding(0) };
+    var buttons = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, Padding = Padding.Empty, Margin = Padding.Empty };
     buttons.Controls.AddRange(new Control[] { _send, _stop, _new });
 
-    var bottom = new Panel { Dock = DockStyle.Bottom, Height = 34, Padding = new Padding(4) };
+    var bottom = new Panel { Dock = DockStyle.Bottom, Height = rowHeight + 8, Padding = new Padding(4) };
     bottom.Controls.Add(_input);
     bottom.Controls.Add(buttons);
 
@@ -225,6 +228,9 @@ internal sealed partial class ClaudePaletteControl : UserControl
 
     // Optional features add their toolbar items and hooks
     PaletteFeatures.ForEach(f => f.Attach(this));
+
+    // Keep AutoCAD's MFC dialog-key handling out of the palette (see DialogKeyGuard)
+    DialogKeyGuard.Protect(this);
   }
 
   // ---- For features ------------------------------------------------------

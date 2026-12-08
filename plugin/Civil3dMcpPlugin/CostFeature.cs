@@ -8,9 +8,14 @@ namespace Civil3DMcpPlugin;
 
 /// <summary>
 /// What each message costs, and an optional spending cap per message.
-/// Each task's footer gets "↑ 12.3k ↓ 1.2k tokens · $0.04" (tokens read, tokens written, cost);
-/// the "Cost" toolbar menu shows totals for the conversation and this Civil 3D session and
+/// Each task's footer gets "context 48.2k · output 1.2k · $0.04": how big the conversation is
+/// (what the last model call read), what Claude wrote, and the cost. The "Cost" toolbar menu
+/// shows the full token breakdown and totals for the conversation and this Civil 3D session, and
 /// sets the cap (claude --max-budget-usd, which stops the message when it is reached).
+///
+/// Why not the result's input total: every tool call sends the whole context to the model again,
+/// so a message with 15 tool calls reads the context 15 times. That total is right for billing,
+/// but almost all of it is cheap cache reads and it says nothing about the context's size.
 ///
 /// The user's Claude plan (Settings) decides what is shown: on a Pro, Max, Team or Enterprise
 /// seat usage is included, so only tokens are shown and no dollar cap is applied.
@@ -40,6 +45,9 @@ internal sealed class CostFeature : IPaletteFeature, ISettingsProvider
   private int _conversationMessages;
   private double _conversationTokens;
   private double _sessionTokens;
+  private TokenUse _conversationUse;  // breakdown of _conversationTokens
+  private double _context;            // input of the latest model call: the conversation's size
+  private double? _contextWindow;     // the model's limit, when Claude Code reports it
   private Plan _plan = Plan.NotSet;
   private string? _sessionId;      // the Claude Code conversation the totals belong to
   private decimal? _capThisTurn;   // the cap the running message was started with
@@ -114,13 +122,28 @@ internal sealed class CostFeature : IPaletteFeature, ISettingsProvider
         break;
       }
 
+      // Each model call's usage. A subagent's calls (parent_tool_use_id set) have their own context.
+      case "assistant" when evt["parent_tool_use_id"] is null:
+      {
+        if (evt["message"]?["usage"] is JsonObject usage && TokensRead(usage) is > 0 and var read)
+        {
+          lock (_gate) _context = read;
+          UiThread.Post(UpdateButton);
+        }
+        break;
+      }
+
       case "result":
       {
         // Counted for every result, including messages stopped by an error or the cap
-        double tokens = evt["usage"] is JsonObject usage ? TokensRead(usage) + TokensWritten(usage) : 0;
+        var use = evt["usage"] is JsonObject usage ? TokenUse.From(usage) : default;
+        double tokens = use.Total;
         double cost = Number(evt["total_cost_usd"]) ?? 0;
+        double? window = ContextWindow(evt);
         lock (_gate)
         {
+          _conversationUse += use;
+          if (window != null) _contextWindow = window;
           _conversationCost += cost;
           _sessionCost += cost;
           _conversationTokens += tokens;
@@ -145,14 +168,31 @@ internal sealed class CostFeature : IPaletteFeature, ISettingsProvider
   public string? FooterNote(JsonObject resultEvent)
   {
     var parts = new List<string>();
-    if (resultEvent["usage"] is JsonObject usage)
-    {
-      double read = TokensRead(usage), written = TokensWritten(usage);
-      if (read + written > 0) parts.Add($"↑ {Tokens(read)} ↓ {Tokens(written)} tokens");
-    }
+    double context;
+    double? window;
+    lock (_gate) { context = _context; window = ContextWindow(resultEvent) ?? _contextWindow; }
+    if (context > 0) parts.Add("context " + ContextText(context, window));
+    if (resultEvent["usage"] is JsonObject usage && TokensWritten(usage) is > 0 and var written)
+      parts.Add($"output {Tokens(written)}");
     // On an included plan a dollar figure would read as a bill
     if (!Included && Number(resultEvent["total_cost_usd"]) is double cost) parts.Add(Money((decimal)cost));
     return parts.Count == 0 ? null : string.Join(" · ", parts);
+  }
+
+  /// <summary>"48.2k", or "48.2k (24%)" when the model's context window is known.</summary>
+  private static string ContextText(double context, double? window) =>
+    Tokens(context) + (window is > 0 and var w ? $" ({Math.Min(100, context / w * 100):0}%)" : "");
+
+  /// <summary>The model's context window from the result's modelUsage, when reported.</summary>
+  private static double? ContextWindow(JsonObject resultEvent)
+  {
+    if (resultEvent["modelUsage"] is not JsonObject models) return null;
+    double? best = null;
+    foreach (var (_, model) in models)
+    {
+      if (model is JsonObject m && Number(m["contextWindow"]) is > 0 and var w) best = Math.Max(best ?? 0, w);
+    }
+    return best;
   }
 
   /// <summary>Tokens read, including cached context.</summary>
@@ -167,6 +207,23 @@ internal sealed class CostFeature : IPaletteFeature, ISettingsProvider
     _conversationCost = 0;
     _conversationTokens = 0;
     _conversationMessages = 0;
+    _conversationUse = default;
+    _context = 0;
+  }
+
+  /// <summary>A usage block split the way it is billed.</summary>
+  private readonly record struct TokenUse(double Input, double CacheWrite, double CacheRead, double Output)
+  {
+    public double Total => Input + CacheWrite + CacheRead + Output;
+
+    public static TokenUse From(JsonObject usage) => new(
+      Number(usage["input_tokens"]) ?? 0,
+      Number(usage["cache_creation_input_tokens"]) ?? 0,
+      Number(usage["cache_read_input_tokens"]) ?? 0,
+      Number(usage["output_tokens"]) ?? 0);
+
+    public static TokenUse operator +(TokenUse a, TokenUse b) =>
+      new(a.Input + b.Input, a.CacheWrite + b.CacheWrite, a.CacheRead + b.CacheRead, a.Output + b.Output);
   }
 
   // ---- Settings --------------------------------------------------------------
@@ -226,7 +283,9 @@ internal sealed class CostFeature : IPaletteFeature, ISettingsProvider
 
   private void Rebuild(ContextMenuStrip menu)
   {
-    double conversation, session, conversationTokens, sessionTokens;
+    double conversation, session, conversationTokens, sessionTokens, context;
+    double? window;
+    TokenUse use;
     int messages;
     decimal? cap;
     Plan plan;
@@ -234,11 +293,30 @@ internal sealed class CostFeature : IPaletteFeature, ISettingsProvider
     {
       conversation = _conversationCost; session = _sessionCost; messages = _conversationMessages; cap = _cap;
       conversationTokens = _conversationTokens; sessionTokens = _sessionTokens; plan = _plan;
+      use = _conversationUse; context = _context; window = _contextWindow;
     }
 
     var items = menu.Items;
     items.Clear();
     string Count(int n) => n > 0 ? $" ({n} message{(n == 1 ? "" : "s")})" : "";
+
+    // How big the conversation is, and where this conversation's tokens went
+    if (context > 0)
+    {
+      items.Add(Heading("Context", menu.Font));
+      items.Add(Info($"{Tokens(context)} tokens" + (window is > 0 and var w ? $" of {Tokens(w)} ({Math.Min(100, context / w * 100):0}%)" : "")));
+      items.Add(new ToolStripSeparator());
+    }
+    if (use.Total > 0)
+    {
+      items.Add(Heading("Tokens this conversation", menu.Font));
+      items.Add(Info($"New input: {Tokens(use.Input)}"));
+      items.Add(Info($"Context cached: {Tokens(use.CacheWrite)}"));
+      items.Add(Info($"Context re-read from cache: {Tokens(use.CacheRead)}"));
+      items.Add(Info($"Output (incl. thinking): {Tokens(use.Output)}"));
+      items.Add(Note("Every tool call re-reads the whole context, so re-reads add up fast.\nThey cost about a tenth of new input."));
+      items.Add(new ToolStripSeparator());
+    }
 
     if (plan is Plan.ProMax or Plan.TeamEnterprise)
     {
@@ -325,15 +403,16 @@ internal sealed class CostFeature : IPaletteFeature, ISettingsProvider
   private void UpdateButton()
   {
     if (_button == null) return;
-    double conversation, tokens;
+    double conversation, context;
+    double? window;
     decimal? cap;
     bool included = Included;
-    lock (_gate) { conversation = _conversationCost; cap = _cap; tokens = _conversationTokens; }
+    lock (_gate) { conversation = _conversationCost; cap = _cap; context = _context; window = _contextWindow; }
     if (included)
     {
-      // e.g. "48.2k tokens": the conversation so far
-      _button.Text = tokens > 0 ? $"{Tokens(tokens)} tokens" : "Usage";
-      _button.ToolTipText = "Tokens Claude has used (included in your plan)";
+      // e.g. "context 48.2k (24%)": how big the conversation is
+      _button.Text = context > 0 ? "context " + ContextText(context, window) : "Usage";
+      _button.ToolTipText = "How much of the model's context the conversation uses; the menu has token totals (included in your plan)";
       return;
     }
     _button.ToolTipText = "What Claude has cost, and a spending cap per message";
