@@ -40,7 +40,7 @@ public static class CommandDispatcher
     var description = PluginRuntime.GetOptionalString(parameters, "description") ?? "Script execution";
 
     // Log the execution
-    System.Diagnostics.Debug.WriteLine($"[C3D-MCP] {(readOnly ? "QUERY" : "EXECUTE")}: {description}");
+    PluginLog.Write($"{(readOnly ? "QUERY" : "EXECUTE")}: {description}");
 
     // Read-only requests get stricter validation before touching the drawing
     if (readOnly)

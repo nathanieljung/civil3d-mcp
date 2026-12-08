@@ -83,16 +83,32 @@ npm install && npm run build
 
 ### 2. Build Plugin
 ```bash
-# Copy DLLs from Civil 3D to C_References/ (see C_References/README.md)
 cd plugin/Civil3dMcpPlugin
-dotnet build
+dotnet build -c Release                          # Civil 3D 2027 (.NET 10) → bin/Release/net10.0-windows
+dotnet build -c Release -p:Civil3DVersion=2025   # Civil 3D 2025 (.NET 8)  → bin/Release/net8.0-windows
 ```
 
+The Autodesk DLLs are referenced from `C:\Program Files\Autodesk\AutoCAD <version>`. To build without Civil 3D installed, copy them to a folder and pass `-p:Civil3DReferencesPath=<folder>` (see C_References/README.md).
+
 ### 3. Load in Civil 3D
+
+First make the plugin's folder a trusted location. **Civil 3D 2027 requires this**: from a folder that isn't trusted, NETLOAD fails with only "Unable to load … assembly", with no security prompt, and nothing in any log. (2025 shows a security prompt instead, but trusting the folder skips that prompt too.)
+
+1. In Civil 3D, run `OPTIONS` → **Files** tab → **Trusted Locations** → **Add**.
+2. Add the folder that holds `Civil3dMcpPlugin.dll`, e.g. `<repo>\plugin\Civil3dMcpPlugin\bin\Release\net10.0-windows` (2027) or `...\net8.0-windows` (2025).
+3. If Civil 3D warns that the folder can be written to, click **OK**, then **Apply**.
+
+Trusted locations are saved per profile, so repeat this for each profile you use. Then:
+
 ```
-NETLOAD → select Civil3dMcpPlugin.dll
+NETLOAD → select Civil3dMcpPlugin.dll from the folder for your Civil 3D version
 C3DMCPSTATUS → verify running
+CLAUDE → open the Claude palette
 ```
+
+Keep the DLL inside the repo's folder structure: the palette finds the MCP server by looking for `build\index.js` in the folders above the DLL. If you copy the plugin somewhere else, set the `CIVIL3D_MCP_SERVER` environment variable to the full path of `build\index.js`.
+
+**If it doesn't load:** check `%LOCALAPPDATA%\Civil3dMcp\plugin.log`. If the plugin started at all, each startup step and any error is written there. If the file doesn't exist, Civil 3D refused the DLL before the plugin ran, which usually means the folder isn't trusted.
 
 ### 4. Configure AI
 ```json

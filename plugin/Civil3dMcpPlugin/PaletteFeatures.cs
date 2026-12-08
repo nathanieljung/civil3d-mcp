@@ -67,7 +67,7 @@ internal static class PaletteFeatures
       }
       catch (Exception ex)
       {
-        System.Diagnostics.Debug.WriteLine($"[C3D-MCP] palette feature {type.Name} failed to load: {ex.Message}");
+        PluginLog.Write($"palette feature {type.Name} failed to load: {ex.Message}");
       }
     }
     return list.OrderBy(f => f.Order).ToList();

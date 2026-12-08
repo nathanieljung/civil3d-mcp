@@ -244,6 +244,14 @@ public class ClaudeLaunchTests
   }
 
   [Fact]
+  public void SystemPrompt_NamesTheProduct()
+  {
+    Assert.StartsWith("You are running inside Autodesk Civil 3D, ", ClaudeLaunch.SystemPrompt("a.dwg", NoConnectors, NoSkills));
+    var launch = new LaunchContext { Prompt = "x", NewConversation = true, Drawing = "a.dwg", Product = "Autodesk Civil 3D 2027" };
+    Assert.StartsWith("You are running inside Autodesk Civil 3D 2027, ", ValueAfter(Args(launch: launch), "--append-system-prompt"));
+  }
+
+  [Fact]
   public void SystemPrompt_AsksForShortStepDescriptions()
   {
     Assert.Contains("short description", ClaudeLaunch.SystemPrompt("a.dwg", NoConnectors, NoSkills));

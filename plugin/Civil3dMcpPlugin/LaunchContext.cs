@@ -16,6 +16,9 @@ internal sealed class LaunchContext
   /// <summary>Full path of the active drawing ("" when none is open).</summary>
   public required string Drawing { get; init; }
 
+  /// <summary>The product Claude is told it runs in, e.g. "Autodesk Civil 3D 2027".</summary>
+  public string Product { get; init; } = ClaudeLaunch.DefaultProduct;
+
   /// <summary>The Claude Code session this turn continues (null for a new conversation).</summary>
   public string? SessionId { get; set; }
 

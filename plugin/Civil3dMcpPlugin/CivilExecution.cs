@@ -92,7 +92,7 @@ public static class CivilExecution
     {
       // A feature's problem must never block or fail the user's change
       try { handler(operation); }
-      catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[C3D-MCP] write hook failed: {ex.Message}"); }
+      catch (Exception ex) { PluginLog.Write($"write hook failed: {ex.Message}"); }
     }
   }
 

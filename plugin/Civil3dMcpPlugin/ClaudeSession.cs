@@ -83,6 +83,7 @@ internal static partial class ClaudeSession
       DisplayText = displayText,
       NewConversation = newConversation,
       Drawing = drawing,
+      Product = Product,
       SessionId = _sessionId,
     };
     PaletteFeatures.ForEach(f => f.BeforeLaunch(launch));
@@ -193,6 +194,25 @@ internal static partial class ClaudeSession
       }
       c.SetBusy(false);
     });
+  }
+
+  /// <summary>"Autodesk Civil 3D 2027", from the install folder (e.g. C:\Program Files\Autodesk\AutoCAD 2027).</summary>
+  private static string Product => _product ??= FindProduct();
+  private static string? _product;
+
+  private static string FindProduct()
+  {
+    try
+    {
+      var folder = Path.GetFileName(Path.GetDirectoryName(Environment.ProcessPath) ?? "");
+      var year = System.Text.RegularExpressions.Regex.Match(folder, @"\b20\d\d\b");
+      if (year.Success) return $"{ClaudeLaunch.DefaultProduct} {year.Value}";
+    }
+    catch
+    {
+      // Fall back to no year
+    }
+    return ClaudeLaunch.DefaultProduct;
   }
 
   private static string DescribeToolUse(string name, JsonObject? input) => ClaudeStreamParser.DescribeToolUse(name, input);

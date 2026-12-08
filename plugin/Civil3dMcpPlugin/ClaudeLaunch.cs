@@ -8,6 +8,8 @@ namespace Civil3DMcpPlugin;
 /// </summary>
 internal static class ClaudeLaunch
 {
+  public const string DefaultProduct = "Autodesk Civil 3D";
+
   private static string Tool(string name) => $"mcp__{ToolNames.Civil3dServer}__{name}";
 
   /// <summary>Private MCP config: only this repo's server, with the approval tool turned on.</summary>
@@ -55,7 +57,7 @@ internal static class ClaudeLaunch
           .Concat(skills.Select(s => $"Skill({s.Name})"))
           .Concat(launch.AllowedTools)),
       "--permission-prompt-tool", Tool("civil3d_approve"),
-      "--append-system-prompt", string.Join(" ", new[] { SystemPrompt(launch.Drawing, connectors, skills) }.Concat(launch.SystemPrompt)),
+      "--append-system-prompt", string.Join(" ", new[] { SystemPrompt(launch.Drawing, connectors, skills, launch.Product) }.Concat(launch.SystemPrompt)),
     };
     if (launch.DisallowedTools.Count > 0)
     {
@@ -116,8 +118,9 @@ internal static class ClaudeLaunch
     return message.ToJsonString() + "\n";
   }
 
-  public static string SystemPrompt(string drawing, IReadOnlyList<ConnectorInfo> connectors, IReadOnlyList<SkillInfo> skills) =>
-    "You are running inside Autodesk Civil 3D 2025, launched by the user from the CLAUDE command. " +
+  public static string SystemPrompt(
+    string drawing, IReadOnlyList<ConnectorInfo> connectors, IReadOnlyList<SkillInfo> skills, string product = DefaultProduct) =>
+    $"You are running inside {product}, launched by the user from the CLAUDE command. " +
     (string.IsNullOrEmpty(drawing) ? "No drawing is open. " : $"The active drawing is: {drawing}. ") +
     "Use civil3d_query for reading drawing data (runs automatically), civil3d_execute for changes " +
     "(the user approves each change in a dialog), and civil3d_skills for code templates. " +
