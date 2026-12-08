@@ -11,7 +11,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const SKILLS_DIR = path.resolve(__dirname, "..", "..", "skills");
 
-interface SkillMetadata {
+export interface SkillMetadata {
   name: string;
   category: string;
   description: string;
@@ -24,7 +24,7 @@ interface SkillMetadata {
   }>;
 }
 
-interface SkillFile {
+export interface SkillFile {
   metadata: SkillMetadata;
   content: string;
   filePath: string;
@@ -34,48 +34,60 @@ interface SkillFile {
  * Parse a .skill.md file into metadata + content.
  * Format: YAML frontmatter between --- delimiters, then markdown body.
  */
-function parseSkillFile(filePath: string): SkillFile | null {
+export function parseSkillFile(filePath: string): SkillFile | null {
   try {
-    const raw = fs.readFileSync(filePath, "utf-8");
-    const frontmatterMatch = raw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
-
-    if (!frontmatterMatch) {
-      log.warn("Skill file missing frontmatter", { filePath });
-      return null;
-    }
-
-    const yamlBlock = frontmatterMatch[1];
-    const content = frontmatterMatch[2].trim();
-
-    // Simple YAML parsing (no dependency needed for our format)
-    const metadata: SkillMetadata = {
-      name: extractYamlValue(yamlBlock, "name") ?? path.basename(filePath, ".skill.md"),
-      category: extractYamlValue(yamlBlock, "category") ?? "general",
-      description: extractYamlValue(yamlBlock, "description") ?? "",
-      requires_write: extractYamlValue(yamlBlock, "requires_write") === "true",
-      parameters: extractYamlParameters(yamlBlock),
-    };
-
-    return { metadata, content, filePath };
+    return parseSkillContent(fs.readFileSync(filePath, "utf-8"), filePath);
   } catch (error) {
     log.error("Error parsing skill file", { filePath, error: String(error) });
     return null;
   }
 }
 
-function extractYamlValue(yaml: string, key: string): string | undefined {
+/** Parse the text of a .skill.md file. Returns null when the frontmatter is missing. */
+export function parseSkillContent(raw: string, filePath: string): SkillFile | null {
+  // Git for Windows checks files out with CRLF line endings; also drop a UTF-8 BOM
+  raw = raw.replace(/^﻿/, "").replace(/\r\n?/g, "\n");
+  const frontmatterMatch = raw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+
+  if (!frontmatterMatch) {
+    log.warn("Skill file missing frontmatter", { filePath });
+    return null;
+  }
+
+  const yamlBlock = frontmatterMatch[1];
+  const content = frontmatterMatch[2].trim();
+
+  // Simple YAML parsing (no dependency needed for our format)
+  const metadata: SkillMetadata = {
+    name: extractYamlValue(yamlBlock, "name") ?? path.basename(filePath, ".skill.md"),
+    category: extractYamlValue(yamlBlock, "category") ?? "general",
+    description: extractYamlValue(yamlBlock, "description") ?? "",
+    requires_write: extractYamlValue(yamlBlock, "requires_write") === "true",
+    parameters: extractYamlParameters(yamlBlock),
+  };
+
+  return { metadata, content, filePath };
+}
+
+export function extractYamlValue(yaml: string, key: string): string | undefined {
   const match = yaml.match(new RegExp(`^${key}:\\s*(.+)$`, "m"));
   return match ? match[1].trim() : undefined;
 }
 
-function extractYamlParameters(yaml: string): SkillMetadata["parameters"] {
+export function extractYamlParameters(yaml: string): SkillMetadata["parameters"] {
   const params: SkillMetadata["parameters"] = [];
   const paramSection = yaml.match(/parameters:\n((?:\s+-[\s\S]*?)*)(?:\n\w|$)/);
   if (!paramSection) return params;
 
   const paramBlocks = paramSection[1].split(/\n\s+-\s+/).filter(Boolean);
   for (const block of paramBlocks) {
-    const lines = block.includes("- ") ? block.replace(/^\s*-\s*/, "") : block;
+    // Parameter fields are indented under "- "; un-indent them so the
+    // start-of-line key match in extractYamlValue finds type/required/description
+    const lines = block
+      .replace(/^\s*-\s*/, "")
+      .split("\n")
+      .map((line) => line.trim())
+      .join("\n");
     const name = extractYamlValue(lines, "name");
     const type = extractYamlValue(lines, "type") ?? "string";
     const required = extractYamlValue(lines, "required") === "true";
@@ -91,7 +103,7 @@ function extractYamlParameters(yaml: string): SkillMetadata["parameters"] {
 /**
  * Recursively find all .skill.md files in the skills directory.
  */
-function findSkillFiles(dir: string): string[] {
+export function findSkillFiles(dir: string): string[] {
   if (!fs.existsSync(dir)) return [];
 
   const results: string[] = [];
@@ -112,8 +124,8 @@ function findSkillFiles(dir: string): string[] {
 /**
  * Get all available skills, optionally filtered by category or search query.
  */
-function getSkills(category?: string, query?: string): SkillFile[] {
-  const files = findSkillFiles(SKILLS_DIR);
+export function getSkills(category?: string, query?: string, dir: string = SKILLS_DIR): SkillFile[] {
+  const files = findSkillFiles(dir);
   let skills = files.map(parseSkillFile).filter((s): s is SkillFile => s !== null);
 
   if (category) {

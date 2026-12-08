@@ -11,3 +11,6 @@ plugin/**/obj/
 
 # Civil 3D References (proprietary DLLs)
 C_References/*.dll
+
+# Compiled tests (npm test)
+build-test/

@@ -126,6 +126,20 @@ The Roslyn sandbox blocks:
 
 All Civil 3D API operations are allowed.
 
+## Tests
+
+Neither test suite needs Civil 3D. GitHub Actions runs both on every pull request (`.github/workflows/tests.yml`).
+
+```bash
+# MCP server: skills parsing, socket client, tools and approval flow (Node's built-in test runner)
+npm test
+
+# Plugin: Claude stream parsing, launch arguments, connectors, skills (xUnit)
+dotnet test plugin/Civil3dMcpPlugin.Tests
+```
+
+The plugin project needs Autodesk's DLLs, so it can't build on CI. The test project compiles the plugin's AutoCAD-free source files (`ClaudeStreamParser.cs`, `ClaudeLaunch.cs`, `LaunchContext.cs`, `ConnectorCatalog.cs`, `SkillCatalog.cs`, `ClaudePaths.cs`) directly. Keep AutoCAD types out of those files so they stay testable.
+
 ## License
 
   MIT

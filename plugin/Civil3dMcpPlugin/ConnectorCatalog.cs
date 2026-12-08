@@ -155,7 +155,7 @@ internal static class ConnectorCatalog
       var m = Line.Match(raw.Trim());
       if (!m.Success) continue;
       var name = m.Groups["name"].Value.Trim();
-      if (name == ClaudeSession.McpServerName) continue; // the palette always runs its own civil3d server
+      if (name == ToolNames.Civil3dServer) continue; // the palette always runs its own civil3d server
 
       var statusText = m.Groups["status"].Value;
       var status =
@@ -176,7 +176,7 @@ internal static class ConnectorCatalog
   /// </summary>
   public static JsonObject BuildAllowlistSettings(IEnumerable<ConnectorInfo> enabled)
   {
-    var allowed = new JsonArray(new JsonObject { ["serverName"] = ClaudeSession.McpServerName });
+    var allowed = new JsonArray(new JsonObject { ["serverName"] = ToolNames.Civil3dServer });
     foreach (var c in enabled)
     {
       allowed.Add(c.IsRemote
@@ -243,12 +243,15 @@ internal static class ConnectorCatalog
 /// <summary>Readable names for tool ids such as mcp__claude_ai_Microsoft_365__outlook_send_mail.</summary>
 internal static class ToolNames
 {
+  /// <summary>Name of this repo's MCP server in the palette's private MCP config.</summary>
+  public const string Civil3dServer = "civil3d";
+
   public static string Short(string toolName)
   {
     if (!toolName.StartsWith("mcp__", StringComparison.Ordinal)) return toolName;
     var parts = toolName.Split("__", 3);
     if (parts.Length < 3) return toolName;
-    if (parts[1] == ClaudeSession.McpServerName) return parts[2];
+    if (parts[1] == ToolNames.Civil3dServer) return parts[2];
     var server = parts[1].StartsWith("claude_ai_", StringComparison.Ordinal) ? parts[1]["claude_ai_".Length..] : parts[1];
     return $"{server.Replace('_', ' ')}: {parts[2]}";
   }

@@ -117,7 +117,11 @@ export class ApplicationClientConnection {
           id: requestId,
         };
 
+        let timer: NodeJS.Timeout | undefined;
+
         this.responseCallbacks.set(requestId, (responseData) => {
+          // Answered: drop the timeout so it can't keep the process alive
+          clearTimeout(timer);
           try {
             const response = JSON.parse(responseData);
             if (response.error) {
@@ -140,7 +144,7 @@ export class ApplicationClientConnection {
         log.debug("Sending command", { method: command, requestId });
         this.socket.write(commandString);
 
-        setTimeout(() => {
+        timer = setTimeout(() => {
           if (this.responseCallbacks.has(requestId)) {
             this.responseCallbacks.delete(requestId);
             log.warn("Command timed out", {

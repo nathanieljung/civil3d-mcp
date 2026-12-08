@@ -94,13 +94,14 @@ internal static class SkillCatalog
   /// <summary>
   /// Claude Code settings that hide every skill except the enabled ones. Skills are
   /// matched by bare name, so a name stays on if any skill with that name is enabled.
+  /// <paramref name="known"/> defaults to <see cref="Known"/>.
   /// </summary>
-  public static JsonObject? BuildOverrides(IReadOnlyList<SkillInfo> enabled)
+  public static JsonObject? BuildOverrides(IReadOnlyList<SkillInfo> enabled, IEnumerable<SkillInfo>? known = null)
   {
     if (enabled.Count == 0) return null;
     var keep = enabled.Select(s => s.BareName).ToHashSet(StringComparer.Ordinal);
     var overrides = new JsonObject();
-    foreach (var bare in Known.Select(s => s.BareName).Distinct().Where(b => !keep.Contains(b)).OrderBy(b => b))
+    foreach (var bare in (known ?? Known).Select(s => s.BareName).Distinct().Where(b => !keep.Contains(b)).OrderBy(b => b))
     {
       overrides[bare] = "off";
     }

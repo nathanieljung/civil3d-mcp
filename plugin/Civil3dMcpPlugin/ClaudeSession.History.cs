@@ -128,8 +128,8 @@ internal static partial class ClaudeSession
       {
         if (item["type"]?.ToString() != "tool_result") continue;
         bool isError = IsTrue(item["is_error"]);
-        var result = ExtractText(item["content"]);
-        if (result.Length > MaxResultChars) result = result[..MaxResultChars] + "\n… (truncated)";
+        var result = ClaudeStreamParser.ExtractText(item["content"]);
+        if (result.Length > ClaudeStreamParser.MaxResultChars) result = result[..ClaudeStreamParser.MaxResultChars] + "\n… (truncated)";
         log.AppendToolResult(item["tool_use_id"]?.ToString(), result, isError);
       }
       return;
