@@ -34,6 +34,12 @@ internal sealed class LaunchContext
   /// <summary>Extra tools that run without approval (--allowedTools).</summary>
   public List<string> AllowedTools { get; } = new();
 
+  /// <summary>civil3d_query asks for approval too, instead of running automatically.</summary>
+  public bool ApproveReads { get; set; }
+
+  /// <summary>This turn carries out a plan the user approved (Plan first's Go).</summary>
+  public bool PlanApproved { get; set; }
+
   /// <summary>Tools Claude can't use this turn (--disallowedTools).</summary>
   public List<string> DisallowedTools { get; } = new();
 

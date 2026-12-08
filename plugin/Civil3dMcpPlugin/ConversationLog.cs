@@ -135,6 +135,7 @@ internal sealed partial class ConversationLog
     public string? Result;
     public bool IsError;
     public bool? Approved;            // null when no approval was needed
+    public bool AutoApproved;         // approved by the approval settings, without a dialog
     public readonly Stopwatch Clock = Stopwatch.StartNew();
     public bool Done => Result != null;
     public bool Pending => !Done && Clock.IsRunning;   // false once the turn ended without a result
@@ -328,15 +329,16 @@ internal sealed partial class ConversationLog
   }
 
   /// <summary>Record the user's answer in the approval dialog against the matching step.</summary>
-  public void NoteApproval(bool approved, string what)
+  public void NoteApproval(bool approved, string what, bool automatic = false)
   {
     var turn = _live;
-    if (turn == null) { AppendInfo((approved ? "✔ Approved: " : "✖ Denied: ") + what); return; }
+    if (turn == null) { AppendInfo((automatic ? "✔ Auto-approved: " : approved ? "✔ Approved: " : "✖ Denied: ") + what); return; }
 
     var waiting = turn.ToolSteps.Where(s => s.Approved == null && !s.Done).ToList();
     var step = waiting.LastOrDefault(s => s.Text == what) ?? waiting.LastOrDefault();
     if (step == null) return;
     step.Approved = approved;
+    step.AutoApproved = automatic;
     Render(turn);
     StepsChanged?.Invoke(turn);
   }
@@ -535,7 +537,7 @@ internal sealed partial class ConversationLog
   internal static string StepStatus(ToolStep step, bool live)
   {
     var parts = new List<string>();
-    if (step.Approved == true) parts.Add("approved");
+    if (step.Approved == true) parts.Add(step.AutoApproved ? "auto-approved" : "approved");
     if (step.Approved == false) parts.Add("denied");
     else if (step.IsError) parts.Add("error: " + ErrorSummary(step.Result ?? "", 60));
     if (step.Done && step.Approved != false) parts.Add(FormatDuration(step.Clock.Elapsed));

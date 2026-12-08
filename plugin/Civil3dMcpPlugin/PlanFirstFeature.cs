@@ -36,7 +36,7 @@ internal sealed class PlanFirstFeature : IPaletteFeature
       CheckOnClick = true,
       Checked = _enabled,
       ToolTipText = "Claude reads the drawing and replies with a numbered plan instead of making changes.\n" +
-                    "Click Go under the plan to carry it out (each change still asks for your approval).",
+                    "Click Go under the plan to carry it out (changes ask for approval unless Settings > Require approval says otherwise).",
     };
     _button.CheckedChanged += (_, _) =>
     {
@@ -54,6 +54,7 @@ internal sealed class PlanFirstFeature : IPaletteFeature
   {
     bool allow = _allowOnce;
     _allowOnce = false;
+    launch.PlanApproved = allow;
     _pendingPlan = _enabled && !allow;
     if (!_pendingPlan) return;
 

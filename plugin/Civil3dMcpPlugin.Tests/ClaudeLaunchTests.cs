@@ -151,6 +151,16 @@ public class ClaudeLaunchTests
   }
 
   [Fact]
+  public void ApproveReads_TakesQueryOffTheAutoAllowList()
+  {
+    var launch = Launch();
+    launch.ApproveReads = true;
+
+    var allowed = ValueAfter(Args(launch: launch), "--allowedTools").Split(',');
+    Assert.Equal(new[] { "mcp__civil3d__civil3d_skills" }, allowed);
+  }
+
+  [Fact]
   public void FeatureSettings_AreMergedIntoTheSettingsArgument()
   {
     var launch = Launch();

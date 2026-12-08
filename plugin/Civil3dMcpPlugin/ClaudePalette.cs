@@ -567,7 +567,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
     _conversation.AppendToolResult(toolUseId, result, isError);
 
   /// <summary>The user's answer in the approval dialog.</summary>
-  public void NoteApproval(bool approved, string what) => _conversation.NoteApproval(approved, what);
+  public void NoteApproval(bool approved, string what, bool automatic = false) => _conversation.NoteApproval(approved, what, automatic);
 
   /// <summary>A quiet line at the end of the turn, e.g. "done in 4.2s".</summary>
   public void AppendFooter(string text) => _conversation.AppendFooter(text);

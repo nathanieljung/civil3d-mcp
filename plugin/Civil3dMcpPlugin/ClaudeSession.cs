@@ -39,6 +39,7 @@ internal static partial class ClaudeSession
   {
     if (IsRunning) return;
     _sessionId = null;
+    ApprovalPolicy.EndConversation();
     ClaudePalette.Post(c => c.AppendInfo("\n— New conversation —"));
   }
 

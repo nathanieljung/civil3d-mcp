@@ -29,29 +29,41 @@ internal static class ApprovalService
     var description = input?["description"]?.ToString();
     var code = input?["code"]?.ToString();
 
-    string heading = shortName == "civil3d_execute"
-      ? "Claude wants to modify the drawing"
-      : $"Claude wants to use {shortName}";
+    string heading = shortName switch
+    {
+      "civil3d_execute" => "Claude wants to modify the drawing",
+      "civil3d_query" => "Claude wants to read the drawing",
+      _ => $"Claude wants to use {shortName}",
+    };
 
-    string drawing = "";
-    try { drawing = Path.GetFileName(App.DocumentManager.MdiActiveDocument?.Name ?? ""); } catch { }
-
-    string details =
-      $"Tool: {shortName}" + (string.IsNullOrEmpty(drawing) ? "" : $"    Drawing: {drawing}") +
-      $"\r\nDescription: {(string.IsNullOrWhiteSpace(description) ? "(none given)" : description)}";
-
-    string body = code ?? input?.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) ?? "(no input)";
-
-    // One dialog at a time
+    // One dialog at a time; decided inside the lock, since the dialog before may have approved the rest
     lock (DialogGate)
     {
-      var result = UiThread.Invoke(() =>
+      var decision = ApprovalPolicy.Decide(toolName, code);
+      if (!decision.Ask)
       {
-        using var form = new ApprovalForm(heading, details, body);
-        return App.ShowModalDialog(form);
+        ClaudePalette.Post(c => c.NoteApproval(true, description ?? shortName, automatic: true));
+        return new { approved = true, reason = "" };
+      }
+
+      string drawing = "";
+      try { drawing = Path.GetFileName(App.DocumentManager.MdiActiveDocument?.Name ?? ""); } catch { }
+
+      string details =
+        $"Tool: {shortName}" + (string.IsNullOrEmpty(drawing) ? "" : $"    Drawing: {drawing}") +
+        $"\r\nDescription:{(string.IsNullOrWhiteSpace(description) ? "(none given)" : description)}";
+
+      string body = code ?? input?.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) ?? "(no input)";
+
+      var (result, scope) = UiThread.Invoke(() =>
+      {
+        using var form = new ApprovalForm(heading, details, body, decision.Reason, decision.CanWiden);
+        var answer = App.ShowModalDialog(form);
+        return (answer, form.Scope);
       });
 
       bool approved = result == DialogResult.Yes;
+      if (approved) ApprovalPolicy.Grant(scope);
       // Marks the matching step in the palette as approved or denied
       ClaudePalette.Post(c => c.NoteApproval(approved, description ?? shortName));
 

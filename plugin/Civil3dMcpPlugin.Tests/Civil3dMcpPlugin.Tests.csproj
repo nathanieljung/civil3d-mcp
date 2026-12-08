@@ -14,6 +14,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\Civil3dMcpPlugin\ApprovalPolicy.cs" Link="Plugin\ApprovalPolicy.cs" />
     <Compile Include="..\Civil3dMcpPlugin\ClaudeLaunch.cs" Link="Plugin\ClaudeLaunch.cs" />
     <Compile Include="..\Civil3dMcpPlugin\ClaudePaths.cs" Link="Plugin\ClaudePaths.cs" />
     <Compile Include="..\Civil3dMcpPlugin\ClaudeStreamParser.cs" Link="Plugin\ClaudeStreamParser.cs" />
