@@ -257,6 +257,7 @@ internal sealed class ScriptWatch
     _startedAtMs = _clock.ElapsedMilliseconds;
     CommandWatch.RunningScript = _description;
     if (_showedWait) ClaudePalette.Post(c => c.SetActivity(null));
+    ScriptWaitFeature.Hide(this);
     if (_report) _request.Progress("running", 0);
     _started.TrySetResult();
     return true;
@@ -304,6 +305,7 @@ internal sealed class ScriptWatch
     finally
     {
       // (Also when it failed without starting: the prompt and status must not linger)
+      ScriptWaitFeature.Hide(this);
       bool ran = Interlocked.Exchange(ref _state, Done) is Running or Updating;
       if (ran)
       {
@@ -322,6 +324,7 @@ internal sealed class ScriptWatch
     if (Interlocked.CompareExchange(ref _state, GivenUp, Waiting) != Waiting) return;
     var reason = CommandWatch.BusyReason();
     if (_showedWait) ClaudePalette.Post(c => c.SetActivity(null));
+    ScriptWaitFeature.Hide(this);
     PluginLog.Write($"Gave up waiting to start \"{_description}\" after {_clock.Elapsed.TotalSeconds:0}s" +
                     (_dropped ? " (dropped by the user)" : "") + $": {reason}");
     throw new JsonRpcDispatchException("CIVIL3D.BUSY",
@@ -348,6 +351,7 @@ internal sealed class ScriptWatch
         {
           _showedWait = true;
           ClaudePalette.Post(c => c.SetActivity("Waiting for you to finish in Civil 3D"));
+          ScriptWaitFeature.Show(this);
         }
         break;
       case Running:
