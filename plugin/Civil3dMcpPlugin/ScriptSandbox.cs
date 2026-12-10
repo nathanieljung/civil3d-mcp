@@ -32,15 +32,15 @@ public static class ScriptSandbox
   /// </summary>
   private static readonly (string Pattern, string Reason)[] ReadOnlyBlockedPatterns = new[]
   {
-    (@"\.\s*Commit\s*\(", "Committing a transaction"),
-    (@"StartOpenCloseTransaction", "Open/close transactions bypass rollback"),
+    (@"\.\s*Commit\s*\(", "Committing a transaction. In a query, call Abort() or just dispose the transaction instead, also for a side Database opened with ReadDwgFile"),
+    (@"StartOpenCloseTransaction", "Open/close transactions bypass rollback. Use TransactionManager.StartTransaction() and Abort() it instead"),
     (@"\.\s*Open\s*\(\s*OpenMode", "Direct ObjectId.Open bypasses the transaction"),
     (@"\bSaveAs\b|\.\s*Save\s*\(|CloseAndSave|CloseAndDiscard", "Saving or closing drawings"),
     (@"SendStringToExecute|\.\s*Command(Async)?\s*\(|PostCommand", "Running AutoCAD commands"),
     (@"SetSystemVariable", "Changing system variables"),
     (@"DocumentManager\s*\.\s*(Add|Open)", "Opening or creating drawings"),
     (@"\bFile\s*\.\s*(Write|Append|Create|Copy|Move|Replace|Open)|\bDirectory\s*\.\s*(Create|Move)|StreamWriter|FileStream", "Writing files"),
-    (@"System\s*\.\s*Reflection|\bGetMethod\s*\(|\bInvokeMember\b|\bdynamic\b", "Reflection/dynamic dispatch"),
+    (@"System\s*\.\s*Reflection|\bGetMethod\s*\(|\bInvokeMember\b|\bdynamic\b", "Reflection/dynamic dispatch. Filter objects before projecting them to anonymous types instead of reading them back with dynamic; to learn a method's parameter types, call it with wrong argument types and read the CS1503/CS7036 error"),
     (@"\bApplication\s*\.\s*Quit", "Quitting the application"),
   };
 
@@ -57,7 +57,7 @@ public static class ScriptSandbox
       {
         throw new JsonRpcDispatchException(
           "CIVIL3D.READONLY_VIOLATION",
-          $"Blocked in read-only query: {reason}. Use civil3d_execute (requires approval) instead. Pattern: {pattern}"
+          $"Blocked in read-only query: {reason}. (A change that must persist needs civil3d_execute, which asks for approval.) Pattern: {pattern}"
         );
       }
     }

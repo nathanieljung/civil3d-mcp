@@ -39,6 +39,13 @@ internal sealed record PaletteTheme
   public Color Link { get; init; }
   public Color Info { get; init; }
   public Color Error { get; init; }
+
+  // ---- Syntax highlighting (code blocks) ----
+  public Color SyntaxKeyword { get; init; }
+  public Color SyntaxString { get; init; }
+  public Color SyntaxComment { get; init; }
+  public Color SyntaxNumber { get; init; }
+  public Color SyntaxType { get; init; }
   public Color Warning { get; init; }
   /// <summary>The status line while Claude works.</summary>
   public Color Spinner { get; init; }
@@ -74,7 +81,11 @@ internal sealed record PaletteTheme
   public float CodeFontSize { get; init; } = 9.5f;
 
   /// <summary>Colors that end up inside the conversation's text, in a fixed order.</summary>
-  public Color[] ConversationRoles => new[] { Text, TextMuted, TextDetail, User, Link, Info, Error };
+  public Color[] ConversationRoles => new[]
+  {
+    Text, TextMuted, TextDetail, User, Link, Info, Error,
+    SyntaxKeyword, SyntaxString, SyntaxComment, SyntaxNumber, SyntaxType,
+  };
 
   /// <summary>The UI font (falls back to Segoe UI when the family isn't installed).</summary>
   public Font CreateFont(FontStyle style = FontStyle.Regular, float? size = null) =>
@@ -103,6 +114,7 @@ internal static class Themes
     Selection = C(0x176B97), SelectionText = C(0xFFFFFF),
     ChipBack = C(0x2E4A63), ChipText = C(0xCFE9F8), ChipOffBack = C(0x353D4A), ChipOffText = C(0x8C97A6),
     NoticeBack = C(0x4A4436), NoticeBorder = C(0x9C7A3A), NoticeText = C(0xF5E3BF),
+    SyntaxKeyword = C(0xD49BD3), SyntaxString = C(0xE5A884), SyntaxComment = C(0x8DB57C), SyntaxNumber = C(0xC2DEB2), SyntaxType = C(0x5FD4BC),
     FontFamily = "Artifakt Element", FontSize = 9f, CodeFontFamily = "Cascadia Mono", CodeFontSize = 9f,
   };
 
@@ -121,6 +133,7 @@ internal static class Themes
     Selection = C(0xCCE7F5), SelectionText = C(0x1B2A36),
     ChipBack = C(0xDDEEF8), ChipText = C(0x105E8C), ChipOffBack = C(0xE4E7EB), ChipOffText = C(0x7A8390),
     NoticeBack = C(0xFFF4E5), NoticeBorder = C(0xE8B06A), NoticeText = C(0x5A3A10),
+    SyntaxKeyword = C(0x7A1FA2), SyntaxString = C(0xA31515), SyntaxComment = C(0x2F7D32), SyntaxNumber = C(0x0B7A5C), SyntaxType = C(0x1D6F86),
     FontFamily = "Artifakt Element", FontSize = 9f, CodeFontFamily = "Cascadia Mono", CodeFontSize = 9f,
   };
 
@@ -130,7 +143,7 @@ internal static class Themes
     Name = "Classic",
     IsDark = false,
     Background = SystemColors.Window, Header = SystemColors.Control, Panel = SystemColors.Control,
-    Field = SystemColors.Window, FieldBorder = C(0xC8C8C8), Code = SystemColors.Window,
+    Field = SystemColors.Window, FieldBorder = C(0xC8C8C8), Code = C(0xF0F0F0),
     Text = C(0x000000), TextMuted = C(0x6B6B6B), TextDetail = C(0x8A8A8A),
     User = C(0x1F4E8C), Link = C(0x1F6FB5), Info = C(0x2E7D32), Error = C(0xC62828),
     Warning = C(0xB05000), Spinner = C(0xD97757), Disabled = C(0xA0A0A0),
@@ -139,6 +152,7 @@ internal static class Themes
     Selection = SystemColors.Highlight, SelectionText = SystemColors.HighlightText,
     ChipBack = C(0xE8F0FA), ChipText = C(0x1F4E8C), ChipOffBack = C(0xF0F0F0), ChipOffText = C(0x8A8A8A),
     NoticeBack = C(0xFFF4E5), NoticeBorder = C(0xE8B06A), NoticeText = C(0x5A3A10),
+    SyntaxKeyword = C(0x7A1FA2), SyntaxString = C(0xA31515), SyntaxComment = C(0x2F7D32), SyntaxNumber = C(0x0B7A5C), SyntaxType = C(0x1D6F86),
     FontFamily = "Segoe UI", FontSize = 9f, CodeFontFamily = "Consolas", CodeFontSize = 9.5f,
   };
 

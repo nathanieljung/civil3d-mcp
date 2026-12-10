@@ -54,6 +54,11 @@ internal static class SkinFile
     ("noticeBack", "notice strips (the wait prompt)"),
     ("noticeBorder", "notice strip borders"),
     ("noticeText", "notice strip text"),
+    ("syntaxKeyword", "code: keywords (if, var, return…)"),
+    ("syntaxString", "code: strings"),
+    ("syntaxComment", "code: comments"),
+    ("syntaxNumber", "code: numbers"),
+    ("syntaxType", "code: type names and JSON keys"),
   };
 
   private static readonly Dictionary<string, PropertyInfo> ColorProperties =
@@ -191,7 +196,8 @@ internal static class SkinFile
 
   private static PaletteTheme KeepConversationColorsDistinct(PaletteTheme theme)
   {
-    string[] keys = { "Text", "TextMuted", "TextDetail", "User", "Link", "Info", "Error" };
+    string[] keys = { "Text", "TextMuted", "TextDetail", "User", "Link", "Info", "Error",
+                      "SyntaxKeyword", "SyntaxString", "SyntaxComment", "SyntaxNumber", "SyntaxType" };
     var seen = new HashSet<int>();
     foreach (var key in keys)
     {

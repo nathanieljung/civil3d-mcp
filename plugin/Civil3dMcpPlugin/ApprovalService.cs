@@ -51,13 +51,14 @@ internal static class ApprovalService
 
       string details =
         $"Tool: {shortName}" + (string.IsNullOrEmpty(drawing) ? "" : $"    Drawing: {drawing}") +
-        $"\r\nDescription:{(string.IsNullOrWhiteSpace(description) ? "(none given)" : description)}";
+        $"\r\nDescription: {(string.IsNullOrWhiteSpace(description) ? "(none given)" : description)}";
 
       string body = code ?? input?.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) ?? "(no input)";
 
       var (result, scope) = UiThread.Invoke(() =>
       {
-        using var form = new ApprovalForm(heading, details, body, decision.Reason, decision.CanWiden);
+        using var form = new ApprovalForm(heading, details, body, decision.Reason, decision.CanWiden,
+          language: code != null ? "csharp" : "json");
         var answer = App.ShowModalDialog(form);
         return (answer, form.Scope);
       });

@@ -21,8 +21,13 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
     ("haiku", "Haiku", "Fastest and cheapest: quick lookups and simple questions"),
     ("sonnet", "Sonnet", "Fast and capable: most everyday requests"),
     ("opus", "Opus", "Most capable for complex, multi-step drawing changes"),
-    ("fable", "Fable", "Most capable and most expensive: hardest problems"),
+    ("fable", "Fable", "Most capable, for the hardest problems. Runs on usage credits, not your plan's included usage"),
   };
+
+  /// <summary>The model that runs on usage credits: picking it asks first (unless turned off).</summary>
+  private const string CreditsModel = "fable";
+
+  private bool _fableConfirmed;   // "Don't ask again" was ticked in the confirmation
 
   // claude --effort levels
   private static readonly string?[] Efforts = { null, "low", "medium", "high", "xhigh", "max" };
@@ -45,7 +50,10 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
     {
       switch (e.ClickedItem?.Tag)
       {
-        case ModelChoice m: lock (_gate) _model = m.Alias; break;
+        case ModelChoice m:
+          if (m.Alias == CreditsModel && !ConfirmCredits(palette)) return;
+          lock (_gate) _model = m.Alias;
+          break;
         case EffortChoice ef: lock (_gate) _effort = ef.Level; break;
         default: return;
       }
@@ -81,8 +89,41 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
     foreach (var m in Models) modelBox.Items.Add(m.Label);
     modelBox.SelectedIndex = Math.Max(0, Array.FindIndex(Models, m => m.Alias == model));
     var modelHint = new Label { AutoSize = true, MaximumSize = new Size(320, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(0, 0, 0, 8) };
-    modelBox.SelectedIndexChanged += (_, _) => modelHint.Text = Models[Math.Max(0, modelBox.SelectedIndex)].Hint;
-    modelHint.Text = Models[modelBox.SelectedIndex].Hint;
+    int shownIndex = modelBox.SelectedIndex;
+    void ShowHint()
+    {
+      var picked = Models[Math.Max(0, modelBox.SelectedIndex)];
+      modelHint.Text = picked.Hint;
+      // Usage credits stand out (the theme's warning color); other hints stay muted
+      modelHint.Tag = picked.Alias == CreditsModel ? DialogTheme.KeepColors : null;
+      modelHint.ForeColor = picked.Alias == CreditsModel ? Theme.Current.Warning : Theme.Current.TextDetail;
+    }
+    // The same choice as the dialog's "Don't ask again", the other way round; applied with OK
+    bool confirmed;
+    lock (_gate) confirmed = _fableConfirmed;
+    var askToggle = new ToggleCheckBox
+    {
+      Text = "Ask before switching to Fable (usage credits)",
+      Checked = !confirmed,
+      AutoSize = true,
+      Margin = new Padding(0, 6, 0, 2),
+    };
+    modelBox.SelectedIndexChanged += (_, _) =>
+    {
+      if (modelBox.SelectedIndex == shownIndex) return;
+      if (Models[Math.Max(0, modelBox.SelectedIndex)].Alias == CreditsModel && askToggle.Checked)
+      {
+        if (!AskAboutCredits(modelBox.FindForm(), out bool dontAsk))
+        {
+          modelBox.SelectedIndex = shownIndex;   // declined: back to what it was
+          return;
+        }
+        if (dontAsk) askToggle.Checked = false;
+      }
+      shownIndex = modelBox.SelectedIndex;
+      ShowHint();
+    };
+    ShowHint();
 
     var effortBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200, Margin = new Padding(0, 0, 0, 2) };
     foreach (var level in Efforts) effortBox.Items.Add(level == null ? "Default" : Capitalize(level));
@@ -106,7 +147,9 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
              "The Model button on the toolbar sets the same values.",
       AutoSize = true, MaximumSize = new Size(390, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(0, 2, 0, 0),
     };
-    panel.Controls.Add(note, 0, 4);
+    panel.Controls.Add(askToggle, 0, 4);
+    panel.SetColumnSpan(askToggle, 2);
+    panel.Controls.Add(note, 0, 5);
     panel.SetColumnSpan(note, 2);
 
     return new SettingsSection
@@ -119,6 +162,7 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
         {
           _model = Models[Math.Max(0, modelBox.SelectedIndex)].Alias;
           _effort = Efforts[Math.Max(0, effortBox.SelectedIndex)];
+          _fableConfirmed = !askToggle.Checked;
         }
         Save();
         UpdateButton();
@@ -139,7 +183,8 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
     items.Add(Heading("Model", menu.Font));
     foreach (var (alias, label, hint) in Models)
     {
-      items.Add(new ToolStripMenuItem(label) { Tag = new ModelChoice(alias), Checked = alias == model, ToolTipText = hint });
+      items.Add(new ToolStripMenuItem(alias == CreditsModel ? label + "  ·  uses usage credits" : label)
+        { Tag = new ModelChoice(alias), Checked = alias == model, ToolTipText = hint });
     }
 
     items.Add(new ToolStripSeparator());
@@ -165,6 +210,9 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
     lock (_gate) { model = _model; effort = _effort; }
 
     var label = model == null ? null : Models.FirstOrDefault(m => m.Alias == model).Label ?? model;
+    _button.ToolTipText = model == CreditsModel
+      ? "Fable runs on usage credits, not your plan's included usage. Click to change the model."
+      : "Model and effort for Claude in this palette";
     _button.Text = (label, effort) switch
     {
       (null, null) => "Model",
@@ -172,6 +220,72 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
       (_, null) => label,
       _ => $"{label} · {effort}",
     };
+  }
+
+  // ---- Usage credits confirmation ------------------------------------------------
+
+  /// <summary>
+  /// Ask before switching to the model that runs on usage credits. Returns true to switch.
+  /// "Don't ask again" skips the question from then on (remembered in the settings file).
+  /// </summary>
+  private bool ConfirmCredits(IWin32Window? owner)
+  {
+    lock (_gate) if (_fableConfirmed) return true;
+    if (!AskAboutCredits(owner, out bool dontAsk)) return false;
+    if (dontAsk)
+    {
+      lock (_gate) _fableConfirmed = true;
+      Save();
+    }
+    return true;
+  }
+
+  /// <summary>
+  /// The confirmation dialog. Returns true to switch; <paramref name="dontAsk"/> is the state of
+  /// its "Don't ask again" toggle (the caller decides when to save it: Settings saves it with OK).
+  /// </summary>
+  private static bool AskAboutCredits(IWin32Window? owner, out bool dontAsk)
+  {
+    dontAsk = false;
+
+    using var form = new Form
+    {
+      Text = "Switch to Fable?",
+      FormBorderStyle = FormBorderStyle.FixedDialog,
+      StartPosition = owner == null ? FormStartPosition.CenterScreen : FormStartPosition.CenterParent,
+      MinimizeBox = false,
+      MaximizeBox = false,
+      ShowInTaskbar = false,
+      ClientSize = new Size(420, 196),
+    };
+    var heading = new Label
+    {
+      Text = "Fable runs on usage credits",
+      Location = new Point(16, 14), AutoSize = true,
+      Font = Theme.Current.CreateFont(FontStyle.Bold, Theme.Current.FontSize + 2),
+      ForeColor = Theme.Current.Warning, Tag = DialogTheme.KeepColors,
+    };
+    var body = new Label
+    {
+      Text = "Messages sent with Fable are charged to your usage credits, not your plan's included usage. " +
+             "Fable is the most capable model, so it can use them up quickly on long tasks. " +
+             "You can switch back to another model at any time.",
+      Location = new Point(16, 44), Size = new Size(388, 80),
+    };
+    var dontAskToggle = new ToggleCheckBox { Text = "Don't ask again", Location = new Point(16, 132), AutoSize = true };
+    var use = new Button { Text = "Use Fable", DialogResult = DialogResult.OK, Location = new Point(308, 158), Size = new Size(96, 28) };
+    var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(204, 158), Size = new Size(96, 28) };
+    form.Controls.AddRange(new Control[] { heading, body, dontAskToggle, use, cancel });
+    // Cancel is the default (Esc and Enter), so a stray key never switches to the credits model
+    form.AcceptButton = cancel;
+    form.CancelButton = cancel;
+    DialogTheme.Apply(form, primary: use);
+    heading.Font = Theme.Current.CreateFont(FontStyle.Bold, Theme.Current.FontSize + 2);
+    form.Shown += (_, _) => cancel.Focus();
+
+    if (form.ShowDialog(owner) != DialogResult.OK) return false;
+    dontAsk = dontAskToggle.Checked;
+    return true;
   }
 
   private static ToolStripMenuItem Heading(string text, Font font) =>
@@ -196,6 +310,7 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
       // Ignore values this version doesn't offer (e.g. edited by hand)
       _model = Models.Any(m => m.Alias == model) ? model : null;
       _effort = Efforts.Contains(effort) ? effort : null;
+      _fableConfirmed = root["fableConfirmed"] is JsonValue c && c.TryGetValue<bool>(out var confirmed) && confirmed;
     }
     catch
     {
@@ -208,7 +323,7 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
     try
     {
       JsonObject root;
-      lock (_gate) root = new JsonObject { ["model"] = _model, ["effort"] = _effort };
+      lock (_gate) root = new JsonObject { ["model"] = _model, ["effort"] = _effort, ["fableConfirmed"] = _fableConfirmed };
       File.WriteAllText(SettingsPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
     catch

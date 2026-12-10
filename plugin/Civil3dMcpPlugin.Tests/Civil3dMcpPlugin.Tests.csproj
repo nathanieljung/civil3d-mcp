@@ -23,6 +23,9 @@
     <Compile Include="..\Civil3dMcpPlugin\PaletteTheme.cs" Link="Plugin\PaletteTheme.cs" />
     <Compile Include="..\Civil3dMcpPlugin\RtfTheme.cs" Link="Plugin\RtfTheme.cs" />
     <Compile Include="..\Civil3dMcpPlugin\SkinFile.cs" Link="Plugin\SkinFile.cs" />
+    <Compile Include="..\Civil3dMcpPlugin\MarkdownRenderer.cs" Link="Plugin\MarkdownRenderer.cs" />
+    <Compile Include="..\Civil3dMcpPlugin\SyntaxHighlighter.cs" Link="Plugin\SyntaxHighlighter.cs" />
+    <Compile Include="..\Civil3dMcpPlugin\ScriptAliases.cs" Link="Plugin\ScriptAliases.cs" />
     <Compile Include="..\Civil3dMcpPlugin\SkillCatalog.cs" Link="Plugin\SkillCatalog.cs" />
   </ItemGroup>
 

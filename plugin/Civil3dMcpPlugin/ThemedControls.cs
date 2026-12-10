@@ -319,3 +319,232 @@ internal sealed class ToggleCheckBox : CheckBox
 
   protected override void OnCheckedChanged(EventArgs e) { Invalidate(); base.OnCheckedChanged(e); }
 }
+
+/// <summary>
+/// The conversation's text box. RichTextBox can only shade text with a square highlight, so
+/// inline `code` spans (see <see cref="ConversationLog.InlineCodeSpans"/>) are painted over after
+/// each paint: a rounded, padded box in the code color with a thin border in a color close to
+/// the text's, and the code text drawn back on top. A span that wraps gets a box per line.
+/// </summary>
+internal sealed class ConversationBox : RichTextBox
+{
+  private const int WM_PAINT = 0x000F;
+
+  /// <summary>The inline code spans to draw (absolute character positions).</summary>
+  [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+  public Func<IEnumerable<(int Start, int Length, bool Bold)>>? CodeSpans { get; set; }
+
+  /// <summary>The code blocks to frame (absolute character positions).</summary>
+  [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+  public Func<IEnumerable<(int Start, int Length)>>? CodeBlocks { get; set; }
+
+  protected override void WndProc(ref Message m)
+  {
+    base.WndProc(ref m);
+    if (m.Msg == WM_PAINT && IsHandleCreated && TextLength > 0)
+    {
+      // Cosmetic overlays must never break the conversation
+      try { if (CodeBlocks != null) PaintCodeBlocks(); } catch { }
+      try { if (CodeSpans != null) PaintCodeSpans(); } catch { }
+    }
+  }
+
+  /// <summary>
+  /// Frame each code block: its lines are padded to one width, so the RichTextBox's shading is a
+  /// rectangle. Only the area around it is painted (padding in the code color, rounded corners, a
+  /// thin border), so the highlighted code itself is never drawn over.
+  /// </summary>
+  private void PaintCodeBlocks()
+  {
+    int first = GetCharIndexFromPosition(Point.Empty);
+    int last = GetCharIndexFromPosition(new Point(ClientSize.Width - 1, ClientSize.Height - 1));
+    var blocks = CodeBlocks!().Where(b => b.Start <= last && b.Start + b.Length >= first).ToList();
+    if (blocks.Count == 0) return;
+
+    var t = Theme.Current;
+    using var g = CreateGraphics();
+    g.SmoothingMode = SmoothingMode.AntiAlias;
+    using var fill = new SolidBrush(t.Code);
+    using var border = new Pen(PaletteButton.Blend(t.Text, t.Code, 0.45));
+    var text = Text;
+
+    foreach (var (start, length) in blocks)
+    {
+      int end = Math.Min(start + length, text.Length);
+      if (end <= start) continue;
+      int firstLine = GetLineFromCharIndex(start), lastLine = GetLineFromCharIndex(end - 1);
+      var topLeft = GetPositionFromCharIndex(start);
+      // The first line's end: where its newline (or the next line) starts
+      int lineEnd = text.IndexOf('\n', start);
+      if (lineEnd < 0 || lineEnd > end) lineEnd = end;
+      int right = GetPositionFromCharIndex(Math.Min(lineEnd, text.Length - 1)).X;
+      if (lineEnd >= text.Length - 1) right += 7;
+      int lastTop = GetPositionFromCharIndex(GetFirstCharIndexFromLine(lastLine)).Y;
+      int afterLine = GetFirstCharIndexFromLine(lastLine + 1);
+      int lineHeight = afterLine > 0
+        ? GetPositionFromCharIndex(afterLine).Y - lastTop
+        : (lastLine > firstLine ? (lastTop - topLeft.Y) / (lastLine - firstLine) : Font.Height + 2);
+      var inner = new Rectangle(topLeft.X, topLeft.Y, Math.Max(8, right - topLeft.X), lastTop + lineHeight - topLeft.Y);
+      if (inner.Bottom < 0 || inner.Top > ClientSize.Height) continue;
+
+      var outer = new RectangleF(inner.Left - 1.5f, inner.Top - 4.5f, inner.Width + 3f, inner.Height + 9f);
+      using var path = Rounded(outer, 5f);
+      using (var around = new Region(path))
+      {
+        around.Exclude(inner);
+        g.FillRegion(fill, around);
+      }
+      g.DrawPath(border, path);
+    }
+  }
+
+  private void PaintCodeSpans()
+  {
+    int first = GetCharIndexFromPosition(Point.Empty);
+    int last = GetCharIndexFromPosition(new Point(ClientSize.Width - 1, ClientSize.Height - 1));
+    var spans = CodeSpans!().Where(s => s.Start <= last && s.Start + s.Length >= first).ToList();
+    if (spans.Count == 0) return;
+
+    var t = Theme.Current;
+    using var g = CreateGraphics();
+    g.SmoothingMode = SmoothingMode.AntiAlias;
+    using var codeFont = new Font(Fonts.Resolve(t.CodeFontFamily, "Consolas"), t.CodeFontSize * Font.Size / t.FontSize);
+    using var boldFont = new Font(codeFont, FontStyle.Bold);
+    using var page = new SolidBrush(t.Background);
+    using var fill = new SolidBrush(t.Code);
+    using var border = new Pen(PaletteButton.Blend(t.Text, t.Code, 0.45));
+    var text = Text;
+
+    foreach (var (start, length, bold) in spans)
+    {
+      int end = Math.Min(start + length, text.Length);
+      // One box per line the span is on
+      int segStart = start;
+      while (segStart < end)
+      {
+        int line = GetLineFromCharIndex(segStart);
+        int nextLineStart = GetFirstCharIndexFromLine(line + 1);
+        int segEnd = nextLineStart > segStart && nextLineStart < end ? nextLineStart : end;
+        PaintSegment(g, text, segStart, segEnd, line, bold ? boldFont : codeFont, fill, border, page, t);
+        segStart = segEnd;
+      }
+    }
+  }
+
+  private void PaintSegment(Graphics g, string text, int start, int end, int line, Font codeFont, Brush fill, Pen border, Brush page, PaletteTheme t)
+  {
+    var p0 = GetPositionFromCharIndex(start);
+    int xEnd = end < text.Length && GetLineFromCharIndex(end) == line
+      ? GetPositionFromCharIndex(end).X
+      : GetPositionFromCharIndex(end - 1).X + TextRenderer.MeasureText(text[end - 1].ToString(), codeFont, Size.Empty, TextFormatFlags.NoPadding).Width;
+    int next = GetFirstCharIndexFromLine(line + 1);
+    int lineHeight = next > 0 ? Math.Max(Font.Height, GetPositionFromCharIndex(next).Y - p0.Y) : Font.Height + 4;
+    if (p0.Y + lineHeight < 0 || p0.Y > ClientSize.Height) return;
+
+    var box = new RectangleF(p0.X - 0.5f, p0.Y + 1.5f, Math.Max(4, xEnd - p0.X), lineHeight - 3f);
+    if (text[start..end].Trim(' ').Length == 0)
+    {
+      // Only padding on this line (the span wrapped right after it): no box, and no square shading
+      // (to the right edge: the shading of a space at a line's end can reach past the measured width)
+      g.FillRectangle(page, p0.X, p0.Y, Math.Max(1, ClientSize.Width - p0.X), lineHeight);
+      return;
+    }
+    // Clear the RichTextBox's square shading first (it's taller than the box and showed past the
+    // rounded corners); the code text is drawn again below
+    g.FillRectangle(page, p0.X - 1, p0.Y, Math.Max(1, xEnd - p0.X) + 2, lineHeight);
+    using (var path = Rounded(box, 3.5f))
+    {
+      g.FillPath(fill, path);
+      g.DrawPath(border, path);
+    }
+
+    // The code back on top (without the padding spaces), where the RichTextBox drew it
+    var code = text[start..end];
+    int lead = code.Length - code.TrimStart(' ').Length;
+    code = code.Trim(' ');
+    if (code.Length == 0) return;
+    var at = GetPositionFromCharIndex(start + lead);
+    var textBox = new Rectangle(at.X, p0.Y, Math.Max(1, xEnd - at.X + 4), lineHeight);
+    TextRenderer.DrawText(g, code, codeFont, textBox, t.Text,
+      TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+  }
+
+  private static GraphicsPath Rounded(RectangleF r, float radius)
+  {
+    var path = new GraphicsPath();
+    float d = radius * 2;
+    path.AddArc(r.Left, r.Top, d, d, 180, 90);
+    path.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+    path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+    path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+    path.CloseFigure();
+    return path;
+  }
+}
+
+/// <summary>
+/// A read-only code box with syntax highlighting (the same tokenizer and theme colors as code
+/// blocks in the conversation), for the approval dialog and the step viewer. The colored text is
+/// built as RTF in one go, so long scripts appear at once.
+/// </summary>
+internal sealed class CodeView : RichTextBox
+{
+  public CodeView()
+  {
+    ReadOnly = true;
+    WordWrap = false;
+    ScrollBars = RichTextBoxScrollBars.Both;
+    BorderStyle = BorderStyle.FixedSingle;
+    DetectUrls = false;
+    var t = Theme.Current;
+    BackColor = t.Code;
+    ForeColor = t.Text;
+    Font = t.CreateCodeFont();
+  }
+
+  /// <summary>Show <paramref name="code"/>, highlighted as <paramref name="language"/> ("" for plain).</summary>
+  public void SetCode(string code, string language)
+  {
+    var t = Theme.Current;
+    var colors = new[] { t.Text, t.SyntaxKeyword, t.SyntaxString, t.SyntaxComment, t.SyntaxNumber, t.SyntaxType };
+    int Index(Syntax s) => s switch
+    {
+      Syntax.Keyword => 2, Syntax.String => 3, Syntax.Comment => 4, Syntax.Number => 5, Syntax.Type => 6, _ => 1,
+    };
+
+    var rtf = new System.Text.StringBuilder(code.Length * 2 + 256);
+    rtf.Append(@"{\rtf1\ansi\deff0{\fonttbl{\f0\fmodern ").Append(Font.FontFamily.Name).Append(@";}}{\colortbl ;");
+    foreach (var c in colors) rtf.Append($@"\red{c.R}\green{c.G}\blue{c.B};");
+    rtf.Append(@"}\f0\fs").Append((int)Math.Round(Font.SizeInPoints * 2)).Append(' ');
+
+    bool inComment = false;
+    var lines = code.Replace("\r\n", "\n").Split('\n');
+    for (int n = 0; n < lines.Length; n++)
+    {
+      var line = lines[n];
+      int at = 0;
+      foreach (var token in SyntaxHighlighter.Tokenize(line, language, ref inComment).OrderBy(x => x.Start))
+      {
+        if (token.Start > at) Append(rtf, 1, line[at..token.Start]);
+        Append(rtf, Index(token.Kind), line.Substring(token.Start, token.Length));
+        at = token.Start + token.Length;
+      }
+      if (at < line.Length) Append(rtf, 1, line[at..]);
+      if (n < lines.Length - 1) rtf.Append(@"\par").Append('\n');
+    }
+    rtf.Append('}');
+    Rtf = rtf.ToString();
+    Select(0, 0);
+  }
+
+  private static void Append(System.Text.StringBuilder rtf, int color, string text)
+  {
+    rtf.Append(@"\cf").Append(color).Append(' ');
+    foreach (var ch in text)
+    {
+      if (ch is '\\' or '{' or '}') rtf.Append('\\').Append(ch);
+      else if (ch > 127) rtf.Append(@"\u").Append((int)(short)ch).Append('?');
+      else rtf.Append(ch);
+    }
+  }
+}

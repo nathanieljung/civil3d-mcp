@@ -53,7 +53,7 @@ internal static class ClaudePalette
 /// </summary>
 internal sealed partial class ClaudePaletteControl : UserControl
 {
-  private readonly RichTextBox _log;
+  private readonly ConversationBox _log;
   private readonly PromptBox _input;
   private readonly PaletteButton _send;
   private readonly PaletteButton _stop;
@@ -98,7 +98,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
     var theme = Theme.Current;
     Font = theme.CreateFont();
 
-    _log = new RichTextBox
+    _log = new ConversationBox
     {
       Dock = DockStyle.Fill,
       ReadOnly = true,
@@ -112,6 +112,8 @@ internal sealed partial class ClaudePaletteControl : UserControl
     };
 
     _conversation = new ConversationLog(_log);
+    _log.CodeSpans = _conversation.InlineCodeSpans;
+    _log.CodeBlocks = _conversation.CodeBlockSpans;
 
     // Click a work line ("▸ Read the drawing (4)") to list its steps, or a step to open its code
     _log.MouseUp += (_, e) =>

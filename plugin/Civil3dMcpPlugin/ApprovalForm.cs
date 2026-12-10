@@ -17,7 +17,8 @@ internal sealed class ApprovalForm : Form
 
   /// <param name="reason">Why this asks although approval is lowered (e.g. "this script deletes objects").</param>
   /// <param name="canWiden">Offer "approve the rest of this message / conversation".</param>
-  public ApprovalForm(string heading, string details, string body, string? reason = null, bool canWiden = false)
+  /// <param name="language">How to highlight <paramref name="body"/>: "csharp" for scripts, "json" for tool input.</param>
+  public ApprovalForm(string heading, string details, string body, string? reason = null, bool canWiden = false, string language = "csharp")
   {
     Text = "Claude: approve this action?";
     StartPosition = FormStartPosition.CenterScreen;
@@ -58,16 +59,8 @@ internal sealed class ApprovalForm : Form
       Padding = new Padding(8, 4, 8, 4),
     };
 
-    var bodyBox = new TextBox
-    {
-      Text = body.Replace("\r\n", "\n").Replace("\n", "\r\n"),
-      Dock = DockStyle.Fill,
-      Multiline = true,
-      ReadOnly = true,
-      ScrollBars = ScrollBars.Both,
-      WordWrap = false,
-      Font = Theme.Current.CreateCodeFont(),
-    };
+    var bodyBox = new CodeView { Dock = DockStyle.Fill };
+    bodyBox.SetCode(body, language);
 
     Button Make(string text, DialogResult result, ApprovalScope scope)
     {
@@ -114,6 +107,5 @@ internal sealed class ApprovalForm : Form
     var headingFont = headingLabel.Font;
     DialogTheme.Apply(this, primary: approve);
     headingLabel.Font = headingFont;
-    bodyBox.Font = Theme.Current.CreateCodeFont();
   }
 }

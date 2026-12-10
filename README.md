@@ -87,6 +87,10 @@ npm install && npm run build
 cd plugin/Civil3dMcpPlugin
 dotnet build -c Release                          # Civil 3D 2027 (.NET 10) → bin/Release/net10.0-windows
 dotnet build -c Release -p:Civil3DVersion=2025   # Civil 3D 2025 (.NET 8)  → bin/Release/net8.0-windows
+
+# Once (and again only when the loader changes): the loader, built into the same folder
+cd ../Civil3dMcpLoader
+dotnet build -c Release                          # add -p:Civil3DVersion=2025 for 2025
 ```
 
 The Autodesk DLLs are referenced from `C:\Program Files\Autodesk\AutoCAD <version>`. To build without Civil 3D installed, copy them to a folder and pass `-p:Civil3DReferencesPath=<folder>` (see C_References/README.md).
@@ -102,10 +106,12 @@ First make the plugin's folder a trusted location. **Civil 3D 2027 requires this
 Trusted locations are saved per profile, so repeat this for each profile you use. Then:
 
 ```
-NETLOAD → select Civil3dMcpPlugin.dll from the folder for your Civil 3D version
+NETLOAD → select Civil3dMcpLoader.dll from the folder for your Civil 3D version
 C3DMCPSTATUS → verify running
 CLAUDE → open the Claude palette
 ```
+
+**Load the loader, not the plugin.** `Civil3dMcpLoader.dll` copies the plugin to `%LOCALAPPDATA%\Civil3dMcp\shadow` and runs the copy, so the plugin's build output is never locked: you can rebuild the plugin while Civil 3D is open, and the next Civil 3D session runs the new build. (Loading `Civil3dMcpPlugin.dll` directly still works, but Civil 3D then locks it until it exits.) .NET can't unload the running copy, so new code still needs a Civil 3D restart.
 
 Keep the DLL inside the repo's folder structure: the palette finds the MCP server by looking for `build\index.js` in the folders above the DLL. If you copy the plugin somewhere else, set the `CIVIL3D_MCP_SERVER` environment variable to the full path of `build\index.js`.
 
@@ -143,6 +149,7 @@ A script can be slow for two different reasons, and they are reported differentl
 
 - **It never started.** Civil 3D only runs scripts at an idle command line, and your work comes first: while a command, prompt, dialog or script is active, Claude's script waits. The palette asks what to do: wait 1 or 5 more minutes, drop the script, or cancel your command and run it. If nobody answers, after `CIVIL3D_START_TIMEOUT` the plugin gives the script up, so it never runs late, and Claude is told which command was in the way and that nothing changed.
 - **It's running.** Heavy modeling can take minutes. The plugin reports every 5 seconds while the script runs, and the server waits as long as those reports keep coming, up to `CIVIL3D_RUN_TIMEOUT`. If that limit is reached, Claude is told the script may still finish and change the drawing, and not to run it again.
+- **It's done, but AutoCAD hasn't caught up.** After a script's code runs, AutoCAD finishes the command only when its message loop turns, which with nobody using Civil 3D could take minutes (until a click or Esc). The result goes back to Claude as soon as the code has run, and the plugin keeps AutoCAD's message loop moving until the command is finished.
 
 ## Palette appearance
 

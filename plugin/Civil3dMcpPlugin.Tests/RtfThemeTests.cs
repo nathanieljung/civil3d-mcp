@@ -63,6 +63,14 @@ public class RtfThemeTests
     }
   }
 
+  [Fact]
+  public void BuiltInThemes_CodeBackgroundDiffersFromThePage()
+  {
+    // Code shading is remapped by value too: the same color as the page would merge with it
+    foreach (var theme in Themes.BuiltIn)
+      Assert.NotEqual(theme.Background.ToArgb() & 0xFFFFFF, theme.Code.ToArgb() & 0xFFFFFF);
+  }
+
   [Theory]
   [InlineData("MatchCivil3D", true, "Autodesk dark")]
   [InlineData("MatchCivil3D", false, "Autodesk light")]
