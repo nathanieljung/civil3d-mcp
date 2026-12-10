@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Civil3dMcpLoader: NETLOAD this instead of Civil3dMcpPlugin.dll. It runs a copy of the plugin
+    from a temp folder, so the plugin's build output is never locked and can be rebuilt while
+    Civil 3D is open (restart Civil 3D to run the new build).
+
+    It builds into the plugin's output folder (already a trusted location). Build it once, and
+    again only when this project changes (Civil 3D locks it while loaded):
+      dotnet build -c Release                          (Civil 3D 2027)
+      dotnet build -c Release -p:Civil3DVersion=2025   (Civil 3D 2025)
+  -->
+  <PropertyGroup>
+    <Civil3DVersion Condition="'$(Civil3DVersion)' == ''">2027</Civil3DVersion>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework Condition="$(Civil3DVersion) &lt; 2027">net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <NoWarn>$(NoWarn);MSB3277</NoWarn>
+    <Civil3DInstallPath Condition="'$(Civil3DInstallPath)' == ''">C:\Program Files\Autodesk\AutoCAD $(Civil3DVersion)</Civil3DInstallPath>
+    <AcadReferencesPath Condition="'$(Civil3DReferencesPath)' != ''">$(Civil3DReferencesPath)</AcadReferencesPath>
+    <AcadReferencesPath Condition="'$(Civil3DReferencesPath)' == ''">$(Civil3DInstallPath)</AcadReferencesPath>
+    <!-- Next to the plugin it loads -->
+    <OutputPath>..\Civil3dMcpPlugin\bin\$(Configuration)\$(TargetFramework)\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="accoremgd">
+      <HintPath>$(AcadReferencesPath)\accoremgd.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Acdbmgd">
+      <HintPath>$(AcadReferencesPath)\AcDbMgd.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Acmgd">
+      <HintPath>$(AcadReferencesPath)\acmgd.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

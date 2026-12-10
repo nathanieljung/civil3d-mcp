@@ -16,8 +16,17 @@ namespace Civil3DMcpPlugin;
 /// </summary>
 public sealed class PluginEntry : IExtensionApplication
 {
+  private static int _initialized;
+
+  /// <summary>Set once the plugin has started, so Civil3dMcpLoader knows whether AutoCAD already started it.</summary>
+  internal const string InitializedKey = "Civil3dMcp.Initialized";
+
   public void Initialize()
   {
+    // Once per session: when Civil3dMcpLoader loads the plugin's copy, AutoCAD may process its
+    // ExtensionApplication attribute itself as well as the loader starting it
+    if (Interlocked.Exchange(ref _initialized, 1) == 1) return;
+    AppDomain.CurrentDomain.SetData(InitializedKey, true);
     PluginLog.StartSession();
     try
     {
