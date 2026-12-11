@@ -61,7 +61,7 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
       UpdateButton();
     };
     UpdateButton();
-    palette.AddToolbarItem(_button);
+    palette.AddToolbarItem(_button, ToolbarSlot.Model);
   }
 
   public void BeforeLaunch(LaunchContext launch)

@@ -53,7 +53,9 @@ internal static class ClaudeLaunch
       // Civil 3D reads and the chosen skills run automatically; anything else (drawing
       // changes, every connector tool, any other skill) goes through the approval dialog
       "--allowedTools", string.Join(",",
-        (launch.ApproveReads ? new[] { Tool("civil3d_skills") } : new[] { Tool("civil3d_query"), Tool("civil3d_skills") })
+        (launch.ApproveReads
+            ? new[] { Tool("civil3d_skills"), Tool("civil3d_lessons") }
+            : new[] { Tool("civil3d_query"), Tool("civil3d_skills"), Tool("civil3d_lessons") })
           .Concat(skills.Select(s => $"Skill({s.Name})"))
           .Concat(launch.AllowedTools)),
       "--permission-prompt-tool", Tool("civil3d_approve"),

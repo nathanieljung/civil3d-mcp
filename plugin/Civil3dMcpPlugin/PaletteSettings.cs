@@ -43,7 +43,7 @@ internal sealed class SettingsFeature : IPaletteFeature
     _palette = palette;
     var button = new ToolStripButton("Settings") { ToolTipText = "Settings for the Claude palette" };
     button.Click += (_, _) => Open();
-    palette.AddToolbarItem(button);
+    palette.AddToolbarItem(button, ToolbarSlot.Settings);
   }
 
   /// <summary>Open the dialog, scrolled to the section titled <paramref name="focus"/> when given.</summary>

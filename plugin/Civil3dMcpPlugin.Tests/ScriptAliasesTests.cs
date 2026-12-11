@@ -12,8 +12,9 @@ public class ScriptAliasesTests
     var lines = code.Split('\n');
     Assert.Equal("using Entity = Autodesk.AutoCAD.DatabaseServices.Entity;", lines[0]);
     Assert.Equal("using DBObject = Autodesk.AutoCAD.DatabaseServices.DBObject;", lines[1]);
-    Assert.Equal("#line 1", lines[2]);
-    Assert.Equal("var e = (Entity)obj;", lines[3]);
+    Assert.Equal("using Subassembly = Autodesk.Civil.DatabaseServices.Subassembly;", lines[2]);
+    Assert.Equal("#line 1", lines[3]);
+    Assert.Equal("var e = (Entity)obj;", lines[4]);
   }
 
   [Fact]
@@ -31,14 +32,14 @@ public class ScriptAliasesTests
     var lines = code.Split('\n');
     Assert.Equal("#r \"System.Xml\"", lines[0]);
     Assert.StartsWith("using Entity", lines[1]);
-    Assert.Equal("#line 2", lines[3]);
-    Assert.Equal("return 1;", lines[4]);
+    Assert.Equal("#line 2", lines[4]);
+    Assert.Equal("return 1;", lines[5]);
   }
 
   [Fact]
   public void NothingToAdd_ReturnsTheCodeUnchanged()
   {
-    const string code = "using Entity = A.B;\nusing DBObject = A.C;\nreturn 1;";
+    const string code = "using Entity = A.B;\nusing DBObject = A.C;\nusing Subassembly = A.D;\nreturn 1;";
     Assert.Equal(code, ScriptAliases.Apply(code));
   }
 }

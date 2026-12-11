@@ -44,7 +44,9 @@ internal sealed class FieldFrame : Panel
   {
     base.OnLayout(e);
     const int inset = 6;
-    _box.SetBounds(inset, Math.Max(1, (Height - _box.Height) / 2), Math.Max(10, Width - inset * 2), _box.Height);
+    // A multiline box fills the frame (less a little padding); a single-line one is centered
+    if (_box.Multiline) _box.SetBounds(inset, 4, Math.Max(10, Width - inset * 2), Math.Max(_box.Font.Height, Height - 8));
+    else _box.SetBounds(inset, Math.Max(1, (Height - _box.Height) / 2), Math.Max(10, Width - inset * 2), _box.Height);
   }
 
   protected override void OnPaint(PaintEventArgs e)

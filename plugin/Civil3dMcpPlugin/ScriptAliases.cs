@@ -4,11 +4,16 @@ using System.Text.RegularExpressions;
 namespace Civil3DMcpPlugin;
 
 /// <summary>
-/// Type aliases added to every script. AutoCAD and Civil 3D both define some type names, and
-/// scripts import both namespaces, so a bare <c>Entity</c> or <c>DBObject</c> failed with CS0104
-/// ("ambiguous reference") until it was fully qualified (from the palette's tool lessons).
-/// The AutoCAD types are the base classes (Civil objects derive from them), so they're the
-/// ones the short names mean. A script that declares its own alias keeps it.
+/// Type aliases added to every script (from the palette's tool lessons):
+/// <list type="bullet">
+/// <item>AutoCAD and Civil 3D both define <c>Entity</c> and <c>DBObject</c>, and scripts import
+/// both namespaces, so the bare names failed with CS0104 ("ambiguous reference"). The AutoCAD
+/// types are the base classes (Civil objects derive from them), so they're the ones meant.</item>
+/// <item><c>Subassembly</c> is also the stock subassemblies' namespace, so the bare type name
+/// failed with CS0118 ("is a namespace but is used like a type"). The stock classes stay
+/// reachable as <c>global::Subassembly.…</c>.</item>
+/// </list>
+/// A script that declares its own alias keeps it.
 /// </summary>
 internal static class ScriptAliases
 {
@@ -16,6 +21,7 @@ internal static class ScriptAliases
   {
     ("Entity", "Autodesk.AutoCAD.DatabaseServices.Entity"),
     ("DBObject", "Autodesk.AutoCAD.DatabaseServices.DBObject"),
+    ("Subassembly", "Autodesk.Civil.DatabaseServices.Subassembly"),
   };
 
   /// <summary>

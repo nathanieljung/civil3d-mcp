@@ -314,9 +314,9 @@ internal sealed class ClaudeStreamParser
   {
     var shortName = ToolNames.Short(name);
     string? detail = input?["description"]?.ToString();
-    if (detail == null && shortName == "civil3d_skills")
+    if (detail == null && shortName is "civil3d_skills" or "civil3d_lessons")
     {
-      detail = string.Join(" ", new[] { input?["action"]?.ToString(), input?["skillName"]?.ToString(), input?["query"]?.ToString() }
+      detail = string.Join(" ", new[] { input?["action"]?.ToString(), input?["skillName"]?.ToString(), input?["query"]?.ToString(), input?["topic"]?.ToString() }
         .Where(s => !string.IsNullOrEmpty(s)));
     }
     if (string.IsNullOrWhiteSpace(detail) && input?["code"]?.ToString() is { } code)

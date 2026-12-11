@@ -123,7 +123,7 @@ internal sealed class ProjectNotesFeature : IPaletteFeature
     var menu = new ContextMenuStrip { ShowItemToolTips = true };
     _button = new ToolStripDropDownButton("Notes") { DropDown = menu };
     menu.Opening += (_, _) => RebuildMenu(menu);
-    palette.AddToolbarItem(_button);
+    palette.AddToolbarItem(_button, ToolbarSlot.Notes);
 
     // Keep the button's text in step with the active drawing
     try { App.DocumentManager.DocumentActivated += (_, _) => UiThread.Post(UpdateButton); } catch { }

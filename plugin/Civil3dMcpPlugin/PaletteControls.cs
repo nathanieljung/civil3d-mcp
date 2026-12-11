@@ -63,6 +63,34 @@ internal sealed class PromptBox : TextBox
   /// <summary>Enter was pressed (without Shift).</summary>
   public event Action? Submitted;
 
+  /// <summary>The number of lines the text needs changed (typing, wrapping, resizing).</summary>
+  public event Action? LinesChanged;
+
+  private int _lines = 1;
+
+  public PromptBox()
+  {
+    // Shift+Enter adds a line; Enter sends (see OnKeyDown)
+    Multiline = true;
+    AcceptsReturn = true;
+    WordWrap = true;
+    ScrollBars = ScrollBars.None;
+  }
+
+  /// <summary>Lines the text takes at the current width, wrapped lines included.</summary>
+  public int LinesNeeded => TextLength == 0 ? 1 : GetLineFromCharIndex(TextLength) + 1 + (Text.EndsWith('\n') ? 1 : 0);
+
+  private void CheckLines()
+  {
+    int lines = LinesNeeded;
+    if (lines == _lines) return;
+    _lines = lines;
+    LinesChanged?.Invoke();
+  }
+
+  protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); CheckLines(); }
+  protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); CheckLines(); }
+
   protected override void WndProc(ref Message m)
   {
     base.WndProc(ref m);
@@ -99,7 +127,7 @@ internal sealed class PromptBox : TextBox
 
   protected override void OnKeyPress(KeyPressEventArgs e)
   {
-    if (e.KeyChar == '\r')
+    if (e.KeyChar == '\r' && (ModifierKeys & Keys.Shift) == 0)
     {
       // The Enter character: already sent on KeyDown, or the host only delivered the character
       e.Handled = true;
@@ -133,6 +161,10 @@ internal sealed class PaletteButton : Button
   /// <summary>The main action: filled with the theme's accent color.</summary>
   [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
   public bool Primary { get; set; }
+
+  /// <summary>Drawn instead of the text (which stays the button's name, for its tooltip and screen readers).</summary>
+  [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+  public ButtonIcon Icon { get; set; }
 
   public PaletteButton()
   {
@@ -172,11 +204,59 @@ internal sealed class PaletteButton : Button
     var outline = Focused && Enabled && !_hover && !Primary ? t.Accent : border;
     if (!outline.IsEmpty) using (var pen = new Pen(outline)) g.DrawRectangle(pen, box);
 
+    if (Icon != ButtonIcon.None) { DrawIcon(g, text); return; }
     TextRenderer.DrawText(g, Text, Font, ClientRectangle, text,
       TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+  }
+
+  /// <summary>The icon, centered, in the text color: a paper plane, a square, a plus.</summary>
+  private void DrawIcon(Graphics g, Color color)
+  {
+    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+    float s = Math.Min(Width, Height) * 0.5f;          // icon size
+    float cx = Width / 2f, cy = Height / 2f;
+    using var brush = new SolidBrush(color);
+    using var pen = new Pen(color, Math.Max(1.6f, s / 7f)) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round };
+    switch (Icon)
+    {
+      case ButtonIcon.Send:
+      {
+        // Paper plane pointing right, with a notch at the back
+        float l = cx - s / 2, r = cx + s / 2, t = cy - s * 0.42f, b = cy + s * 0.42f;
+        g.FillPolygon(brush, new[]
+        {
+          new PointF(l, t), new PointF(r, cy), new PointF(l, b), new PointF(l + s * 0.22f, cy),
+        });
+        break;
+      }
+      case ButtonIcon.Stop:
+      {
+        float side = s * 0.72f;
+        using var path = new System.Drawing.Drawing2D.GraphicsPath();
+        var box = new RectangleF(cx - side / 2, cy - side / 2, side, side);
+        float d = side * 0.3f;
+        path.AddArc(box.Left, box.Top, d, d, 180, 90);
+        path.AddArc(box.Right - d, box.Top, d, d, 270, 90);
+        path.AddArc(box.Right - d, box.Bottom - d, d, d, 0, 90);
+        path.AddArc(box.Left, box.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        g.FillPath(brush, path);
+        break;
+      }
+      case ButtonIcon.New:
+      {
+        float h = s * 0.45f;
+        g.DrawLine(pen, cx - h, cy, cx + h, cy);
+        g.DrawLine(pen, cx, cy - h, cx, cy + h);
+        break;
+      }
+    }
   }
 
   /// <summary>Mix <paramref name="a"/> toward <paramref name="b"/> by <paramref name="amount"/> (0..1).</summary>
   internal static Color Blend(Color a, Color b, double amount) => Color.FromArgb(
     (int)(a.R + (b.R - a.R) * amount), (int)(a.G + (b.G - a.G) * amount), (int)(a.B + (b.B - a.B) * amount));
 }
+
+/// <summary>Icons a <see cref="PaletteButton"/> can show instead of its text.</summary>
+internal enum ButtonIcon { None, Send, Stop, New }

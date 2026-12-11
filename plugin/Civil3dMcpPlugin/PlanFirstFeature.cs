@@ -42,7 +42,7 @@ internal sealed class PlanFirstFeature : IPaletteFeature
       _enabled = _button.Checked;
       Save(_enabled);
     };
-    palette.AddToolbarItem(_button);
+    palette.AddToolbarItem(_button, ToolbarSlot.PlanFirst);
 
     palette.Conversation.TurnStarted += OnTurnStarted;
     palette.Conversation.TurnEnded += OnTurnEnded;

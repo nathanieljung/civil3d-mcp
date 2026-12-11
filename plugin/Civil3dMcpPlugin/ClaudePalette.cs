@@ -73,6 +73,9 @@ internal sealed partial class ClaudePaletteControl : UserControl
 
   private readonly Panel _top;
   private readonly Panel _bottom;
+  private readonly FlowLayoutPanel _buttons;
+  private int _row, _pad;                 // input row metrics (ApplyMetrics)
+  private const int MaxPromptLines = 6;
   private readonly Panel _logHost;
 
   // Spinner like Claude Code's: a star that grows and shrinks, plus a verb, elapsed time and tokens
@@ -177,34 +180,37 @@ internal sealed partial class ClaudePaletteControl : UserControl
     _input = new PromptBox { Dock = DockStyle.Fill };
     _input.Submitted += () => Submit(newConversation: false);
 
-    // Buttons are exactly as tall as the input box (as a standard bordered box) and sit on the same line
-    int rowHeight = _input.Height;
+    // One line of the input row: as tall as a standard bordered text box (the box itself is multiline)
+    int rowHeight = Font.Height + 8;
+    _input.LinesChanged += UpdateInputHeight;
     // The box sits in a frame whose border turns the accent color while typing
     var inputFrame = new FieldFrame(_input) { Dock = DockStyle.Fill };
-    PaletteButton RowButton(string text) => new()
+    // Square icon buttons; hovering shows what each does
+    var tips = new ToolTip();
+    PaletteButton RowButton(string text, ButtonIcon icon, string tip)
     {
-      Text = text,
-      AutoSize = false,
-      Size = new Size(Math.Max(48, TextRenderer.MeasureText(text, _input.Font).Width + 16), rowHeight),
-      Margin = new Padding(4, 0, 0, 0),
-    };
-    _send = RowButton("Send");
+      var button = new PaletteButton { Text = text, Icon = icon, AutoSize = false, Size = new Size(rowHeight, rowHeight), Margin = new Padding(4, 0, 0, 0) };
+      tips.SetToolTip(button, tip);
+      return button;
+    }
+    _send = RowButton("Send", ButtonIcon.Send, "Send (Enter)\nShift+Enter for a new line");
     _send.Primary = true;
     _send.Click += (_, _) => Submit(newConversation: false);
-    _stop = RowButton("Stop");
+    _stop = RowButton("Stop", ButtonIcon.Stop, "Stop");
     _stop.Enabled = false;
     _stop.Click += (_, _) => ClaudeSession.Stop();
-    _new = RowButton("New");
+    _new = RowButton("New", ButtonIcon.New, "New conversation");
     _new.Click += (_, _) => ClaudeSession.ResetConversation();
 
-    var buttons = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, Padding = Padding.Empty, Margin = Padding.Empty };
+    _buttons = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, Padding = Padding.Empty, Margin = Padding.Empty };
+    var buttons = _buttons;
     buttons.Controls.AddRange(new Control[] { _send, _stop, _new });
 
     _bottom = new Panel { Dock = DockStyle.Bottom, Height = rowHeight + 8, Padding = new Padding(4) };
     _bottom.Controls.Add(inputFrame);
     _bottom.Controls.Add(buttons);
 
-    // Toolbar above the input: Skills, Connectors, then the optional features' items.
+    // Toolbar above the input, in ToolbarSlot order.
     // Items that don't fit go into the overflow (») menu.
     _toolbar = new ToolStrip
     {
@@ -220,8 +226,8 @@ internal sealed partial class ClaudePaletteControl : UserControl
     PaletteRenderer.Attach(_toolbar.OverflowButton.DropDown);
     _toolbar.OverflowButton.Padding = new Padding(4, 0, 4, 0);
     _toolbar.OverflowButton.ToolTipText = "More";
-    _toolbar.Items.Add(_skills);
-    _toolbar.Items.Add(_connectors);
+    AddToolbarItem(_skills, ToolbarSlot.Skills);
+    AddToolbarItem(_connectors, ToolbarSlot.Connectors);
 
     // Input accessories: chips such as "3 objects selected ✕". The row stays Visible and
     // collapses to zero height when empty: inside a hidden panel every chip reports
@@ -280,14 +286,28 @@ internal sealed partial class ClaudePaletteControl : UserControl
     // As tall as a standard bordered text box in this font
     int row = Font.Height + (compact ? 5 : 8);
     int pad = compact ? 2 : 4;
-    foreach (var button in new[] { _send, _stop, _new })
-      button.Size = new Size(Math.Max(compact ? 40 : 48, TextRenderer.MeasureText(button.Text, Font).Width + (compact ? 10 : 16)), row);
+    _row = row;
+    _pad = pad;
+    foreach (var button in new[] { _send, _stop, _new }) button.Size = new Size(row, row);
     _bottom.Padding = new Padding(pad);
-    _bottom.Height = row + pad * 2;
+    UpdateInputHeight();
     _top.Height = Font.Height + (compact ? 6 : 11);
     _status.Padding = new Padding(compact ? 6 : 8, compact ? 3 : 5, 4, 0);
     _logHost.Padding = compact ? new Padding(4, 2, 2, 0) : new Padding(8, 6, 2, 0);
     PerformLayout();
+  }
+
+  /// <summary>The input row grows with the prompt, up to <see cref="MaxPromptLines"/> lines, then scrolls; the buttons stay at the bottom.</summary>
+  private void UpdateInputHeight()
+  {
+    if (_row == 0) return;
+    int needed = _input.LinesNeeded;
+    int lines = Math.Clamp(needed, 1, MaxPromptLines);
+    int height = _row + (lines - 1) * _input.Font.Height;
+    var scroll = needed > MaxPromptLines ? ScrollBars.Vertical : ScrollBars.None;
+    if (_input.ScrollBars != scroll) _input.ScrollBars = scroll;
+    if (_bottom.Height != height + _pad * 2) _bottom.Height = height + _pad * 2;
+    _buttons.Padding = new Padding(0, height - _row, 0, 0);
   }
 
   /// <summary>Colors of the palette's own controls (chips and features theme themselves).</summary>
@@ -311,8 +331,18 @@ internal sealed partial class ClaudePaletteControl : UserControl
   /// <summary>The conversation: turns, steps, turn events, footer lines and links.</summary>
   public ConversationLog Conversation => _conversation;
 
-  /// <summary>Add an item to the toolbar above the input (after Skills and Connectors).</summary>
-  public void AddToolbarItem(ToolStripItem item) => _toolbar.Items.Add(item);
+  private readonly Dictionary<ToolStripItem, int> _toolbarSlots = new();
+
+  /// <summary>Add an item to the toolbar above the input, placed by its <see cref="ToolbarSlot"/>.</summary>
+  public void AddToolbarItem(ToolStripItem item, int slot)
+  {
+    _toolbarSlots[item] = slot;
+    int index = 0;
+    while (index < _toolbar.Items.Count
+           && _toolbarSlots.TryGetValue(_toolbar.Items[index], out int other) && other <= slot)
+      index++;
+    _toolbar.Items.Insert(index, item);
+  }
 
   /// <summary>The control the conversation is drawn in, for hover effects (see <see cref="ConversationLog.PromptAt"/>).</summary>
   public Control ConversationView => _log;
@@ -678,4 +708,20 @@ internal sealed partial class ClaudePaletteControl : UserControl
     }
     base.Dispose(disposing);
   }
+}
+
+/// <summary>Left-to-right order of the palette toolbar. Items that don't fit overflow from the right.</summary>
+internal static class ToolbarSlot
+{
+  public const int AttachView = 10;
+  public const int PlanFirst = 20;
+  public const int Prompts = 30;
+  public const int Commands = 40;
+  public const int Notes = 50;
+  public const int History = 60;
+  public const int Skills = 70;
+  public const int Connectors = 80;
+  public const int Model = 90;
+  public const int Usage = 100;
+  public const int Settings = 110;
 }

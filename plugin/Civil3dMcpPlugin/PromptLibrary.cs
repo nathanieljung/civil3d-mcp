@@ -135,7 +135,7 @@ internal sealed class PromptLibraryFeature : IPaletteFeature
       ToolTipText = "Saved prompts: pick one to put it in the input box",
     };
     _menu.Opening += (_, _) => Rebuild();
-    palette.AddToolbarItem(button);
+    palette.AddToolbarItem(button, ToolbarSlot.Prompts);
   }
 
   private void Rebuild()

@@ -83,7 +83,7 @@ internal sealed class CostFeature : IPaletteFeature, ISettingsProvider
       UpdateButton();
     };
     UpdateButton();
-    palette.AddToolbarItem(_button);
+    palette.AddToolbarItem(_button, ToolbarSlot.Usage);
   }
 
   /// <summary>Usage is included in the plan: show tokens, not dollars, and apply no cap.</summary>

@@ -26,7 +26,9 @@ describe("registerTools", () => {
     delete process.env.CIVIL3D_APPROVAL_TOOL;
     const server = new FakeMcpServer();
     await registerTools(server as any);
-    assert.deepEqual([...server.tools.keys()].sort(), ["civil3d_execute", "civil3d_query", "civil3d_skills"]);
+    assert.deepEqual([...server.tools.keys()].sort(), [
+      "civil3d_execute", "civil3d_lessons", "civil3d_lessons_rewrite", "civil3d_query", "civil3d_skills",
+    ]);
   });
 
   test("adds civil3d_approve only for sessions started by the CLAUDE command", async () => {

@@ -21,6 +21,7 @@ An MCP server that enables AI assistants to **write and execute C# code** direct
 | `civil3d_execute` | Execute C# code with **write** access (transaction committed) | ⚠️ Modifies drawing |
 | `civil3d_query` | Execute C# code **read-only** (no commit) | ✅ No side effects |
 | `civil3d_skills` | Browse/search/read code skill templates | ✅ Metadata only |
+| `civil3d_lessons` | Search or add lessons from earlier sessions (`civil3d_lessons_rewrite` replaces the file, with approval) | ✅ Lessons file only |
 
 ### How It Works
 
@@ -141,6 +142,7 @@ Keep the DLL inside the repo's folder structure: the palette finds the MCP serve
 | `CIVIL3D_COMMAND_TIMEOUT` | `120000` | Timeout for plugins too old to report progress, and for other requests (ms) |
 | `CIVIL3D_CONNECT_TIMEOUT` | `5000` | Connecting to the plugin (ms) |
 | `CIVIL3D_APPROVAL_TIMEOUT` | `900000` | How long the palette's approval dialog waits for an answer (ms) |
+| `CIVIL3D_LESSONS_FILE` | `%LOCALAPPDATA%\Civil3dMcp\claude\civil3d-tool-lessons.md` | Lessons file for `civil3d_lessons` |
 | `LOG_LEVEL` | `info` | Log level |
 
 ### Script timeouts
@@ -150,6 +152,24 @@ A script can be slow for two different reasons, and they are reported differentl
 - **It never started.** Civil 3D only runs scripts at an idle command line, and your work comes first: while a command, prompt, dialog or script is active, Claude's script waits. The palette asks what to do: wait 1 or 5 more minutes, drop the script, or cancel your command and run it. If nobody answers, after `CIVIL3D_START_TIMEOUT` the plugin gives the script up, so it never runs late, and Claude is told which command was in the way and that nothing changed.
 - **It's running.** Heavy modeling can take minutes. The plugin reports every 5 seconds while the script runs, and the server waits as long as those reports keep coming, up to `CIVIL3D_RUN_TIMEOUT`. If that limit is reached, Claude is told the script may still finish and change the drawing, and not to run it again.
 - **It's done, but AutoCAD hasn't caught up.** After a script's code runs, AutoCAD finishes the command only when its message loop turns, which with nobody using Civil 3D could take minutes (until a click or Esc). The result goes back to Claude as soon as the code has run, and the plugin keeps AutoCAD's message loop moving until the command is finished.
+
+## Lessons
+
+Claude records API pitfalls and fixes that worked in `civil3d-tool-lessons.md` (in `%LOCALAPPDATA%\Civil3dMcp\claude`) with the `civil3d_lessons` tool. To keep tokens down, the palette sends them in two tiers:
+
+- **General rules** (the bullets under `## General rules`) go with every message. They're a dozen or so one-line checks, so they cost little, and they're what catches a "surprise" early in any session.
+- **Specific lessons** are added to your message only when they match it (rare words such as API names count most), each once per conversation. Claude can search the rest mid-task.
+
+Settings > Lessons > **Compact and generalize** starts a conversation in which Claude merges duplicates, cuts each lesson to one line, and promotes patterns shared by several lessons to general rules. You review the new file in the approval dialog before it's written; the old one is kept as a `.bak.md` next to it.
+
+**Export** saves a copy of the file to send to the plugin's maintainer by hand (nothing is sent automatically). **Import** merges a file someone sent you: only rules and lessons you don't already have are added (ignoring case, spacing and backticks), under their topics, after backing up your file.
+
+Imported text is treated as untrusted, since lessons reach Claude:
+
+- Every item is stripped of hidden characters (zero-width, text-direction) and cut to 800 characters. Items that read like instructions to Claude rather than API notes are rejected, and you see the list before anything is written. That covers "ignore previous instructions", "without asking", "don't tell the user", prompt markup, links, network or shell calls, and credentials.
+- An imported file's general rules never become yours directly. They go under "Imported rules (not active until you compact)" and only become general rules through a compaction you review.
+- Lessons are sent to Claude as notes, not instructions, with markup that could close the `<lessons>` block defused. The compaction turn runs without drawing access.
+- The `civil3d_lessons` add action applies the same screen, since text in a drawing or a connector result could try to plant a lesson, and it can't write to General rules.
 
 ## Palette appearance
 
