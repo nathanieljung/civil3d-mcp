@@ -27,12 +27,13 @@ namespace Civil3DMcpPlugin;
 /// </summary>
 internal sealed partial class ConversationLog
 {
-  private static readonly Color UserColor = Color.FromArgb(0x1F, 0x4E, 0x8C);
-  private static readonly Color WorkColor = Color.FromArgb(0x6B, 0x6B, 0x6B);
-  private static readonly Color DetailColor = Color.FromArgb(0x8A, 0x8A, 0x8A);
-  private static readonly Color LinkColor = Color.FromArgb(0x1F, 0x6F, 0xB5);
-  private static readonly Color InfoColor = Color.FromArgb(0x2E, 0x7D, 0x32);
-  private static readonly Color ErrorColor = Color.FromArgb(0xC6, 0x28, 0x28);
+  // From the current theme; text already drawn is recolored by ApplyTheme
+  private static Color UserColor => Theme.Current.User;
+  private static Color WorkColor => Theme.Current.TextMuted;
+  private static Color DetailColor => Theme.Current.TextDetail;
+  private static Color LinkColor => Theme.Current.Link;
+  private static Color InfoColor => Theme.Current.Info;
+  private static Color ErrorColor => Theme.Current.Error;
 
   private const string ThinkingKey = "∴thinking";
   private const string NotesKey = "∴notes";
@@ -45,6 +46,25 @@ internal sealed partial class ConversationLog
   public ConversationLog(RichTextBox box)
   {
     _box = box;
+    // Tables are drawn as a grid or as cards depending on the width: re-draw them when the
+    // palette is resized, once the resizing pauses
+    _resizeTimer.Tick += (_, _) => { _resizeTimer.Stop(); RedrawTablesForWidth(); };
+    _recapTimer.Tick += (_, _) => OnRecapTimer();
+    _box.SizeChanged += (_, _) => { _resizeTimer.Stop(); _resizeTimer.Start(); };
+    _box.Disposed += (_, _) => { _resizeTimer.Dispose(); _recapTimer.Dispose(); };
+  }
+
+  private readonly System.Windows.Forms.Timer _resizeTimer = new() { Interval = 250 };
+  private int _tableWidth = -1;   // the width (in code-font characters) tables were last drawn for
+
+  private void RedrawTablesForWidth()
+  {
+    if (_box.IsDisposed) return;
+    int width = TableWidthInChars();
+    if (width == _tableWidth) return;
+    _tableWidth = width;
+    foreach (var turn in _turns.Where(t => MarkdownRenderer.DependsOnWidth(t.TextShown)).ToList())
+      Render(turn, keepView: true);
   }
 
   /// <summary>Raised when a turn's tool steps change (a call starts, finishes or is approved).</summary>
@@ -79,6 +99,7 @@ internal sealed partial class ConversationLog
     public readonly List<(string Text, Color Color)> Footer = new();
     public readonly StringBuilder Text = new();   // Claude's current text: the recap, if no work follows it
     public string TextShown = "";                 // recap text as currently drawn
+    public int RecapOffset = -1;                  // where the recap starts, relative to the turn start
     public bool Live = true;
 
     public readonly Stopwatch ThinkingClock = new();
@@ -86,6 +107,15 @@ internal sealed partial class ConversationLog
 
     /// <summary>Links drawn under a finished turn, e.g. "Undo turn" (see <see cref="AddAction"/>).</summary>
     public readonly List<TurnAction> Actions = new();
+
+    /// <summary>Markdown links in Claude's text, re-made each time the turn is drawn.</summary>
+    public readonly List<TurnAction> TextLinks = new();
+
+    /// <summary>Inline `code` spans (with their padding), relative to the turn start, for the rounded borders.</summary>
+    public readonly List<(int Offset, int Length, bool Bold)> CodeSpans = new();
+
+    /// <summary>Code blocks (first character of the first line to the end of the last), relative to the turn start.</summary>
+    public readonly List<(int Offset, int Length)> CodeBlocks = new();
 
     /// <summary>Somewhere for features to keep per-turn state.</summary>
     public readonly Dictionary<string, object> Data = new();
@@ -261,7 +291,8 @@ internal sealed partial class ConversationLog
 
     // Fast path: streamed text usually just extends what's drawn, at the end of the log
     var shown = turn.Text.ToString().Trim();
-    if (turn.TextShown.Length > 0 && shown.StartsWith(turn.TextShown, StringComparison.Ordinal) && IsLast(turn))
+    if (turn.TextShown.Length > 0 && shown.StartsWith(turn.TextShown, StringComparison.Ordinal) && IsLast(turn) &&
+        IsPlainAddition(shown, turn.TextShown.Length))
     {
       var added = shown[turn.TextShown.Length..];
       if (added.Length == 0) return;
@@ -272,7 +303,8 @@ internal sealed partial class ConversationLog
     }
     else if (shown.Length > 0)
     {
-      Render(turn);
+      if (turn.TextShown.Length > 0 && shown.StartsWith(turn.TextShown, StringComparison.Ordinal) && IsLast(turn)) ScheduleRecap();
+      else Render(turn);
     }
   }
 
@@ -442,6 +474,11 @@ internal sealed partial class ConversationLog
         int start = turn.Start + action.Offset;
         if (action.Enabled && action.Offset >= 0 && index >= start && index < start + action.Length) return (turn, null, null, action);
       }
+      foreach (var link in turn.TextLinks)
+      {
+        int start = turn.Start + link.Offset;
+        if (index >= start && index < start + link.Length) return (turn, null, null, link);
+      }
       foreach (var group in turn.Groups)
       {
         int start = turn.Start + group.HeaderOffset;
@@ -547,7 +584,72 @@ internal sealed partial class ConversationLog
 
   // ---- Drawing ---------------------------------------------------------------
 
-  private readonly record struct Run(string Text, Color Color, bool Bold = false, bool Italic = false, bool Underline = false);
+  /// <param name="Indent">Left indent of the run's paragraph, in pixels.</param>
+  /// <param name="Hang">How much further wrapped lines of the paragraph are indented (past a "• " marker).</param>
+  private readonly record struct Run(string Text, Color Color, bool Bold = false, bool Italic = false, bool Underline = false,
+    bool Mono = false, Color? Back = null, float Scale = 1f, bool Strike = false, bool Symbol = false, int Indent = 0, int Hang = 0);
+
+  /// <summary>A rendered Markdown piece in the theme's colors.</summary>
+  private Run ToRun(MdRun md)
+  {
+    var color = md.Kind switch
+    {
+      MdKind.Link => LinkColor,
+      MdKind.Quote or MdKind.Label => WorkColor,
+      MdKind.TaskDone => InfoColor,
+      MdKind.QuoteBar or MdKind.Rule or MdKind.Border or MdKind.Muted or MdKind.TaskOpen => DetailColor,
+      _ => _box.ForeColor,
+    };
+    color = md.Syntax switch
+    {
+      Syntax.Keyword => Theme.Current.SyntaxKeyword,
+      Syntax.String => Theme.Current.SyntaxString,
+      Syntax.Comment => Theme.Current.SyntaxComment,
+      Syntax.Number => Theme.Current.SyntaxNumber,
+      Syntax.Type => Theme.Current.SyntaxType,
+      _ => color,
+    };
+    // Paragraph indents: one line-height per list level (a little for code blocks), and wrapped
+    // lines indented past the marker so they line up with the item's text
+    int unit = _box.Font.Height;
+    int indent = md.Kind == MdKind.Code && md.Level > 0 ? unit / 3 : md.Level * unit;
+    int hang = string.IsNullOrEmpty(md.Hang) ? 0
+      : TextRenderer.MeasureText(md.Hang, _box.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+    return new Run(md.Text, color, md.Bold, md.Italic, Underline: md.Kind == MdKind.Link, Mono: md.Mono,
+      Back: md.Shaded ? Theme.Current.Code : null, Scale: md.Scale, Strike: md.Strike, Symbol: md.Symbol, Indent: indent, Hang: hang);
+  }
+
+  /// <summary>How many code-font characters fit across the conversation (wider tables become cards).</summary>
+  private int TableWidthInChars()
+  {
+    using var code = Theme.Current.CreateCodeFont();
+    int charWidth = Math.Max(1, TextRenderer.MeasureText(new string('0', 20), code, Size.Empty, TextFormatFlags.NoPadding).Width / 20);
+    // Always leave room for the scroll bar: a re-draw that adds or removes it must not change the answer
+    return Math.Max(20, (_box.Width - SystemInformation.VerticalScrollBarWidth - 24) / charWidth);
+  }
+
+  /// <summary>
+  /// Whether streamed text can just be appended: no Markdown markup in it and not inside a code
+  /// block, so the drawn result is the same as re-rendering the whole reply.
+  /// </summary>
+  private static bool IsPlainAddition(string text, int from)
+  {
+    for (int i = from; i < text.Length; i++)
+      if (text[i] is '*' or '_' or '`' or '[' or ']' or '(' or ')' or '|' or '#' or '>' or '~' or '\n' or '-' or '+') return false;
+    int fences = 0;
+    foreach (var line in text.AsSpan(0, from).ToString().Split('\n'))
+      if (line.TrimStart().StartsWith("```", StringComparison.Ordinal)) fences++;
+    return fences % 2 == 0;
+  }
+
+  private static bool IsWebLink(string url) =>
+    Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+
+  private static void OpenLink(string url)
+  {
+    try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+    catch { /* no browser: nothing to do */ }
+  }
 
   private List<Run> BuildRuns(Turn turn)
   {
@@ -583,7 +685,7 @@ internal sealed partial class ConversationLog
         }
         else
         {
-          Add(new Run("    • " + step.Text.Replace("\n", "\n      ") + "\n", DetailColor));
+          Add(new Run("    • " + MarkdownRenderer.ToPlain(step.Text).Replace("\n", "\n      ") + "\n", DetailColor));
         }
       }
     }
@@ -591,8 +693,8 @@ internal sealed partial class ConversationLog
     foreach (var error in turn.Errors) Add(new Run(error + "\n", ErrorColor));
 
     // The recap goes last while the turn is live, so streamed text can be appended at the end
-    turn.TextShown = turn.Text.ToString().Trim();
-    if (turn.TextShown.Length > 0) Add(new Run(turn.TextShown + (turn.Live ? "" : "\n"), _box.ForeColor));
+    turn.RecapOffset = offset;
+    foreach (var run in RecapRuns(turn, offset)) Add(run);
 
     foreach (var action in turn.Actions) action.Offset = -1;
     if (!turn.Live)
@@ -613,45 +715,149 @@ internal sealed partial class ConversationLog
     return runs;
   }
 
+  /// <summary>Claude's text (the recap) as Markdown runs, starting at <paramref name="offset"/> within the turn.</summary>
+  private List<Run> RecapRuns(Turn turn, int offset)
+  {
+    var runs = new List<Run>();
+    turn.TextShown = turn.Text.ToString().Trim();
+    turn.TextLinks.Clear();
+    turn.CodeSpans.Clear();
+    turn.CodeBlocks.Clear();
+    if (turn.TextShown.Length == 0) return runs;
+    int spanStart = -1;
+    int blockStart = -1, blockEnd = -1;
+    bool spanBold = false;
+    if (_tableWidth < 0) _tableWidth = TableWidthInChars();
+    foreach (var md in MarkdownRenderer.Render(turn.TextShown, TableWidthInChars()))
+    {
+      if (md.Url != null && IsWebLink(md.Url))
+      {
+        var url = md.Url;
+        turn.TextLinks.Add(new TurnAction { Text = md.Text, Offset = offset, Length = md.Text.Length, Run = _ => OpenLink(url) });
+      }
+      var run = ToRun(md);
+      // A span runs from its first padding run to its last
+      if (md.Kind == MdKind.CodePad && spanStart < 0) spanStart = offset;
+      else if (md.Kind == MdKind.CodePad) { turn.CodeSpans.Add((spanStart, offset + run.Text.Length - spanStart, spanBold)); spanStart = -1; }
+      else if (md.Kind == MdKind.InlineCode) spanBold = md.Bold;
+      // A block is its code lines and the newlines between them; anything else ends it
+      if (md.Kind == MdKind.Code && md.Level > 0) { if (blockStart < 0) blockStart = offset; blockEnd = offset + run.Text.Length; }
+      else if (blockStart >= 0 && md.Text != "\n") { turn.CodeBlocks.Add((blockStart, blockEnd - blockStart)); blockStart = -1; }
+      runs.Add(run);
+      offset += run.Text.Length;
+    }
+    if (blockStart >= 0) turn.CodeBlocks.Add((blockStart, blockEnd - blockStart));
+    if (!turn.Live) runs.Add(new Run("\n", _box.ForeColor));
+    return runs;
+  }
+
+  // While Claude's text streams in, Markdown in it means re-drawing it (the plain fast path only
+  // appends). Re-drawing on every chunk made the palette jump up and down, so it's coalesced to
+  // a few times a second, and only the recap (at the end of the log) is replaced.
+  private readonly System.Windows.Forms.Timer _recapTimer = new() { Interval = 120 };
+  private bool _recapPending;
+
+  private void ScheduleRecap()
+  {
+    _recapPending = true;
+    if (!_recapTimer.Enabled) _recapTimer.Start();
+  }
+
+  private void OnRecapTimer()
+  {
+    _recapTimer.Stop();
+    if (!_recapPending || _live == null || _box.IsDisposed) return;
+    _recapPending = false;
+    RenderRecap(_live);
+  }
+
+  /// <summary>Re-draw only a live turn's recap, which is the end of the log (falls back to the whole turn).</summary>
+  private void RenderRecap(Turn turn)
+  {
+    if (turn.RecapOffset < 0 || !turn.Live || !IsLast(turn)) { Render(turn); return; }
+    var runs = RecapRuns(turn, turn.RecapOffset);
+    int start = turn.Start + turn.RecapOffset;
+    SetRedraw(false);
+    try
+    {
+      Replace(start, turn.Length - turn.RecapOffset, runs);
+      turn.Length = turn.RecapOffset + runs.Sum(r => r.Text.Length);
+      _box.Select(_box.TextLength, 0);
+      _box.ScrollToCaret();
+    }
+    finally
+    {
+      SetRedraw(true);
+      _box.Invalidate();
+    }
+  }
+
+  /// <summary>Where inline `code` spans are in the box now (absolute positions), for <see cref="ConversationBox"/>.</summary>
+  public IEnumerable<(int Start, int Length, bool Bold)> InlineCodeSpans()
+  {
+    foreach (var turn in _turns)
+      foreach (var (offset, length, bold) in turn.CodeSpans)
+        if (offset + length <= turn.Length) yield return (turn.Start + offset, length, bold);
+  }
+
+  /// <summary>Where code blocks are in the box now (absolute positions), for <see cref="ConversationBox"/>.</summary>
+  public IEnumerable<(int Start, int Length)> CodeBlockSpans()
+  {
+    foreach (var turn in _turns)
+      foreach (var (offset, length) in turn.CodeBlocks)
+        if (offset + length <= turn.Length) yield return (turn.Start + offset, length);
+  }
+
   /// <summary>Re-draw a turn in place, moving the turns after it if its length changed.</summary>
   private void Render(Turn turn, bool keepView = false)
   {
+    if (turn == _live) _recapPending = false;   // this draws the latest text too
     var runs = BuildRuns(turn);
     bool wasAtEnd = turn.Start + turn.Length >= _box.TextLength;
 
     var scroll = GetScroll();
     SetRedraw(false);
+    int newLength = runs.Sum(r => r.Text.Length);
     try
     {
       Replace(turn.Start, turn.Length, runs);
+      // Replacing the text merges paragraphs, so what follows the turn can pick up the indent of
+      // the turn's last paragraph (a code block, a list). It always starts at the margin.
+      int after = turn.Start + newLength;
+      if (after < _box.TextLength)
+      {
+        _box.Select(after, 0);
+        if (_box.SelectionIndent != 0) _box.SelectionIndent = 0;
+        if (_box.SelectionHangingIndent != 0) _box.SelectionHangingIndent = 0;
+      }
+
+      int delta = newLength - turn.Length;
+      turn.Length = newLength;
+      if (delta != 0)
+      {
+        foreach (var other in _turns)
+        {
+          if (other != turn && other.Start > turn.Start) other.Start += delta;
+        }
+      }
+
+      // Restore the view before drawing resumes, so the jump never shows
+      if (keepView || !wasAtEnd)
+      {
+        _box.Select(turn.Start, 0);
+        SetScroll(scroll);
+      }
+      else
+      {
+        _box.Select(_box.TextLength, 0);
+        _box.ScrollToCaret();
+      }
     }
     finally
     {
       SetRedraw(true);
+      _box.Invalidate();
     }
-
-    int newLength = runs.Sum(r => r.Text.Length);
-    int delta = newLength - turn.Length;
-    turn.Length = newLength;
-    if (delta != 0)
-    {
-      foreach (var other in _turns)
-      {
-        if (other != turn && other.Start > turn.Start) other.Start += delta;
-      }
-    }
-
-    if (keepView || !wasAtEnd)
-    {
-      _box.Select(turn.Start, 0);
-      SetScroll(scroll);
-    }
-    else
-    {
-      _box.Select(_box.TextLength, 0);
-      _box.ScrollToCaret();
-    }
-    _box.Invalidate();
   }
 
   private void Replace(int start, int length, IReadOnlyList<Run> runs)
@@ -686,9 +892,26 @@ internal sealed partial class ConversationLog
     {
       _box.Select(position, 0);
       _box.SelectionColor = run.Color;
-      _box.SelectionFont = new Font(_box.Font,
-        (run.Bold ? FontStyle.Bold : 0) | (run.Italic ? FontStyle.Italic : 0) | (run.Underline ? FontStyle.Underline : 0));
+      _box.SelectionBackColor = run.Back ?? _box.BackColor;
+      var style = (run.Bold ? FontStyle.Bold : 0) | (run.Italic ? FontStyle.Italic : 0) |
+                  (run.Underline ? FontStyle.Underline : 0) | (run.Strike ? FontStyle.Strikeout : 0);
+      var family = run.Symbol ? "Segoe UI Symbol"
+        : run.Mono ? Fonts.Resolve(Theme.Current.CodeFontFamily, "Consolas")
+        : _box.Font.FontFamily.Name;
+      var size = (run.Mono ? Theme.Current.CodeFontSize * _box.Font.Size / Theme.Current.FontSize : _box.Font.Size) * run.Scale;
+      _box.SelectionFont = new Font(family, size, style);
       _box.SelectedText = run.Text;
+
+      // Every run sets its paragraph's indents (a new paragraph would otherwise inherit the
+      // previous one's). Leading newlines end the previous paragraph, so they're left out.
+      int lead = 0;
+      while (lead < run.Text.Length && run.Text[lead] == '\n') lead++;
+      if (lead < run.Text.Length)
+      {
+        _box.Select(position + lead, run.Text.Length - lead);
+        if (_box.SelectionIndent != run.Indent) _box.SelectionIndent = run.Indent;
+        if (_box.SelectionHangingIndent != run.Hang) _box.SelectionHangingIndent = run.Hang;
+      }
       position += run.Text.Length;
     }
   }
@@ -702,6 +925,52 @@ internal sealed partial class ConversationLog
 
   internal static string FormatSeconds(TimeSpan t) =>
     t.TotalSeconds < 60 ? $"{Math.Max(1, (int)Math.Round(t.TotalSeconds))}s" : $"{(int)t.TotalMinutes}m {t.Seconds}s";
+
+  // ---- Theme ---------------------------------------------------------------
+
+  /// <summary>
+  /// Recolor (and re-font) everything already in the conversation for a new theme. Each text
+  /// color of the old theme maps to the same role in the new one, through the RTF color table,
+  /// so turns don't need re-drawing and lines that aren't part of a turn change too.
+  /// </summary>
+  public void ApplyTheme(PaletteTheme old, PaletteTheme now)
+  {
+    if (_box.IsDisposed) return;
+    var map = new Dictionary<int, Color>();
+    var from = old.ConversationRoles; var to = now.ConversationRoles;
+    for (int i = 0; i < from.Length; i++) map.TryAdd(from[i].ToArgb() & 0xFFFFFF, to[i]);
+    // Backgrounds behind text: the page first, then code spans (only when they differ from the page)
+    map.TryAdd(old.Background.ToArgb() & 0xFFFFFF, now.Background);
+    map.TryAdd(old.Code.ToArgb() & 0xFFFFFF, now.Code);
+
+    foreach (var turn in _turns)
+      for (int i = 0; i < turn.Footer.Count; i++)
+        if (map.TryGetValue(turn.Footer[i].Color.ToArgb() & 0xFFFFFF, out var c)) turn.Footer[i] = (turn.Footer[i].Text, c);
+
+    var rtf = RtfTheme.Remap(_box.Rtf ?? "", map,
+      Fonts.Resolve(old.FontFamily), Fonts.Resolve(now.FontFamily), old.FontSize, now.FontSize);
+
+    var scroll = GetScroll();
+    int selStart = _box.SelectionStart, selLength = _box.SelectionLength;
+    SetRedraw(false);
+    _box.ReadOnly = false;
+    try
+    {
+      // Setting Font resets every run's formatting; the RTF below puts it back
+      _box.Font = now.CreateFont();
+      _box.BackColor = now.Background;
+      _box.ForeColor = now.Text;
+      _box.Rtf = rtf;
+      _box.Select(Math.Min(selStart, _box.TextLength), selLength);
+    }
+    finally
+    {
+      _box.ReadOnly = true;
+      SetScroll(scroll);
+      SetRedraw(true);
+      _box.Invalidate();
+    }
+  }
 
   // ---- Win32: freeze drawing and keep the scroll position while re-drawing ----
 

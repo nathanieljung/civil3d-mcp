@@ -54,7 +54,7 @@ internal sealed class ViewImageFeature : IPaletteFeature
       if (_pending != null) Clear(); else Capture();
       palette.FocusInput();
     };
-    palette.AddToolbarItem(_button);
+    palette.AddToolbarItem(_button, ToolbarSlot.AttachView);
 
     palette.Conversation.TurnStarted += turn =>
     {

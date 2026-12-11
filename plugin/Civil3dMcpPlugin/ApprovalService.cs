@@ -33,6 +33,7 @@ internal static class ApprovalService
     {
       "civil3d_execute" => "Claude wants to modify the drawing",
       "civil3d_query" => "Claude wants to read the drawing",
+      "civil3d_lessons_rewrite" => "Claude wants to rewrite the lessons file (the old one is kept as a backup)",
       _ => $"Claude wants to use {shortName}",
     };
 
@@ -51,13 +52,16 @@ internal static class ApprovalService
 
       string details =
         $"Tool: {shortName}" + (string.IsNullOrEmpty(drawing) ? "" : $"    Drawing: {drawing}") +
-        $"\r\nDescription:{(string.IsNullOrWhiteSpace(description) ? "(none given)" : description)}";
+        $"\r\nDescription: {(string.IsNullOrWhiteSpace(description) ? "(none given)" : description)}";
 
-      string body = code ?? input?.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) ?? "(no input)";
+      // The new lessons file reads better as Markdown than as one long JSON string
+      string? markdown = shortName == "civil3d_lessons_rewrite" ? input?["content"]?.ToString() : null;
+      string body = code ?? markdown ?? input?.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) ?? "(no input)";
 
       var (result, scope) = UiThread.Invoke(() =>
       {
-        using var form = new ApprovalForm(heading, details, body, decision.Reason, decision.CanWiden);
+        using var form = new ApprovalForm(heading, details, body, decision.Reason, decision.CanWiden,
+          language: code != null ? "csharp" : markdown != null ? "" : "json");
         var answer = App.ShowModalDialog(form);
         return (answer, form.Scope);
       });

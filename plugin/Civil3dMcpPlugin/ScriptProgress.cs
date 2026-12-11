@@ -269,7 +269,11 @@ internal sealed class ScriptWatch
     _codeDoneAtMs = _clock.ElapsedMilliseconds;
     Volatile.Write(ref _state, Updating);
     CommandWatch.ScriptCodeDone();
+    _codeDone.TrySetResult();
   }
+
+  /// <summary>Set when the script's code has run (its result and any error are captured by then).</summary>
+  private readonly TaskCompletionSource _codeDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
   /// <summary>
   /// Queue the script once the user isn't in a command, then wait for it, reporting progress.
@@ -297,24 +301,49 @@ internal sealed class ScriptWatch
       if (await Task.WhenAny(_started.Task, queued, tick) != tick) break;
       if (OutOfTime && !_forced) GiveUp();
     }
-    // Started (or failed before starting): wait for it to finish, however long it takes
+    // Started (or failed before starting): wait for the script's code, however long it takes.
+    // AutoCAD then finishes the command, but only when its message loop runs: with nobody using
+    // Civil 3D that waited minutes (a 1 s edit took up to 16 min to report back) until the user
+    // clicked or pressed Esc. So answer as soon as the code has run (the change is committed by
+    // then), and nudge the message loop until AutoCAD has finished the command.
     try
     {
-      await queued;
+      await Task.WhenAny(queued, _codeDone.Task);
+      if (!_codeDone.Task.IsCompleted) await queued;   // failed before the code ran: throws its error
     }
+    catch
+    {
+      ScriptWaitFeature.Hide(this);
+      Interlocked.Exchange(ref _state, Done);
+      throw;
+    }
+    ScriptWaitFeature.Hide(this);
+    long code = _codeDoneAtMs - _startedAtMs;
+    if (_report) await _request.DoneAsync(code, 0);
+    _ = FinishCommandAsync(queued, code);
+  }
+
+  /// <summary>
+  /// Keep AutoCAD's message loop turning (an empty message to the main thread four times a second,
+  /// like the mouse moving) until it has finished the script's command, then clear the busy state.
+  /// </summary>
+  private async Task FinishCommandAsync(Task queued, long codeMs)
+  {
+    try
+    {
+      while (!queued.IsCompleted)
+      {
+        UiThread.Post(static () => { });
+        await Task.WhenAny(queued, Task.Delay(250));
+      }
+    }
+    catch { /* the command's own errors were already reported */ }
     finally
     {
-      // (Also when it failed without starting: the prompt and status must not linger)
-      ScriptWaitFeature.Hide(this);
-      bool ran = Interlocked.Exchange(ref _state, Done) is Running or Updating;
-      if (ran)
-      {
-        CommandWatch.RunningScript = null;
-        long now = _clock.ElapsedMilliseconds, code = (_codeDoneAtMs > 0 ? _codeDoneAtMs : now) - _startedAtMs;
-        long updating = now - _startedAtMs - code;
-        PluginLog.Write($"\"{_description}\": script {code / 1000.0:0.0}s, Civil 3D finished updating {updating / 1000.0:0.0}s later");
-        if (_report) await _request.DoneAsync(code, updating);
-      }
+      Interlocked.Exchange(ref _state, Done);
+      CommandWatch.RunningScript = null;
+      long updating = _clock.ElapsedMilliseconds - _startedAtMs - codeMs;
+      PluginLog.Write($"\"{_description}\": script {codeMs / 1000.0:0.0}s, Civil 3D finished the command {updating / 1000.0:0.0}s later");
     }
   }
 

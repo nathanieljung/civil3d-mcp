@@ -83,7 +83,7 @@ internal sealed class CostFeature : IPaletteFeature, ISettingsProvider
       UpdateButton();
     };
     UpdateButton();
-    palette.AddToolbarItem(_button);
+    palette.AddToolbarItem(_button, ToolbarSlot.Usage);
   }
 
   /// <summary>Usage is included in the plan: show tokens, not dollars, and apply no cap.</summary>
@@ -381,6 +381,7 @@ internal sealed class CostFeature : IPaletteFeature, ISettingsProvider
     form.Controls.AddRange(new Control[] { label, box, ok, cancel });
     form.AcceptButton = ok;
     form.CancelButton = cancel;
+    DialogTheme.Apply(form);
 
     while (form.ShowDialog(palette) == DialogResult.OK)
     {

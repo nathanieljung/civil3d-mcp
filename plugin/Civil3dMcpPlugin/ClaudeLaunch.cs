@@ -53,7 +53,9 @@ internal static class ClaudeLaunch
       // Civil 3D reads and the chosen skills run automatically; anything else (drawing
       // changes, every connector tool, any other skill) goes through the approval dialog
       "--allowedTools", string.Join(",",
-        (launch.ApproveReads ? new[] { Tool("civil3d_skills") } : new[] { Tool("civil3d_query"), Tool("civil3d_skills") })
+        (launch.ApproveReads
+            ? new[] { Tool("civil3d_skills"), Tool("civil3d_lessons") }
+            : new[] { Tool("civil3d_query"), Tool("civil3d_skills"), Tool("civil3d_lessons") })
           .Concat(skills.Select(s => $"Skill({s.Name})"))
           .Concat(launch.AllowedTools)),
       "--permission-prompt-tool", Tool("civil3d_approve"),
@@ -133,5 +135,6 @@ internal static class ClaudeLaunch
       $"The user turned on these skills: {string.Join(", ", skills.Select(s => s.Name))}. " +
       "Load one with the Skill tool when the request matches it. You have no file or shell tools, so skip skill " +
       "steps that need them and tell the user what you skipped. ") +
-    "Your replies appear in a narrow palette: keep them short, use plain text, avoid tables and heavy Markdown.";
+    "Your replies appear in a narrow palette that renders Markdown (bold, italics, headings, lists, `code`, code blocks, " +
+    "links and pipe tables): keep replies short, use Markdown where it helps, and keep tables to about 3 narrow columns.";
 }

@@ -78,8 +78,8 @@ internal static class StepViewer
 /// </summary>
 internal sealed partial class StepViewerForm : Form
 {
-  private static readonly Color Muted = Color.FromArgb(0x6B, 0x6B, 0x6B);
-  private static readonly Color Bad = Color.FromArgb(0xC6, 0x28, 0x28);
+  private static Color Muted => Theme.Current.TextMuted;
+  private static Color Bad => Theme.Current.Error;
   private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
   private readonly ConversationLog _log;
@@ -87,9 +87,9 @@ internal sealed partial class StepViewerForm : Form
   private readonly ListView _steps;
   private readonly Label _header;
   private readonly Label _meta;
-  private readonly TextBox _code;
+  private readonly CodeView _code;
   private readonly Label _resultLabel;
-  private readonly TextBox _result;
+  private readonly CodeView _result;
   private readonly Button _copy, _saveStep, _saveTurn, _rerun, _askButton;
   private readonly TextBox _ask;
   private readonly System.Windows.Forms.Timer _ticker = new() { Interval = 500 };
@@ -111,7 +111,8 @@ internal sealed partial class StepViewerForm : Form
     ShowInTaskbar = false;
     Font = new Font("Segoe UI", 9f);
 
-    var mono = new Font("Consolas", 9.5f);
+    var mono = Theme.Current.CreateCodeFont();
+    Load += (_, _) => DialogTheme.Apply(this);
 
     // ---- Top: which turn ----
     _turnPicker = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
@@ -146,9 +147,9 @@ internal sealed partial class StepViewerForm : Form
     _meta = new Label { Dock = DockStyle.Top, ForeColor = Muted, Padding = new Padding(0, 0, 0, 6), UseMnemonic = false };
     _header.Resize += (_, _) => FitHeight(_header);
     _meta.Resize += (_, _) => FitHeight(_meta);
-    _code = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Font = mono, BackColor = SystemColors.Window };
+    _code = new CodeView { Dock = DockStyle.Fill, Font = mono };
     _resultLabel = new Label { Dock = DockStyle.Top, Height = 22, TextAlign = ContentAlignment.BottomLeft, ForeColor = Muted };
-    _result = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Font = mono, BackColor = SystemColors.Window };
+    _result = new CodeView { Dock = DockStyle.Fill, Font = mono };
 
     var codeAndResult = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterDistance = 300 };
     codeAndResult.Panel1.Controls.Add(_code);
@@ -341,7 +342,8 @@ internal sealed partial class StepViewerForm : Form
     if (step == null)
     {
       SetHeader(_turn == null ? "No steps yet" : "Select a step", "", ForeColor);
-      _code.Text = _result.Text = "";
+      _code.SetCode("", "");
+      _result.SetCode("", "");
       _resultLabel.Text = "";
       UpdateButtons();
       return;
@@ -366,37 +368,38 @@ internal sealed partial class StepViewerForm : Form
     SetHeader($"Step {CurrentNumber}: {step.Text}", string.Join("  ·  ", details),
       step.IsError || step.Approved == false ? Bad : ForeColor);
 
-    _code.Text = Crlf(CodeText(step) ?? "(no input)");
+    // Scripts are C#; other tools' input is JSON
+    _code.SetCode(CodeText(step) ?? "(no input)", step.Code != null ? "csharp" : step.Input != null ? "json" : "");
+    var result = "";
 
     if (step.Approved == false)
     {
       _resultLabel.Text = "Not run: denied in the approval dialog";
       _resultLabel.ForeColor = Bad;
-      _result.Text = "";
     }
     else if (!step.Done)
     {
       _resultLabel.Text = step.Pending ? "Waiting for the result…" : "No result was recorded for this step.";
       _resultLabel.ForeColor = Muted;
-      _result.Text = "";
     }
     else
     {
       _resultLabel.Text = step.IsError ? "Error" : "Result";
       _resultLabel.ForeColor = step.IsError ? Bad : Muted;
-      _result.Text = Crlf(Pretty(step.Result!));
+      result = Pretty(step.Result!);
     }
 
     if (_reruns.TryGetValue(step, out var rerun))
-    {
-      _result.Text = (_result.Text.Length > 0 ? _result.Text + "\r\n\r\n" : "") + Crlf(rerun);
-    }
+      result = (result.Length > 0 ? result + "\n\n" : "") + rerun;
     foreach (var extra in StepViewer.ResultExtras)
     {
       string? text = null;
       try { text = extra(step); } catch { }
-      if (!string.IsNullOrEmpty(text)) _result.Text = (_result.Text.Length > 0 ? _result.Text + "\r\n\r\n" : "") + Crlf(text);
+      if (!string.IsNullOrEmpty(text)) result = (result.Length > 0 ? result + "\n\n" : "") + text;
     }
+    // JSON results are highlighted as JSON; errors and other text stay plain
+    var trimmed = result.TrimStart();
+    _result.SetCode(result, !step.IsError && (trimmed.StartsWith('{') || trimmed.StartsWith('[')) ? "json" : "");
     UpdateButtons();
   }
 

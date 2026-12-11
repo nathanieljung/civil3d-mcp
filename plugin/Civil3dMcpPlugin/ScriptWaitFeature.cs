@@ -11,15 +11,10 @@ namespace Civil3DMcpPlugin;
 /// </summary>
 internal sealed class ScriptWaitFeature : IPaletteFeature
 {
-  private static readonly Color Back = Color.FromArgb(0xFF, 0xF4, 0xE5);
-  private static readonly Color Border = Color.FromArgb(0xE8, 0xB0, 0x6A);
-  private static readonly Color Text = Color.FromArgb(0x5A, 0x3A, 0x10);
-  private static readonly Color Link = Color.FromArgb(0x1F, 0x6F, 0xB5);
-
   private static ScriptWaitFeature? _instance;
 
-  private readonly Panel _panel = new() { Visible = false, Margin = new Padding(0, 0, 0, 4), Padding = new Padding(6, 4, 6, 4), BackColor = Back };
-  private readonly Label _message = new() { AutoSize = true, ForeColor = Text, UseMnemonic = false, Margin = Padding.Empty };
+  private readonly Panel _panel = new() { Visible = false, Margin = new Padding(0, 0, 0, 4), Padding = new Padding(6, 4, 6, 4) };
+  private readonly Label _message = new() { AutoSize = true, UseMnemonic = false, Margin = Padding.Empty };
   private readonly FlowLayoutPanel _actions = new() { AutoSize = true, WrapContents = true, Margin = Padding.Empty, Padding = new Padding(0, 4, 0, 0) };
   private readonly LinkLabel _force;
   private readonly System.Windows.Forms.Timer _clock = new() { Interval = 1000 };
@@ -32,7 +27,7 @@ internal sealed class ScriptWaitFeature : IPaletteFeature
     _instance = this;
     LinkLabel Action(string text, Action<ScriptWatch> act)
     {
-      var link = new LinkLabel { Text = text, AutoSize = true, LinkColor = Link, ActiveLinkColor = Link, Margin = new Padding(0, 0, 12, 0) };
+      var link = new LinkLabel { Text = text, AutoSize = true, Margin = new Padding(0, 0, 12, 0) };
       link.LinkClicked += (_, _) => { if (_watch is { } w) { act(w); Refresh(); } };
       return link;
     }
@@ -48,10 +43,25 @@ internal sealed class ScriptWaitFeature : IPaletteFeature
     _panel.Controls.Add(stack);
     _panel.Paint += (_, e) =>
     {
-      using var pen = new Pen(Border);
+      using var pen = new Pen(Theme.Current.NoticeBorder);
       e.Graphics.DrawRectangle(pen, 0, 0, _panel.Width - 1, _panel.Height - 1);
     };
     _clock.Tick += (_, _) => Refresh();
+    ApplyColors();
+    Theme.Changed += (_, _) => ApplyColors();
+  }
+
+  private void ApplyColors()
+  {
+    var t = Theme.Current;
+    _panel.BackColor = t.NoticeBack;
+    _message.ForeColor = t.NoticeText;
+    foreach (var link in _actions.Controls.OfType<LinkLabel>())
+    {
+      link.LinkColor = link.ActiveLinkColor = t.Link;
+      link.DisabledLinkColor = t.Disabled;
+    }
+    _panel.Invalidate();
   }
 
   public void Attach(ClaudePaletteControl palette)

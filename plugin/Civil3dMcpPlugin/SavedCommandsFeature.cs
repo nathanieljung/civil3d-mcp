@@ -33,7 +33,7 @@ internal sealed class SavedCommandsFeature : IPaletteFeature
       ToolTipText = "Tasks you saved as commands: run them again without Claude",
     };
     _menu.Opening += (_, _) => RebuildMenu();
-    palette.AddToolbarItem(button);
+    palette.AddToolbarItem(button, ToolbarSlot.Commands);
 
     var log = palette.Conversation;
     // Remember which drawing the turn ran on, for the saved command's record

@@ -28,13 +28,22 @@ internal static class ClaudePaths
     ?? FindOnPath("node.exe")
     ?? FirstExisting(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe"));
 
+  /// <summary>
+  /// The folder the plugin was built into. Civil3dMcpLoader runs a copy of the plugin from a temp
+  /// folder (so the build output isn't locked) and passes the real folder here; otherwise it's
+  /// the folder of this DLL.
+  /// </summary>
+  public static string? PluginDirectory =>
+    AppDomain.CurrentDomain.GetData("Civil3dMcp.PluginDirectory") as string
+    ?? Path.GetDirectoryName(typeof(ClaudePaths).Assembly.Location);
+
   /// <summary>Walks up from the plugin DLL to find the repo's build\index.js.</summary>
   public static string? FindMcpServer()
   {
     var fromEnv = FromEnv("CIVIL3D_MCP_SERVER");
     if (fromEnv != null) return fromEnv;
 
-    var dir = Path.GetDirectoryName(typeof(ClaudePaths).Assembly.Location);
+    var dir = PluginDirectory;
     for (int i = 0; i < 8 && dir != null; i++)
     {
       var candidate = Path.Combine(dir, "build", "index.js");

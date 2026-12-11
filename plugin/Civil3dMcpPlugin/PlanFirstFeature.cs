@@ -31,9 +31,8 @@ internal sealed class PlanFirstFeature : IPaletteFeature
     _palette = palette;
     _enabled = Load();
 
-    _button = new ToolStripButton("Plan first")
+    _button = new ToolStripToggle("Plan first")
     {
-      CheckOnClick = true,
       Checked = _enabled,
       ToolTipText = "Claude reads the drawing and replies with a numbered plan instead of making changes.\n" +
                     "Click Go under the plan to carry it out (changes ask for approval unless Settings > Require approval says otherwise).",
@@ -43,7 +42,7 @@ internal sealed class PlanFirstFeature : IPaletteFeature
       _enabled = _button.Checked;
       Save(_enabled);
     };
-    palette.AddToolbarItem(_button);
+    palette.AddToolbarItem(_button, ToolbarSlot.PlanFirst);
 
     palette.Conversation.TurnStarted += OnTurnStarted;
     palette.Conversation.TurnEnded += OnTurnEnded;
@@ -86,8 +85,10 @@ internal sealed class PlanFirstFeature : IPaletteFeature
   private void OnTurnEnded(Turn turn)
   {
     if (_palette == null || !turn.Data.ContainsKey(PlanKey)) return;
-    // No reply (stopped, failed): nothing to approve
+    // No reply (stopped, failed), or no numbered plan in it (Claude answered without proposing
+    // changes, e.g. "nothing to change"): nothing to approve
     if (turn.TextShown.Length == 0) return;
+    if (!System.Text.RegularExpressions.Regex.IsMatch(turn.TextShown, @"(?m)^\s*\d{1,3}[.)]\s+\S")) return;
 
     var log = _palette.Conversation;
     var go = log.AddAction(turn, "Go", Go);

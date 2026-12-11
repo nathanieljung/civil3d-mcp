@@ -32,7 +32,7 @@ internal sealed class ConversationHistoryFeature : IPaletteFeature
       ToolTipText = "Resume an earlier conversation, or export this one",
     };
     _menu.Opening += (_, _) => Rebuild();
-    palette.AddToolbarItem(button);
+    palette.AddToolbarItem(button, ToolbarSlot.History);
   }
 
   public void BeforeLaunch(LaunchContext launch)

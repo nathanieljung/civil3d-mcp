@@ -21,6 +21,7 @@ An MCP server that enables AI assistants to **write and execute C# code** direct
 | `civil3d_execute` | Execute C# code with **write** access (transaction committed) | ⚠️ Modifies drawing |
 | `civil3d_query` | Execute C# code **read-only** (no commit) | ✅ No side effects |
 | `civil3d_skills` | Browse/search/read code skill templates | ✅ Metadata only |
+| `civil3d_lessons` | Search or add lessons from earlier sessions (`civil3d_lessons_rewrite` replaces the file, with approval) | ✅ Lessons file only |
 
 ### How It Works
 
@@ -87,6 +88,10 @@ npm install && npm run build
 cd plugin/Civil3dMcpPlugin
 dotnet build -c Release                          # Civil 3D 2027 (.NET 10) → bin/Release/net10.0-windows
 dotnet build -c Release -p:Civil3DVersion=2025   # Civil 3D 2025 (.NET 8)  → bin/Release/net8.0-windows
+
+# Once (and again only when the loader changes): the loader, built into the same folder
+cd ../Civil3dMcpLoader
+dotnet build -c Release                          # add -p:Civil3DVersion=2025 for 2025
 ```
 
 The Autodesk DLLs are referenced from `C:\Program Files\Autodesk\AutoCAD <version>`. To build without Civil 3D installed, copy them to a folder and pass `-p:Civil3DReferencesPath=<folder>` (see C_References/README.md).
@@ -102,10 +107,12 @@ First make the plugin's folder a trusted location. **Civil 3D 2027 requires this
 Trusted locations are saved per profile, so repeat this for each profile you use. Then:
 
 ```
-NETLOAD → select Civil3dMcpPlugin.dll from the folder for your Civil 3D version
+NETLOAD → select Civil3dMcpLoader.dll from the folder for your Civil 3D version
 C3DMCPSTATUS → verify running
 CLAUDE → open the Claude palette
 ```
+
+**Load the loader, not the plugin.** `Civil3dMcpLoader.dll` copies the plugin to `%LOCALAPPDATA%\Civil3dMcp\shadow` and runs the copy, so the plugin's build output is never locked: you can rebuild the plugin while Civil 3D is open, and the next Civil 3D session runs the new build. (Loading `Civil3dMcpPlugin.dll` directly still works, but Civil 3D then locks it until it exits.) .NET can't unload the running copy, so new code still needs a Civil 3D restart.
 
 Keep the DLL inside the repo's folder structure: the palette finds the MCP server by looking for `build\index.js` in the folders above the DLL. If you copy the plugin somewhere else, set the `CIVIL3D_MCP_SERVER` environment variable to the full path of `build\index.js`.
 
@@ -135,14 +142,54 @@ Keep the DLL inside the repo's folder structure: the palette finds the MCP serve
 | `CIVIL3D_COMMAND_TIMEOUT` | `120000` | Timeout for plugins too old to report progress, and for other requests (ms) |
 | `CIVIL3D_CONNECT_TIMEOUT` | `5000` | Connecting to the plugin (ms) |
 | `CIVIL3D_APPROVAL_TIMEOUT` | `900000` | How long the palette's approval dialog waits for an answer (ms) |
+| `CIVIL3D_LESSONS_FILE` | `%LOCALAPPDATA%\Civil3dMcp\claude\civil3d-tool-lessons.md` | Lessons file for `civil3d_lessons` |
 | `LOG_LEVEL` | `info` | Log level |
 
 ### Script timeouts
 
 A script can be slow for two different reasons, and they are reported differently:
 
-- **It never started.** Civil 3D only runs scripts at an idle command line. While a command is active, text is typed at the command line, or a prompt or dialog is open, the script waits, and the palette shows "Waiting for the command line (Esc frees it)". After `CIVIL3D_START_TIMEOUT` the plugin gives the script up, so it never runs late, and Claude is told which command was in the way and that nothing changed.
+- **It never started.** Civil 3D only runs scripts at an idle command line, and your work comes first: while a command, prompt, dialog or script is active, Claude's script waits. The palette asks what to do: wait 1 or 5 more minutes, drop the script, or cancel your command and run it. If nobody answers, after `CIVIL3D_START_TIMEOUT` the plugin gives the script up, so it never runs late, and Claude is told which command was in the way and that nothing changed.
 - **It's running.** Heavy modeling can take minutes. The plugin reports every 5 seconds while the script runs, and the server waits as long as those reports keep coming, up to `CIVIL3D_RUN_TIMEOUT`. If that limit is reached, Claude is told the script may still finish and change the drawing, and not to run it again.
+- **It's done, but AutoCAD hasn't caught up.** After a script's code runs, AutoCAD finishes the command only when its message loop turns, which with nobody using Civil 3D could take minutes (until a click or Esc). The result goes back to Claude as soon as the code has run, and the plugin keeps AutoCAD's message loop moving until the command is finished.
+
+## Lessons
+
+Claude records API pitfalls and fixes that worked in `civil3d-tool-lessons.md` (in `%LOCALAPPDATA%\Civil3dMcp\claude`) with the `civil3d_lessons` tool. To keep tokens down, the palette sends them in two tiers:
+
+- **General rules** (the bullets under `## General rules`) go with every message. They're a dozen or so one-line checks, so they cost little, and they're what catches a "surprise" early in any session.
+- **Specific lessons** are added to your message only when they match it (rare words such as API names count most), each once per conversation. Claude can search the rest mid-task.
+
+Settings > Lessons > **Compact and generalize** starts a conversation in which Claude merges duplicates, cuts each lesson to one line, and promotes patterns shared by several lessons to general rules. You review the new file in the approval dialog before it's written; the old one is kept as a `.bak.md` next to it.
+
+**Export** saves a copy of the file to send to the plugin's maintainer by hand (nothing is sent automatically). **Import** merges a file someone sent you: only rules and lessons you don't already have are added (ignoring case, spacing and backticks), under their topics, after backing up your file.
+
+Imported text is treated as untrusted, since lessons reach Claude:
+
+- Every item is stripped of hidden characters (zero-width, text-direction) and cut to 800 characters. Items that read like instructions to Claude rather than API notes are rejected, and you see the list before anything is written. That covers "ignore previous instructions", "without asking", "don't tell the user", prompt markup, links, network or shell calls, and credentials.
+- An imported file's general rules never become yours directly. They go under "Imported rules (not active until you compact)" and only become general rules through a compaction you review.
+- Lessons are sent to Claude as notes, not instructions, with markup that could close the `<lessons>` block defused. The compaction turn runs without drawing access.
+- The `civil3d_lessons` add action applies the same screen, since text in a drawing or a connector result could try to plant a lesson, and it can't write to General rules.
+
+## Palette appearance
+
+Settings > Appearance picks the palette's look. By default it matches Civil 3D: Autodesk's current dark or light UI colors and its Artifakt Element font, switching when Civil 3D's color theme (`COLORTHEME`) does. Autodesk dark, Autodesk light and Classic (the original Windows look) can also be chosen, along with text size and a compact density for a narrow palette.
+
+### Custom skins
+
+A skin is a small JSON file that starts from a built-in theme and changes only what it lists:
+
+```json
+{ "name": "Night Shift", "base": "Autodesk dark",
+  "colors": { "background": "#1E1E1E", "accent": "#D97757", "user": "#F5B48A" },
+  "fonts": { "ui": "Segoe UI", "uiSize": 9.5, "code": "Cascadia Mono", "codeSize": 9 } }
+```
+
+- Put skins in your skins folder (`%LOCALAPPDATA%\Civil3dMcp\claude\skins`; Settings > Appearance > *Open my skins folder*). *New skin from current theme* writes a complete file listing every color to start from.
+- Saving a skin file restyles the palette right away.
+- A **shared skins folder** (a network or Teams folder) lets a whole team pick the same skins. A personal skin with the same name wins.
+- *Design a skin with Claude* asks Claude for a skin from a description; its reply gets a **Use this skin** link that saves and applies it.
+- Unknown keys and bad values are listed under the skin in Settings; the rest of the skin still applies. The color keys are listed in `SkinFile.ColorKeys` (`plugin/Civil3dMcpPlugin/SkinFile.cs`).
 
 ## Security
 

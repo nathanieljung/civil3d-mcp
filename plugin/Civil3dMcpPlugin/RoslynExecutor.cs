@@ -70,7 +70,8 @@ public static class RoslynExecutor
     // Try cache first
     if (!_scriptCache.TryGetValue(codeHash, out var script))
     {
-      script = CSharpScript.Create<object>(code, options, typeof(ScriptContext));
+      // Entity/DBObject aliases: both AutoCAD and Civil 3D define them (see ScriptAliases)
+      script = CSharpScript.Create<object>(ScriptAliases.Apply(code), options, typeof(ScriptContext));
       script.Compile(); // Pre-compile for better error messages
       _scriptCache.TryAdd(codeHash, script);
     }

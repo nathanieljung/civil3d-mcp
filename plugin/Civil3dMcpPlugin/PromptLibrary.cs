@@ -135,7 +135,7 @@ internal sealed class PromptLibraryFeature : IPaletteFeature
       ToolTipText = "Saved prompts: pick one to put it in the input box",
     };
     _menu.Opening += (_, _) => Rebuild();
-    palette.AddToolbarItem(button);
+    palette.AddToolbarItem(button, ToolbarSlot.Prompts);
   }
 
   private void Rebuild()
@@ -226,6 +226,7 @@ internal sealed class PromptTitleForm : Form
   {
     Text = "Save prompt";
     Font = new Font("Segoe UI", 9f);
+    Load += (_, _) => DialogTheme.Apply(this);
     FormBorderStyle = FormBorderStyle.FixedDialog;
     MinimizeBox = MaximizeBox = false;
     ShowInTaskbar = false;
@@ -262,6 +263,7 @@ internal sealed class ManagePromptsForm : Form
 
     Text = "Manage prompts";
     Font = new Font("Segoe UI", 9f);
+    Load += (_, _) => DialogTheme.Apply(this);
     ShowInTaskbar = false;
     MinimizeBox = false;
     StartPosition = FormStartPosition.CenterParent;
