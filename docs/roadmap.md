@@ -10,7 +10,7 @@ Status: **idea** (not scoped) · **scoped** (doc written, nothing built) · **in
 | Subassembly editing (Composer `.pkt` files) | scoped | Phase 0 spike: a .NET Framework helper that loads one `.pkt`, runs it and draws a preview | [subassembly-editing](features/subassembly-editing.md) |
 | Sheet Set Manager renumbering | on hold | Confirm what the 2027 Connected SSM offers, then build the sequential renumber with a preview | [sheet-set-renumber](features/sheet-set-renumber.md) |
 | Project / client memory | idea | Decide where it is stored (per-project notes vs. a shared location); keep it separate from the company-wide lessons file | none yet |
-| Plugins | idea | Define what a plugin is here (for example add-on skills, tools and palette features that can be installed separately) and how the palette loads and approves them | none yet |
+| Claude Code plugins | idea | Decide how palette sessions use Claude Code plugins (their skills, agents and MCP servers), and whether to package the Civil 3D skills and lessons as a plugin the company can install. Today palette sessions run with hooks off and only the skills and connectors chosen in the palette | none yet |
 | Connector tool-search test | idea | In the palette, compare the context figure for Microsoft 365 with tool search on and off | none yet |
 
 ## Done recently
