@@ -1,0 +1,94 @@
+# Slash commands
+
+**Status:** scoped, nothing built. **Goal:** typing `/` in the palette's message box opens a filtered command list, like
+Claude Code in the CLI and desktop app, so common actions are one keystroke away and don't each need a toolbar button.
+
+## What the palette has today
+
+- The message box (`PromptBox` in `PaletteControls.cs`) sends on Enter. `ClaudePalette.Submit` hands the text to
+  `ClaudeSession.Start`. Nothing looks at a leading `/`.
+- Actions live on toolbar buttons added by features (`IPaletteFeature`, one per file): Skills, Connectors, Commands
+  (saved C# commands), Prompts (saved prompts), model and effort, plan first, history, notes, cost, settings, attach view,
+  and the New and Stop buttons.
+- The `CLAUDE`, `CLAUDENEW`, `CLAUDESTOP` and `CLAUDEPALETTE` commands are Civil 3D command-line entry points, a separate
+  thing from this feature.
+
+## Findings (tested 2026-12-14 against Claude Code 2.1.333)
+
+Palette sessions run `claude -p`. In that mode Claude Code handles some of its own slash commands **without a model turn**
+(0 turns, no cost):
+
+| Command | In `-p` mode |
+|---|---|
+| `/context` | Works: a table of tokens by category and per MCP tool, including the **autocompact buffer** (33k of a 1M window on this setup) |
+| `/cost` | Works: plan usage for the session and week, and what contributes to it |
+| `/compact` | Accepted, but a fresh session has nothing to compact, so it printed nothing. Needs testing on a resumed session |
+
+Two traps found along the way:
+
+- Sending `/context` from **Git Bash** gets rewritten into a file path (`C:/Program Files/Git/context`) unless
+  `MSYS_NO_PATHCONV=1` is set. The palette launches Claude Code from C#, so it isn't affected, but any test script is.
+- Anything that isn't a command goes to the model as ordinary text, which costs a turn. The palette must only forward
+  commands it knows are handled by Claude Code.
+
+Not yet tested: `/skill-name` invocation of an enabled skill, `/model`, `/clear`, `/help` and the rest of Claude Code's
+built-in list in `-p` mode. Treat those as unknown until the spike.
+
+## Design
+
+### Three kinds of command
+
+1. **Palette commands**: handled by the plugin, no Claude call. Candidates: `/new` (same as `/clear`), `/stop`,
+   `/model`, `/effort`, `/plan` (turn plan first on or off), `/connectors`, `/skills`, `/history`, `/notes`, `/undo`,
+   `/settings`, `/help`.
+2. **Claude Code pass-through**: `/context`, `/cost`, `/compact`. The palette sends the text and shows Claude Code's
+   reply as an info block instead of an assistant message.
+3. **Things the user saved**: saved commands (run without Claude), saved prompts (put text in the box), and enabled skills
+   (`/skill-name`). Palette commands win name clashes.
+
+### Registry
+
+Add an optional member to `IPaletteFeature`, for example `IEnumerable<SlashCommand> SlashCommands => []`, where a
+`SlashCommand` has a name, a one-line description, optional argument hints, and a handler. Each feature registers its own
+commands, the same way features add toolbar items today, so a new feature brings its commands without touching the
+palette. A `SlashCommandsFeature` collects them, owns the popup and routes the choice.
+
+### The popup
+
+- Opens when the box's text starts with `/` and has no space yet; filters as the user types (prefix first, then contains).
+- Up and Down move, Tab or Enter accepts, Esc closes and leaves the text to be sent as ordinary text.
+- **It must be a control inside the palette, not a popup window.** `ImageTip.cs` records that a separate popup window did
+  not show inside the AutoCAD palette, while tooltips and in-layout controls do. So the list is a panel in the palette's
+  bottom area above the input, next to the accessories row, and it takes space only while open.
+- Enter while the popup is open accepts the highlighted command rather than sending. This changes
+  `PromptBox`'s Enter handling, which today sends immediately.
+- A leading `/` that matches no command is sent as normal text (a path or a typo shouldn't be swallowed).
+
+### Pass-through output
+
+Claude Code answers a built-in command in the final `result` event with zero turns and no assistant message. The stream
+parser needs a path that shows that text as an info block. How it arrives with `--include-partial-messages` and
+`--input-format stream-json` (used when an image is attached) is untested.
+
+## Phases
+
+| Phase | Scope | Why this order |
+|---|---|---|
+| 0. Spike | Run `/context`, `/cost`, `/compact` (on a resumed session) and `/skill-name` through the palette's real launch path; record the events and where the text appears | The whole pass-through design depends on this |
+| 1. Popup and palette commands | Registry, popup panel, filtering, keyboard handling; `/new`, `/stop`, `/plan`, `/model`, `/settings`, `/help` | Needs no Claude Code behaviour, and is useful alone |
+| 2. Pass-through | `/context`, `/cost`, `/compact` with their output shown in the log | Builds on the spike; `/context` also supports the autocompact slider |
+| 3. User items | Saved commands, saved prompts, enabled skills in the list | Needs the registry from phase 1 |
+| 4. Arguments | Argument hints and completion, for example `/model` listing the models | Polish, after the basics are in use |
+
+## Open questions
+
+- Should `/` also work mid-message, or only as the first character? (Recommendation: first character only, as in Claude
+  Code.)
+- Which toolbar buttons stay once commands exist? Keep them: the toolbar shows state (such as the model name), and the
+  commands are a keyboard route to the same actions.
+- Should the user's own Claude Code commands and skills (from `~/.claude`) appear? Palette sessions run with hooks off and
+  only the skills turned on in the palette, so by default no.
+- Does `/compact` in the palette reset the footer's context figure, and does it interact with the planned autocompact
+  slider? See the roadmap row for that feature.
+- Name for saved commands: list them directly (`/RENUMBERSIGNS`) or under a prefix (`/run RENUMBERSIGNS`)? Direct is
+  faster; a prefix avoids clashes.
