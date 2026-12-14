@@ -1,0 +1,18 @@
+# Roadmap
+
+One line per feature, with its status and next step. Details live in `docs/features/<name>.md`.
+Update this file in the same commit or PR as the work.
+
+Status: **idea** (not scoped) · **scoped** (doc written, nothing built) · **in progress** · **on hold** · **done**
+
+| Feature | Status | Next step | Doc |
+|---|---|---|---|
+| Subassembly editing (Composer `.pkt` files) | scoped | Phase 0 spike: a .NET Framework helper that loads one `.pkt`, runs it and draws a preview | [subassembly-editing](features/subassembly-editing.md) |
+| Sheet Set Manager renumbering | on hold | Confirm what the 2027 Connected SSM offers, then build the sequential renumber with a preview | [sheet-set-renumber](features/sheet-set-renumber.md) |
+| Project / client memory | idea | Decide where it is stored (per-project notes vs. a shared location); keep it separate from the company-wide lessons file | none yet |
+| Connector tool-search test | idea | In the palette, compare the context figure for Microsoft 365 with tool search on and off | none yet |
+
+## Done recently
+
+- Palette script guard (symbol-level sandbox check), limited file reads for queries, crash marker for scripts that close Civil 3D.
+- Connectors start off each Civil 3D session; the Connectors menu shows an estimated token cost for each.

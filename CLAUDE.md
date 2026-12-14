@@ -1,0 +1,18 @@
+# civil3d-mcp
+
+An MCP server (TypeScript, `src/`) and a Civil 3D plugin with a Claude palette (C#, `plugin/`).
+
+## Before feature work
+
+Read `docs/roadmap.md`, then the feature's doc in `docs/features/`. Update both in the same commit as the work.
+
+## Rules
+
+- After every plugin change, build it into its normal bin folder: `dotnet build plugin/Civil3dMcpPlugin -c Release`
+  (Civil 3D 2027, .NET 10). `-p:Civil3DVersion=2025` builds the .NET 8 version. Load `Civil3dMcpLoader.dll`, not the
+  plugin, so builds work with Civil 3D open (new code runs after a restart).
+- Tests: `npm test` (MCP server) and `dotnet test plugin/Civil3dMcpPlugin.Tests -c Release` (plugin code that needs no
+  AutoCAD types). CI runs both.
+- The lessons file (`%LOCALAPPDATA%\Civil3dMcp\claude\civil3d-tool-lessons.md`) holds general Civil 3D API facts only:
+  never project, client, drawing, file or person details. Project facts go in `claude-notes.md`.
+- Connectors start off in every Civil 3D session; each one adds its tools to every conversation's context.
