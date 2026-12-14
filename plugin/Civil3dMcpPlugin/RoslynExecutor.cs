@@ -12,8 +12,8 @@ namespace Civil3DMcpPlugin;
 /// </summary>
 public static class RoslynExecutor
 {
-  /// <summary>Cache of compiled scripts by code hash.</summary>
-  private static readonly ConcurrentDictionary<int, Script<object>> _scriptCache = new();
+  /// <summary>Compiled scripts that passed <see cref="ScriptGuard"/>, by mode and full code.</summary>
+  private static readonly ConcurrentDictionary<(bool ReadOnly, string Code), Script<object>> _scriptCache = new();
 
   /// <summary>Max script execution time (default 120 seconds).</summary>
   public static TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(120);
@@ -48,7 +48,10 @@ public static class RoslynExecutor
         "Autodesk.Civil.DatabaseServices",
         "Autodesk.Civil.Settings"
       )
-      .WithAllowUnsafe(false);
+      .WithAllowUnsafe(false)
+      // #r and #load resolve nothing: only the assemblies Civil 3D already loaded are usable
+      .WithMetadataResolver(ScriptGuard.NoMetadataReferences.Instance)
+      .WithSourceResolver(ScriptGuard.NoSourceReferences.Instance);
 
     return options;
   }
@@ -58,22 +61,31 @@ public static class RoslynExecutor
   /// </summary>
   /// <param name="code">C# code to execute</param>
   /// <param name="context">Globals (Document, CivilDoc, Database, Transaction, Editor)</param>
+  /// <param name="readOnly">A civil3d_query: stricter rules (no file access except the read helpers, no exports)</param>
   /// <returns>The script's return value, or null</returns>
-  public static async Task<object?> ExecuteAsync(string code, ScriptContext context)
+  public static async Task<object?> ExecuteAsync(string code, ScriptContext context, bool readOnly = false)
   {
-    // Validate with sandbox
-    ScriptSandbox.Validate(code);
+    // Fast text rules first: clear errors before compiling
+    if (readOnly) ScriptSandbox.ValidateReadOnly(code);
+    else ScriptSandbox.Validate(code);
 
-    var options = BuildOptions();
-    var codeHash = code.GetHashCode();
-
-    // Try cache first
-    if (!_scriptCache.TryGetValue(codeHash, out var script))
+    if (!_scriptCache.TryGetValue((readOnly, code), out var script))
     {
       // Entity/DBObject aliases: both AutoCAD and Civil 3D define them (see ScriptAliases)
-      script = CSharpScript.Create<object>(ScriptAliases.Apply(code), options, typeof(ScriptContext));
-      script.Compile(); // Pre-compile for better error messages
-      _scriptCache.TryAdd(codeHash, script);
+      script = CSharpScript.Create<object>(ScriptAliases.Apply(code), BuildOptions(), typeof(ScriptContext));
+      var diagnostics = script.Compile(); // Pre-compile for better error messages
+
+      // Symbol rules on what the code actually binds to (a script that doesn't compile fails below anyway)
+      if (!diagnostics.Any(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error) &&
+          ScriptGuard.FindViolation(script.GetCompilation(), readOnly) is { } violation)
+      {
+        throw new JsonRpcDispatchException(
+          readOnly ? "CIVIL3D.READONLY_VIOLATION" : "CIVIL3D.SANDBOX_VIOLATION",
+          readOnly
+            ? $"Blocked in read-only query: {violation}. (A change that must persist needs civil3d_execute, which asks for approval.)"
+            : $"Script blocked: {violation}.");
+      }
+      _scriptCache.TryAdd((readOnly, code), script);
     }
 
     // Execute with timeout

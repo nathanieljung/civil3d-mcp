@@ -23,6 +23,7 @@ internal sealed class PlanFirstFeature : IPaletteFeature
   private bool _enabled;
   private bool _pendingPlan;   // set by BeforeLaunch, attached to the turn in TurnStarted
   private bool _allowOnce;     // "Go": the next launch may change the drawing
+  private bool _planningInConversation;   // a plan-first message was sent in this conversation and not yet followed by "mode is off"
 
   public int Order => 30;
 
@@ -49,13 +50,54 @@ internal sealed class PlanFirstFeature : IPaletteFeature
     palette.BusyChanged += _ => UpdateLinks();
   }
 
+  /// <summary>A typed reply that reads like approval ("go", "yes, but…", "approved").</summary>
+  private static readonly System.Text.RegularExpressions.Regex ApprovalWords = new(
+    @"^\W*(go|go ahead|yes|yep|yeah|ok|okay|approve|approved|do it|proceed|sounds good|looks good|lgtm)\b",
+    System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+  /// <summary>The latest plan whose Go link hasn't been used, if any.</summary>
+  private Turn? WaitingPlan() =>
+    _palette?.Conversation.Turns.LastOrDefault(t => t.Data.ContainsKey(LinksKey));
+
   public void BeforeLaunch(LaunchContext launch)
   {
+    // Typing "go" or "yes" under a plan doesn't approve it (only the Go link does), so ask
+    var typed = launch.DisplayText ?? launch.Prompt;
+    if (_enabled && !_allowOnce && launch.SessionId != null && ApprovalWords.IsMatch(typed) && WaitingPlan() is { } plan &&
+        MessageBox.Show(_palette,
+          "Do you want to approve the plan now? Claude will not make changes to the drawing until you approve.\n\n" +
+          "Yes: approve the plan; your message goes along with it.\n" +
+          "No: send your message as feedback on the plan.",
+          "Plan first", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+    {
+      Retire(plan);
+      _allowOnce = true;
+      launch.DisplayText = typed;
+      launch.Prompt = "Approved: go ahead with the plan. civil3d_execute is available now; make the changes. " +
+                      "My message with the approval: " + typed;
+    }
+
     bool allow = _allowOnce;
     _allowOnce = false;
     launch.PlanApproved = allow;
     _pendingPlan = _enabled && !allow;
+    if (launch.SessionId == null) _planningInConversation = false;
+
+    if (!_enabled && _planningInConversation)
+    {
+      // The conversation so far is full of "[Plan first] … don't change the drawing yet" messages, and
+      // Claude keeps following that pattern unless it's told the mode is off now
+      _planningInConversation = false;
+      launch.SystemPrompt.Add(
+        "PLAN FIRST MODE IS NOW OFF: the user turned it off. Earlier messages asked for a plan before changes; " +
+        "that no longer applies. Make the changes the user asks for with civil3d_execute (each change still goes " +
+        "through the usual approval dialog) instead of replying with a plan to approve.");
+      launch.DisplayText ??= launch.Prompt;
+      launch.Prompt = "[Plan first is off] Make the changes now, no plan needed.\n\n" + launch.Prompt;
+      return;
+    }
     if (!_pendingPlan) return;
+    _planningInConversation = true;
 
     // Kept as a safety net, but Claude must not read the missing tool as a block: a bare
     // "unavailable" made it report that edits were forbidden and give up instead of planning.

@@ -260,6 +260,15 @@ internal sealed partial class ClaudePaletteControl : UserControl
 
     AppendInfo("Ask Claude about the active drawing. Type below or use the CLAUDE command. Changes to the drawing need your approval.");
 
+    // Civil 3D closed while a script ran last session (see ScriptCrashMarker): say which one, once
+    if (ScriptCrashMarker.Pending is { } crash)
+    {
+      ScriptCrashMarker.Pending = null;
+      AppendError(
+        $"Civil 3D closed while running \"{crash.Title}\" ({(crash.ReadOnly ? "query" : "change")}, {crash.Started:g}). " +
+        $"The script is saved for review in {crash.SavedTo}. If it's a repeatable crash, ask Claude to add a lesson about it.");
+    }
+
     // Optional features add their toolbar items and hooks
     PaletteFeatures.ForEach(f => f.Attach(this));
 
@@ -508,8 +517,8 @@ internal sealed partial class ClaudePaletteControl : UserControl
     {
       var tip = s.Description ?? s.Name;
       if (tip.Length > 300) tip = tip[..300].TrimEnd() + "…";
-      if (s.HasExtraFiles) tip += "\n\nLimited: this skill comes with scripts or other files, which Claude can't use from the palette.";
-      items.Add(new ToolStripMenuItem(s.DisplayName + (s.HasExtraFiles ? "  (limited)" : ""))
+      if (s.IsLimited) tip += "\n\n" + LimitedReason(s);
+      items.Add(new ToolStripMenuItem(s.DisplayName + (s.IsLimited ? "  (limited)" : ""))
       {
         Tag = s,
         Checked = SkillCatalog.IsEnabled(s.Name),
@@ -517,6 +526,10 @@ internal sealed partial class ClaudePaletteControl : UserControl
       });
     }
   }
+
+  private static string LimitedReason(SkillInfo s) => s.HasExtraFiles
+    ? "Limited: this skill comes with scripts or other files, which Claude can't use from the palette."
+    : "Limited: a built-in Claude Code skill. Most need file or shell tools, which the palette doesn't give Claude.";
 
   /// <summary>Tooltips don't wrap on their own; break long descriptions into lines.</summary>
   private static string WrapTip(string text, int width = 70)
@@ -541,6 +554,11 @@ internal sealed partial class ClaudePaletteControl : UserControl
     switch (e.ClickedItem?.Tag)
     {
       case SkillInfo s when e.ClickedItem is ToolStripMenuItem item:
+        // A limited skill can start and then stop partway: say so before turning it on
+        if (!item.Checked && s.IsLimited && MessageBox.Show(this,
+              $"{LimitedReason(s)}\n\nClaude may start {s.DisplayName}, then skip steps or stop partway. Turn it on anyway?",
+              "Limited skill", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+          break;
         item.Checked = !item.Checked;
         SkillCatalog.SetEnabled(s.Name, item.Checked);
         UpdateSkillButton();
@@ -599,7 +617,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
     items.Add(ConnectorCatalog.IsRefreshing
       ? new ToolStripMenuItem("Refreshing…") { Enabled = false }
       : new ToolStripMenuItem("Refresh list") { Tag = MenuAction.Refresh });
-    items.Add(Note("Changes apply to your next message.\nEach connector action asks for your approval."));
+    items.Add(Note("Connectors start off in each Civil 3D session. Each one that is on adds its tools\nto the start of every conversation. Changes apply to your next message.\nEach connector action asks for your approval."));
   }
 
   private void AddConnectorGroup(string title, IEnumerable<ConnectorInfo> connectors)
@@ -613,7 +631,8 @@ internal sealed partial class ClaudePaletteControl : UserControl
     foreach (var c in list)
     {
       bool on = ConnectorCatalog.IsEnabled(c.Name);
-      string suffix = c.IsConnected ? "" : c.NeedsAuth ? "  (sign-in needed)" : "  (unavailable)";
+      var cost = ConnectorInfo.CostText(ConnectorCatalog.ToolCount(c.Name));
+      string suffix = c.IsConnected ? (cost.Length > 0 ? "  " + cost : "") : c.NeedsAuth ? "  (sign-in needed)" : "  (unavailable)";
       _connectorMenu.Items.Add(new ToolStripMenuItem(c.DisplayName + suffix)
       {
         Tag = c,
@@ -622,7 +641,11 @@ internal sealed partial class ClaudePaletteControl : UserControl
         Enabled = on || c.IsConnected,
         ToolTipText = c.NeedsAuth
           ? "Connect it in Claude Desktop or claude.ai, then click Refresh list."
-          : c.IsConnected ? c.Target : "Claude Code could not connect to this server.",
+          : c.IsConnected
+            ? c.Target + (cost.Length > 0
+                ? "\n\nAdds " + cost + " to the start of every conversation while it is on."
+                : "\n\nIts size shows here after it has been on once.")
+            : "Claude Code could not connect to this server.",
       });
     }
   }

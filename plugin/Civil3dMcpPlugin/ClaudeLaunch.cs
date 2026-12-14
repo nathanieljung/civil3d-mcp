@@ -13,7 +13,7 @@ internal static class ClaudeLaunch
   private static string Tool(string name) => $"mcp__{ToolNames.Civil3dServer}__{name}";
 
   /// <summary>Private MCP config: only this repo's server, with the approval tool turned on.</summary>
-  public static JsonObject BuildMcpConfig(string node, string server, int port) => new()
+  public static JsonObject BuildMcpConfig(string node, string server, int port, IEnumerable<string>? projectTerms = null) => new()
   {
     ["mcpServers"] = new JsonObject
     {
@@ -25,6 +25,8 @@ internal static class ClaudeLaunch
         {
           ["CIVIL3D_APPROVAL_TOOL"] = "1",
           ["CIVIL3D_PORT"] = port.ToString(),
+          // civil3d_lessons refuses lessons that name the active drawing's project (see LessonsBook.ProjectTerms)
+          ["CIVIL3D_PROJECT_TERMS"] = string.Join("|", projectTerms ?? Enumerable.Empty<string>()),
         },
       },
     },
@@ -73,7 +75,23 @@ internal static class ClaudeLaunch
       args.Add("stream-json");
     }
 
-    var settings = new JsonObject();
+    var settings = new JsonObject
+    {
+      // The user's own Claude Code hooks are for their coding sessions, not the palette. (Auto memory
+      // stays readable: palette sessions can't write it, since scripts are blocked from .claude folders.)
+      ["disableAllHooks"] = true,
+      // "ask" wins over "allow" in every settings file, so the user's own allow rules (e.g. for
+      // civil3d_query or a connector's tools) can't skip the palette's approval dialog: these
+      // tools always go to civil3d_approve, which applies the palette's approval settings
+      ["permissions"] = new JsonObject
+      {
+        ["ask"] = new JsonArray(
+          new[] { Tool("civil3d_execute") }
+            .Concat(launch.ApproveReads ? new[] { Tool("civil3d_query") } : Array.Empty<string>())
+            .Concat(connectors.Select(c => c.ToolPrefix))
+            .Select(t => (JsonNode)JsonValue.Create(t)!).ToArray()),
+      },
+    };
     if (connectors.Count == 0)
     {
       // Only the Civil 3D server: ignore every other configured MCP server and connector
@@ -87,11 +105,8 @@ internal static class ClaudeLaunch
     // Hide every skill except the chosen ones
     if (SkillCatalog.BuildOverrides(skills, knownSkills) is { } overrides) settings["skillOverrides"] = overrides;
     foreach (var (key, value) in launch.Settings) settings[key] = value?.DeepClone();
-    if (settings.Count > 0)
-    {
-      args.Add("--settings");
-      args.Add(settings.ToJsonString());
-    }
+    args.Add("--settings");
+    args.Add(settings.ToJsonString());
 
     if (launch.SessionId != null)
     {
@@ -135,6 +150,10 @@ internal static class ClaudeLaunch
       $"The user turned on these skills: {string.Join(", ", skills.Select(s => s.Name))}. " +
       "Load one with the Skill tool when the request matches it. You have no file or shell tools, so skip skill " +
       "steps that need them and tell the user what you skipped. ") +
+    "Record Civil 3D lessons only with civil3d_lessons; never write notes or files under a .claude folder. " +
+    "The palette has buttons only the user can use: Undo turn (reverts this message's drawing changes), Save as command " +
+    "(saves this conversation's civil3d_execute steps as a reusable command), Commands, History and Notes (claude-notes.md project notes). " +
+    "When one of them fits the request, point the user to it instead of imitating it with civil3d_execute. " +
     "Your replies appear in a narrow palette that renders Markdown (bold, italics, headings, lists, `code`, code blocks, " +
     "links and pipe tables): keep replies short, use Markdown where it helps, and keep tables to about 3 narrow columns.";
 }

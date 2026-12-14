@@ -52,6 +52,13 @@ public sealed class PluginEntry : IExtensionApplication
     CommandWatch.Start();
     PluginLog.Write($"Starting listener on port {PluginRuntime.Port}");
     PluginRuntime.StartServer();
+    if (ScriptCrashMarker.Recover(ClaudePaths.WorkDir) is { } crash)
+    {
+      // Civil 3D closed while a script ran: shown in the command line now and in the palette when it opens
+      ScriptCrashMarker.Pending = crash;
+      PluginLog.Write($"Civil 3D closed while running \"{crash.Title}\" (started {crash.Started:o}); saved to {crash.SavedTo}");
+      WriteMessage($"Claude: Civil 3D closed while running \"{crash.Title}\". The script is saved in {crash.SavedTo}.");
+    }
     PluginLog.Write("Loading palette features");
     PaletteFeatures.ForEach(f => f.OnPluginLoaded());
   }

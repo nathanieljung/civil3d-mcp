@@ -81,6 +81,26 @@ public class ClaudeStreamParserTests
   // ---- init ----
 
   [Fact]
+  public void Init_ReportsServersThatWereNotTurnedOn()
+  {
+    IReadOnlyList<string>? unexpected = null;
+    var m365 = new ConnectorInfo("claude.ai Microsoft 365", "https://microsoft365.mcp.claude.com/mcp", "connected");
+    var parser = new ClaudeStreamParser(_out, new[] { m365 }) { UnexpectedServers = n => unexpected = n };
+    parser.HandleLine(Init("""{"name":"civil3d","status":"connected"},{"name":"claude.ai Microsoft 365","status":"connected"},{"name":"onenote","status":"pending"},{"name":"bluebeam","status":"failed"}"""));
+    // A server that failed to start has no tools, so only onenote counts
+    Assert.Equal(new[] { "onenote" }, unexpected);
+  }
+
+  [Fact]
+  public void Init_ExpectedServersOnly_ReportsNothing()
+  {
+    bool called = false;
+    var parser = new ClaudeStreamParser(_out) { UnexpectedServers = _ => called = true };
+    parser.HandleLine(Init("""{"name":"civil3d","status":"connected"}"""));
+    Assert.False(called);
+  }
+
+  [Fact]
   public void Init_RecordsTheSessionId()
   {
     var parser = Parser();

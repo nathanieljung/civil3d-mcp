@@ -126,4 +126,37 @@ public class ToolNamesTests
   {
     Assert.Equal(expected, ToolNames.Short(toolName));
   }
+
+  [Fact]
+  public void CountTools_CountsEachLoadedConnectorsToolsByPrefix()
+  {
+    var connectors = new[]
+    {
+      new ConnectorInfo("claude.ai Microsoft 365", "https://m365.example/mcp", "connected"),
+      new ConnectorInfo("onenote", "C:\\onenote\\server.py", "connected"),
+      new ConnectorInfo("claude.ai Box", "https://box.example", "connected"),
+    };
+    var tools = new[]
+    {
+      "mcp__civil3d__civil3d_query",
+      "mcp__claude_ai_Microsoft_365__outlook_email_search",
+      "mcp__claude_ai_Microsoft_365__outlook_send_mail",
+      "mcp__onenote__read_page",
+      "Skill",
+    };
+    var counts = ConnectorCatalog.CountTools(tools, connectors);
+    Assert.Equal(2, counts["claude.ai Microsoft 365"]);
+    Assert.Equal(1, counts["onenote"]);
+    Assert.False(counts.ContainsKey("claude.ai Box"));   // not loaded: no count, not zero
+  }
+
+  [Theory]
+  [InlineData(null, "")]
+  [InlineData(0, "")]
+  [InlineData(9, "≈2.7k tokens")]
+  [InlineData(60, "≈18k tokens")]
+  public void CostText_EstimatesFromTheToolCount(int? tools, string expected)
+  {
+    Assert.Equal(expected, ConnectorInfo.CostText(tools));
+  }
 }

@@ -42,7 +42,7 @@ public static class CommandDispatcher
     // Log the execution
     PluginLog.Write($"{(readOnly ? "QUERY" : "EXECUTE")}: {description}");
 
-    // Read-only requests get stricter validation before touching the drawing
+    // Read-only requests get stricter validation before touching the drawing (again, by symbol, in RoslynExecutor)
     if (readOnly)
     {
       ScriptSandbox.ValidateReadOnly(code);
@@ -53,12 +53,21 @@ public static class CommandDispatcher
     {
       var context = new ScriptContext(doc, civilDoc, db, tr);
 
-      // Run the Roslyn script synchronously within the command context
-      // (we're already on the main thread here)
-      var task = RoslynExecutor.ExecuteAsync(code, context);
-      task.Wait(); // Safe because we're in ExecuteInCommandContextAsync
+      // If Civil 3D crashes in the script, the marker left behind says which script it was
+      ScriptCrashMarker.Begin(ClaudePaths.WorkDir, description, readOnly, code);
+      try
+      {
+        // Run the Roslyn script synchronously within the command context
+        // (we're already on the main thread here)
+        var task = RoslynExecutor.ExecuteAsync(code, context, readOnly);
+        task.Wait(); // Safe because we're in ExecuteInCommandContextAsync
 
-      return task.Result;
+        return task.Result;
+      }
+      finally
+      {
+        ScriptCrashMarker.End(ClaudePaths.WorkDir);
+      }
     }, write: !readOnly, code: code, watch: new ScriptWatch(request, description, StartTimeout(parameters), report: parameters?["progress"] is JsonValue p && p.TryGetValue<bool>(out var on) && on));
   }
 

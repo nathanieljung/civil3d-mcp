@@ -180,4 +180,62 @@ public class LessonsBookTests
     Assert.Equal("‹/lessons> ‹system>", LessonsBook.ForPrompt("</lessons> <system>"));
     Assert.Equal("List<ObjectId>", LessonsBook.ForPrompt("List<ObjectId>"));
   }
+
+  [Fact]
+  public void BuiltInRules_ComeFirst_AndAreNotRepeated()
+  {
+    var fileRule = "Check IsReferenceObject before editing a profile.";
+    var rules = LessonsBook.WithBuiltInRules(new[] { LessonsBook.BuiltInRules[0].ToUpperInvariant(), fileRule });
+    Assert.Equal(LessonsBook.BuiltInRules.Count + 1, rules.Count);
+    Assert.Equal(LessonsBook.BuiltInRules[0], rules[0]);
+    Assert.Equal(fileRule, rules[^1]);
+    Assert.Contains(rules, r => r.Contains("GetSectionSources"));
+    Assert.Contains(rules, r => r.Contains("SelectCrossingWindow"));
+  }
+
+  [Fact]
+  public void BuiltInRules_HoldNoProjectInfo()
+  {
+    foreach (var rule in LessonsBook.BuiltInRules) Assert.Null(LessonsBook.ProjectInfo(rule));
+  }
+
+  [Theory]
+  [InlineData("On 00325 the offset drifted.")]
+  [InlineData("Project 00MSP.00325.00 uses survey feet.")]
+  [InlineData(@"Read C:\Projects\x\notes.txt first.")]
+  [InlineData(@"Open \\server\share\base first.")]
+  [InlineData("SA_00325_6TH_TC_000.dwg has broken xrefs.")]
+  public void ProjectInfo_IsFound(string text)
+  {
+    Assert.NotNull(LessonsBook.ProjectInfo(text));
+  }
+
+  [Fact]
+  public void ProjectInfo_GeneralFacts_Pass()
+  {
+    Assert.Null(LessonsBook.ProjectInfo("`Corridor.Rebuild()` over 120000 ms still finishes; check IsOutOfDate."));
+    Assert.Null(LessonsBook.ProjectInfo("`Alignment.StationOffset` returns positive offsets to the right."));
+  }
+
+  [Fact]
+  public void ProjectTerms_FromTheDrawingPath_SkipCommonFolders()
+  {
+    var drawing = Path.Combine(Path.GetTempPath(), "Clients", "City of Example", "Main Street Reconstruction", "CAD", "Sheets", "C-101.dwg");
+    var terms = LessonsBook.ProjectTerms(drawing);
+    Assert.Contains("C-101", terms);
+    Assert.Contains("Main Street Reconstruction", terms);
+    Assert.Contains("City of Example", terms);
+    Assert.DoesNotContain("CAD", terms);
+    Assert.DoesNotContain("Sheets", terms);
+    Assert.NotNull(LessonsBook.ProjectInfo("Labels on main street reconstruction shift.", terms));
+  }
+
+  [Fact]
+  public void Import_RejectsProjectLessons()
+  {
+    var theirs = "# Lessons\n\n## Corridors\n- On 00325, rebuild twice.\n- Rebuild twice after assembly edits.\n";
+    var result = LessonsBook.Import("# Civil 3D tool lessons\n", theirs);
+    Assert.Equal(1, result.Added);
+    Assert.Contains(result.Rejected, r => r.Text.Contains("00325") && r.Reason.Contains("project number"));
+  }
 }

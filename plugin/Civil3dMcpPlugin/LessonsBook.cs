@@ -24,6 +24,94 @@ internal sealed class LessonsBook
 {
   public const string RulesHeading = "General rules";
 
+  /// <summary>
+  /// Rules that ship with the palette and go into every turn ahead of the file's own general rules:
+  /// calls that crashed or hung Civil 3D, where the script itself can't catch the failure.
+  /// </summary>
+  public static readonly IReadOnlyList<string> BuiltInRules = new[]
+  {
+    "Some Civil 3D methods that look like reads write to their object: `SampleLineGroup.GetSectionSources()` refreshes the source list and crashes Civil 3D (eNotOpenForWrite, dbobji.cpp) on a group opened ForRead; try/catch can't catch it. If a simple read crashes or times out, don't retry it ForRead: use civil3d_execute with the object opened ForWrite.",
+    "Reflection `GetValue`/`SetValue` on Civil objects (e.g. subassembly properties) crashed Civil 3D, so it's blocked in civil3d_query. Use typed properties; `GetProperties()` is fine for listing names.",
+    "Don't change section view bands through the API: RemoveAll/Add on the band items and setting Section1Id/Section2Id crashed Civil 3D with no error dialog (scripts are blocked from it), and band items taken from another view are rejected. `SectionView.Create` and setting style, layer and ranges are safe. For bands, use `Bands.ImportBandSetStyle(bandSetStyleId)` or ask the user to set them in the UI.",
+    "Test an unfamiliar API one call at a time, and ask the user to save the drawing first: some calls crash Civil 3D instead of throwing.",
+    "Don't loop over every entity in model space on a large drawing (it hung or crashed Civil 3D). Filter first: `Editor.SelectCrossingWindow`/`SelectWindow` around the area of interest, or a `SelectionFilter` on layer or type; a 100 ft window search took 8 ms.",
+    "In civil3d_query, read files with `ReadText(path)`/`ReadLines(path)` and other drawings with `OpenSideDatabase(path)` (wrap it in a using block). They read the drawing's project and xref folders; System.IO and `ReadDwgFile` are blocked in queries.",
+    "Civil 3D export methods that take a path (`Baseline.ExportTransitions`, `SaveAs`, `DxfOut`...) write files, so they're blocked in civil3d_query. Use civil3d_execute.",
+  };
+
+  // ---- Project information -------------------------------------------------------
+  // Lessons are company-wide Civil 3D API facts and get shared between users, so they never
+  // name a project, client, drawing or file. Project facts go in the project's claude-notes.md.
+
+  private static readonly (Regex Pattern, string What)[] ProjectPatterns =
+  {
+    // Toole project numbers (00MSP.00325.00) and their short form (00325)
+    (new(@"\b\d{2}[A-Z]{3}\.\d{5}(\.\d{2})?\b|\b0\d{4}\b", RegexOptions.CultureInvariant), "a project number"),
+    // C:\ or C:/, or a UNC share (\\server\)
+    (new(@"\b[A-Za-z]:[\\/]|\\\\[\w.-]+\\", RegexOptions.CultureInvariant), "a file path"),
+    (new(@"[\w.-]+\.(dwg|dwt|dst|dxf|xlsx?|csv|pdf|docx?)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), "a file name"),
+  };
+
+  /// <summary>Folder names too common to identify a project.</summary>
+  private static readonly HashSet<string> GenericFolders = new(StringComparer.OrdinalIgnoreCase)
+  {
+    "cad", "dwg", "dwgs", "drawings", "sheets", "sheet", "xref", "xrefs", "ref", "refs", "base", "bases", "plans", "plan",
+    "design", "civil", "civil3d", "c3d", "production", "working", "work", "archive", "temp", "tmp", "documents", "projects",
+    "project", "desktop", "downloads", "users", "data", "files", "models", "model", "survey", "exhibits", "external",
+    "internal", "current", "final", "draft", "drafts", "old", "new", "backup", "dc", "accdocs",
+  };
+
+  /// <summary>
+  /// Names that identify the active drawing's project: its file name and its folders up to three
+  /// levels above, minus common folder names. Passed to the MCP server (CIVIL3D_PROJECT_TERMS) so
+  /// civil3d_lessons can refuse lessons that mention them.
+  /// </summary>
+  public static List<string> ProjectTerms(string? drawing)
+  {
+    var terms = new List<string>();
+    if (string.IsNullOrWhiteSpace(drawing)) return terms;
+    try
+    {
+      void Add(string? name)
+      {
+        name = name?.Trim().TrimStart('_', '-', ' ');
+        if (string.IsNullOrEmpty(name) || name.Length < 4 || GenericFolders.Contains(name)) return;
+        if (!terms.Contains(name, StringComparer.OrdinalIgnoreCase)) terms.Add(name);
+      }
+      Add(Path.GetFileNameWithoutExtension(drawing));
+      var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+      var dir = Path.GetDirectoryName(Path.GetFullPath(drawing));
+      for (int i = 0; i < 4 && dir != null && Path.GetPathRoot(dir) != dir; i++)
+      {
+        if (dir.Equals(profile, StringComparison.OrdinalIgnoreCase)) break;
+        Add(Path.GetFileName(dir));
+        dir = Path.GetDirectoryName(dir);
+      }
+    }
+    catch
+    {
+      // Not a usable path: the patterns still apply
+    }
+    return terms;
+  }
+
+  /// <summary>What project information <paramref name="text"/> contains ("a project number", "\"Main St\""), or null.</summary>
+  public static string? ProjectInfo(string text, IEnumerable<string>? terms = null)
+  {
+    foreach (var term in terms ?? Enumerable.Empty<string>())
+      if (term.Length >= 4 && text.Contains(term, StringComparison.OrdinalIgnoreCase)) return $"\"{term}\" (from the drawing's name or folders)";
+    foreach (var (pattern, what) in ProjectPatterns)
+      if (pattern.IsMatch(text)) return what;
+    return null;
+  }
+
+  /// <summary><see cref="BuiltInRules"/>, then the file's rules that don't repeat one of them.</summary>
+  public static List<string> WithBuiltInRules(IEnumerable<string> fileRules)
+  {
+    var seen = new HashSet<string>(BuiltInRules.Select(Key));
+    return BuiltInRules.Concat(fileRules.Where(r => seen.Add(Key(r)))).ToList();
+  }
+
   public List<string> Rules { get; } = new();
   public List<Lesson> Lessons { get; } = new();
 
@@ -71,6 +159,7 @@ internal sealed class LessonsBook
       var text = Clean(raw);
       if (text.Length == 0) return;
       if (Suspicion(text) is { } reason) { rejected.Add((text, reason)); return; }
+      if (ProjectInfo(text) is { } info) { rejected.Add((text, $"names {info}: lessons hold only general Civil 3D facts")); return; }
       if (Suspicion(topic) is { } topicReason) { rejected.Add((text, "topic " + topicReason)); return; }
       if (!known.Add(Key(text))) { duplicates++; return; }
       AddToSection(lines, heading, text, atTop: false);

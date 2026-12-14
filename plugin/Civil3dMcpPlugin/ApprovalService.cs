@@ -34,6 +34,7 @@ internal static class ApprovalService
       "civil3d_execute" => "Claude wants to modify the drawing",
       "civil3d_query" => "Claude wants to read the drawing",
       "civil3d_lessons_rewrite" => "Claude wants to rewrite the lessons file (the old one is kept as a backup)",
+      "civil3d_lessons_propose_rule" => "Claude wants to add a general rule to the lessons (sent with every message from now on)",
       _ => $"Claude wants to use {shortName}",
     };
 
@@ -55,7 +56,13 @@ internal static class ApprovalService
         $"\r\nDescription: {(string.IsNullOrWhiteSpace(description) ? "(none given)" : description)}";
 
       // The new lessons file reads better as Markdown than as one long JSON string
-      string? markdown = shortName == "civil3d_lessons_rewrite" ? input?["content"]?.ToString() : null;
+      string? markdown = shortName switch
+      {
+        "civil3d_lessons_rewrite" => input?["content"]?.ToString(),
+        "civil3d_lessons_propose_rule" => "- " + input?["rule"]?.ToString() +
+          (input?["why"]?.ToString() is { Length: > 0 } why ? "\r\n\r\nWhy: " + why : ""),
+        _ => null,
+      };
       string body = code ?? markdown ?? input?.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) ?? "(no input)";
 
       var (result, scope) = UiThread.Invoke(() =>

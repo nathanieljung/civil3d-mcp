@@ -33,7 +33,19 @@ export interface CommandOptions {
 }
 
 /** Why a command gave up, so the tools can tell Claude what it means. */
-export type TimeoutKind = "no-answer" | "silent" | "still-running";
+export type TimeoutKind = "no-answer" | "silent" | "still-running" | "unresponsive";
+
+/**
+ * When a script last timed out (this server process lives for one palette turn or one Claude
+ * session). Until Civil 3D answers a health check, further scripts aren't sent: they would only
+ * queue behind whatever is blocking it (an error dialog, a frozen command).
+ */
+let unresponsiveSince: number | undefined;
+
+/** For tests: set or clear (undefined) the time of an earlier timeout. */
+export function setUnresponsiveSince(time: number | undefined): void {
+  unresponsiveSince = time;
+}
 
 export class CommandTimeoutError extends Error {
   constructor(message: string, readonly kind: TimeoutKind) {
@@ -270,16 +282,37 @@ export class ApplicationClientConnection {
    * waiting for Civil 3D's command line or running, gives up a script that can't start, and
    * the server waits as long as a running script keeps reporting.
    */
-  public runScript(
+  public async runScript(
     params: { code: string; readOnly: boolean; description?: string },
     onProgress?: (progress: ScriptProgress) => void
   ): Promise<any> {
-    return this.sendCommand(
-      "executeCode",
-      { ...params, progress: true, startTimeoutMs: START_TIMEOUT_MS },
-      // Before the first report (an older plugin never sends one): its start limit plus a margin
-      Math.max(COMMAND_TIMEOUT_MS, START_TIMEOUT_MS + 30000),
-      { onProgress }
-    );
+    if (unresponsiveSince !== undefined) {
+      const since = unresponsiveSince;
+      try {
+        // How long the health check may take (read per call so tests can shorten it)
+        await this.sendCommand("getCivil3DHealth", {}, parseInt(process.env.CIVIL3D_HEALTH_TIMEOUT ?? "10000", 10));
+        unresponsiveSince = undefined;
+        log.info("Civil 3D responds again");
+      } catch {
+        throw new CommandTimeoutError(
+          `Civil 3D still isn't responding (a script timed out ${formatDuration(Date.now() - since)} ago), so this script ` +
+            `was not sent. Don't retry yet: ask the user to check Civil 3D for an error dialog, a running command or a ` +
+            `prompt, close it, and then tell you to continue.`,
+          "unresponsive"
+        );
+      }
+    }
+    try {
+      return await this.sendCommand(
+        "executeCode",
+        { ...params, progress: true, startTimeoutMs: START_TIMEOUT_MS },
+        // Before the first report (an older plugin never sends one): its start limit plus a margin
+        Math.max(COMMAND_TIMEOUT_MS, START_TIMEOUT_MS + 30000),
+        { onProgress }
+      );
+    } catch (error) {
+      if (error instanceof CommandTimeoutError) unresponsiveSince ??= Date.now();
+      throw error;
+    }
   }
 }

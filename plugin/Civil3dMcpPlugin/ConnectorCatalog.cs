@@ -19,12 +19,27 @@ internal sealed record ConnectorInfo(string Name, string Target, string Status)
   public bool IsConnected => Status == "connected";
   public bool NeedsAuth => Status == "needs-auth";
   public string DisplayName => IsClaudeAi ? Name[ClaudeAiPrefix.Length..] : Name;
+
+  /// <summary>Claude Code's prefix for this server's tools, which also names the whole server in permission rules ("mcp__claude_ai_Microsoft_365").</summary>
+  public string ToolPrefix => "mcp__" + Regex.Replace(Name, "[^A-Za-z0-9_-]", "_");
+
+  /// <summary>Rough size of one tool's name, description and schema in the model's context.</summary>
+  public const int TokensPerTool = 300;
+
+  /// <summary>"≈18k tokens" for a connector with 60 tools, or "" when its tools haven't been counted yet.</summary>
+  public static string CostText(int? toolCount) =>
+    toolCount is > 0 and var n ? "≈" + FormatTokens(n * TokensPerTool) + " tokens" : "";
+
+  private static string FormatTokens(int tokens) => tokens >= 1000 ? $"{tokens / 1000.0:0.#}k" : tokens.ToString();
 }
 
 /// <summary>
 /// The connectors the palette can turn on for Claude, and which ones the user has
 /// turned on. The list comes from `claude mcp list` (slow: it health-checks every
 /// server), so it is cached in a settings file and refreshed on request.
+/// Which connectors are on is NOT saved: every connector's tool list is loaded into the context
+/// of each conversation (Microsoft 365 alone is tens of thousands of tokens), so each Civil 3D
+/// session starts with all of them off. The tool counts are saved, to show each one's cost.
 /// </summary>
 internal static class ConnectorCatalog
 {
@@ -32,7 +47,8 @@ internal static class ConnectorCatalog
 
   private static readonly object Gate = new();
   private static List<ConnectorInfo> _known = new();
-  private static HashSet<string> _enabled = new(StringComparer.Ordinal);
+  private static readonly HashSet<string> _enabled = new(StringComparer.Ordinal);
+  private static Dictionary<string, int> _toolCounts = new(StringComparer.Ordinal);
   private static bool _loaded;
   private static Task? _refresh;
 
@@ -65,18 +81,56 @@ internal static class ConnectorCatalog
     lock (Gate)
     {
       if (enabled) _enabled.Add(name); else _enabled.Remove(name);
-      Save();
     }
   }
 
   public static void DisableAll()
   {
     EnsureLoaded();
+    lock (Gate) _enabled.Clear();
+  }
+
+  /// <summary>How many tools the connector had the last time it was loaded; null if it never has been.</summary>
+  public static int? ToolCount(string name)
+  {
+    EnsureLoaded();
+    lock (Gate) return _toolCounts.TryGetValue(name, out var n) ? n : null;
+  }
+
+  /// <summary>
+  /// Learn each connector's tool count from the tool names in a session's init event
+  /// (mcp__server__tool). Only connectors that were loaded can be counted.
+  /// </summary>
+  public static void RecordToolCounts(IEnumerable<string> toolNames, IEnumerable<ConnectorInfo> loaded)
+  {
+    var counts = CountTools(toolNames, loaded);
+    if (counts.Count == 0) return;
+    EnsureLoaded();
+    var changed = false;
     lock (Gate)
     {
-      _enabled.Clear();
-      Save();
+      foreach (var (name, n) in counts)
+      {
+        if (_toolCounts.TryGetValue(name, out var old) && old == n) continue;
+        _toolCounts[name] = n;
+        changed = true;
+      }
+      if (changed) Save();
     }
+    if (changed) Changed?.Invoke();
+  }
+
+  internal static Dictionary<string, int> CountTools(IEnumerable<string> toolNames, IEnumerable<ConnectorInfo> loaded)
+  {
+    var names = toolNames.ToList();
+    var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+    foreach (var c in loaded)
+    {
+      var prefix = c.ToolPrefix + "__";
+      var n = names.Count(t => t.StartsWith(prefix, StringComparison.Ordinal));
+      if (n > 0) counts[c.Name] = n;
+    }
+    return counts;
   }
 
   /// <summary>Re-read the connector list from Claude Code in the background.</summary>
@@ -201,9 +255,11 @@ internal static class ConnectorCatalog
         if (!File.Exists(SettingsPath)) return;
         if (JsonNode.Parse(File.ReadAllText(SettingsPath)) is not JsonObject root) return;
 
-        _enabled = new HashSet<string>(
-          (root["enabledConnectors"] as JsonArray ?? new JsonArray()).Select(n => n?.ToString()).OfType<string>(),
-          StringComparer.Ordinal);
+        // (An "enabledConnectors" list from an older version is ignored: connectors start off)
+        _toolCounts = (root["toolCounts"] as JsonObject)?
+          .Where(kv => kv.Value is JsonValue v && v.TryGetValue<int>(out var n) && n > 0)
+          .ToDictionary(kv => kv.Key, kv => kv.Value!.GetValue<int>(), StringComparer.Ordinal)
+          ?? new Dictionary<string, int>(StringComparer.Ordinal);
         _known = (root["knownConnectors"] as JsonArray ?? new JsonArray())
           .OfType<JsonObject>()
           .Select(o => new ConnectorInfo(o["name"]?.ToString() ?? "", o["target"]?.ToString() ?? "", o["status"]?.ToString() ?? ""))
@@ -223,7 +279,8 @@ internal static class ConnectorCatalog
     {
       var root = new JsonObject
       {
-        ["enabledConnectors"] = new JsonArray(_enabled.OrderBy(n => n).Select(n => (JsonNode)JsonValue.Create(n)!).ToArray()),
+        ["toolCounts"] = new JsonObject(_toolCounts.OrderBy(kv => kv.Key)
+          .Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)JsonValue.Create(kv.Value)))),
         ["knownConnectors"] = new JsonArray(_known.Select(c => (JsonNode)new JsonObject
         {
           ["name"] = c.Name,

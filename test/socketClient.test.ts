@@ -1,6 +1,6 @@
 import { test, describe, before, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { ApplicationClientConnection, CommandTimeoutError, ScriptProgress } from "../src/utils/SocketClient.js";
+import { ApplicationClientConnection, CommandTimeoutError, ScriptProgress, setUnresponsiveSince } from "../src/utils/SocketClient.js";
 import { FakePlugin, RpcRequest } from "./helpers/fakePlugin.js";
 
 /** One line of the plugin's newline-delimited replies. */
@@ -107,6 +107,32 @@ describe("ApplicationClientConnection.sendCommand", () => {
       connect().sendCommand("executeCode", {}, 1000, { heartbeatTimeoutMs: 1000, runTimeoutMs: 150 }),
       (e: any) => e instanceof CommandTimeoutError && e.kind === "still-running" && /Don't run it again/.test(e.message)
     );
+  });
+
+  test("after a timeout, runScript sends nothing while Civil 3D doesn't answer a health check", async () => {
+    process.env.CIVIL3D_HEALTH_TIMEOUT = "150";
+    setUnresponsiveSince(Date.now() - 60000);
+    plugin.respond = () => null;
+    const before = plugin.requests.length;
+    await assert.rejects(
+      connect().runScript({ code: "return 1;", readOnly: true }),
+      (e: any) => e instanceof CommandTimeoutError && e.kind === "unresponsive" && /was not sent/.test(e.message) && /1 min ago/.test(e.message)
+    );
+    assert.deepEqual(plugin.requests.slice(before).map((r) => r.method), ["getCivil3DHealth"]);
+    setUnresponsiveSince(undefined);
+  });
+
+  test("after a timeout, runScript continues once Civil 3D answers again", async () => {
+    setUnresponsiveSince(Date.now());
+    plugin.respond = (req) => line({ jsonrpc: "2.0", id: req.id, result: req.method === "getCivil3DHealth" ? { connected: true } : 7 });
+    const before = plugin.requests.length;
+    assert.equal(await connect().runScript({ code: "return 7;", readOnly: true }), 7);
+    assert.deepEqual(plugin.requests.slice(before).map((r) => r.method), ["getCivil3DHealth", "executeCode"]);
+    // Cleared: the next script goes straight through
+    client?.disconnect();
+    const next = plugin.requests.length;
+    await connect().runScript({ code: "return 7;", readOnly: true });
+    assert.deepEqual(plugin.requests.slice(next).map((r) => r.method), ["executeCode"]);
   });
 
   test("runScript asks for progress and the start limit", async () => {

@@ -140,6 +140,15 @@ internal static partial class ClaudeSession
     {
       EventReceived = evt => PaletteFeatures.ForEach(f => f.OnEvent(evt)),
       SkillsSeen = SkillCatalog.UpdateFromInit,
+      UnexpectedServers = names =>
+      {
+        // Their tools could run under the user's own allow rules: end the turn before any tool call
+        ClaudePalette.Post(c => c.AppendError(
+          $"Stopped: {string.Join(", ", names)} loaded although it's turned off in the Connectors menu. " +
+          "Click Refresh in the Connectors menu, then send your message again."));
+        PluginLog.Write($"unexpected MCP servers in palette session: {string.Join(", ", names)}");
+        Stop();
+      },
       FooterNotes = evt =>
       {
         var notes = new List<string?>();
@@ -233,7 +242,7 @@ internal static partial class ClaudeSession
 
     var workDir = ClaudePaths.WorkDir;
     var configPath = Path.Combine(workDir, "mcp-config.json");
-    var config = ClaudeLaunch.BuildMcpConfig(node, server, PluginRuntime.Port);
+    var config = ClaudeLaunch.BuildMcpConfig(node, server, PluginRuntime.Port, LessonsBook.ProjectTerms(launch.Drawing));
     File.WriteAllText(configPath, config.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
 
     var utf8 = new UTF8Encoding(false);

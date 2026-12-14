@@ -27,7 +27,7 @@ describe("registerTools", () => {
     const server = new FakeMcpServer();
     await registerTools(server as any);
     assert.deepEqual([...server.tools.keys()].sort(), [
-      "civil3d_execute", "civil3d_lessons", "civil3d_lessons_rewrite", "civil3d_query", "civil3d_skills",
+      "civil3d_execute", "civil3d_lessons", "civil3d_lessons_propose_rule", "civil3d_lessons_rewrite", "civil3d_query", "civil3d_skills",
     ]);
   });
 

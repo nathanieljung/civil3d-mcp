@@ -18,6 +18,12 @@ internal sealed record SkillInfo(string Name, string Source, string? Description
   public string BareName => Name.Contains(':') ? Name[(Name.LastIndexOf(':') + 1)..] : Name;
 
   public string DisplayName => BareName;
+
+  /// <summary>
+  /// May only partly work in the palette, which gives Claude no file or shell tools: the skill
+  /// comes with scripts or other files, or it's a built-in Claude Code skill (mostly coding tasks).
+  /// </summary>
+  public bool IsLimited => HasExtraFiles || Source == BuiltIn;
 }
 
 /// <summary>

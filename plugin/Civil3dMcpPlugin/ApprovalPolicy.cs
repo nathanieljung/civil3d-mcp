@@ -156,6 +156,9 @@ internal static class ApprovalPolicy
     // A loop whose body opens objects for write: changes many objects at once
     (Rx(@"\b(foreach|for)\s*\([^)]*\)\s*\{[^{}]*OpenMode\s*\.\s*ForWrite", RegexOptions.Singleline), "changes many objects in a loop"),
     (Rx(@"\bSelectAll\s*\("), "changes every object a selection finds"),
+    // Section view band edits crashed Civil 3D and are blocked outright (ScriptGuard). Profile view
+    // band edits have worked, but it's the same kind of API, so they ask
+    (Rx(@"\bSet(Top|Bottom)BandItems\s*\(|\bProfile[12]Id\s*=(?!=)|\bGet(Top|Bottom)BandItems\s*\([\s\S]*\.\s*(RemoveAll|RemoveAt|Add)\s*\("), "edits profile view bands, an API that has crashed Civil 3D on section views"),
   };
 
   private static Regex Rx(string pattern, RegexOptions extra = RegexOptions.None) =>

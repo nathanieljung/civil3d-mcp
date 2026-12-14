@@ -29,4 +29,67 @@ public class ScriptContext
     Transaction = transaction;
     Editor = document.Editor;
   }
+
+  // ---- File reads (the only way a civil3d_query reads files; see ScriptFileAccess) ----
+
+  private List<string>? _readRoots;
+
+  /// <summary>The folders ReadText, ReadLines and OpenSideDatabase may read.</summary>
+  public IReadOnlyList<string> ReadableFolders => _readRoots ??= ScriptFileAccess.AllowedRoots(
+    Document.Name, XrefPaths(), ScriptFileAccess.ConfiguredFolders(ClaudePaths.WorkDir), ClaudePaths.WorkDir);
+
+  /// <summary>A text file's contents, from the drawing's project folders.</summary>
+  public string ReadText(string path) => File.ReadAllText(Allowed(path));
+
+  /// <summary>A text file's lines, from the drawing's project folders.</summary>
+  public string[] ReadLines(string path) => File.ReadAllLines(Allowed(path));
+
+  /// <summary>
+  /// Another drawing, opened read-only in memory (not on screen), from the drawing's project
+  /// folders or an xref's folder. Dispose it when done: <c>using (var side = OpenSideDatabase(path)) { ... }</c>
+  /// </summary>
+  public Database OpenSideDatabase(string path)
+  {
+    var full = Allowed(path);
+    var db = new Database(false, true);
+    try
+    {
+      db.ReadDwgFile(full, FileOpenMode.OpenForReadAndAllShare, true, null);
+      return db;
+    }
+    catch
+    {
+      db.Dispose();
+      throw;
+    }
+  }
+
+  private string Allowed(string path)
+  {
+    // Relative paths are relative to the drawing's folder
+    if (!string.IsNullOrEmpty(path) && !Path.IsPathRooted(path) && Path.GetDirectoryName(Document.Name) is { Length: > 0 } dir)
+      path = Path.Combine(dir, path);
+    var problem = ScriptFileAccess.Check(path, ReadableFolders);
+    if (problem != null) throw new JsonRpcDispatchException("CIVIL3D.READ_BLOCKED", problem);
+    return Path.GetFullPath(path);
+  }
+
+  private List<string> XrefPaths()
+  {
+    var paths = new List<string>();
+    try
+    {
+      var bt = (BlockTable)Transaction.GetObject(Database.BlockTableId, OpenMode.ForRead);
+      foreach (ObjectId id in bt)
+      {
+        if (Transaction.GetObject(id, OpenMode.ForRead) is BlockTableRecord btr && btr.IsFromExternalReference && !string.IsNullOrEmpty(btr.PathName))
+          paths.Add(btr.PathName);
+      }
+    }
+    catch
+    {
+      // No xref folders then; the drawing's own folders still work
+    }
+    return paths;
+  }
 }

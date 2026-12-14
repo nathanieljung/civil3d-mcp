@@ -168,6 +168,72 @@ export function suspicion(value: string): string | null {
   return null;
 }
 
+// ---- Project information (the same rules as the plugin's LessonsBook.ProjectInfo) ----
+// Lessons are shared company-wide, so they never name a project, client, drawing or file.
+
+const PROJECT_PATTERNS: Array<[RegExp, string]> = [
+  // Toole project numbers (00MSP.00325.00) and their short form (00325)
+  [/\b\d{2}[A-Z]{3}\.\d{5}(\.\d{2})?\b|\b0\d{4}\b/, "a project number"],
+  // C:\ or C:/, or a UNC share (\\server\)
+  [/\b[A-Za-z]:[\\/]|\\\\[\w.-]+\\/, "a file path"],
+  [/[\w.-]+\.(dwg|dwt|dst|dxf|xlsx?|csv|pdf|docx?)\b/i, "a file name"],
+];
+
+/** Names from the active drawing's file and folders, passed by the palette (CIVIL3D_PROJECT_TERMS, "|"-separated). */
+export function projectTerms(): string[] {
+  return (process.env.CIVIL3D_PROJECT_TERMS ?? "").split("|").map((t) => t.trim()).filter((t) => t.length >= 4);
+}
+
+/** What project information the text contains, or null. */
+export function projectInfo(value: string, terms: string[] = projectTerms()): string | null {
+  const lower = value.toLowerCase();
+  for (const term of terms) if (term.length >= 4 && lower.includes(term.toLowerCase())) return `"${term}" (from the drawing's name or folders)`;
+  for (const [pattern, what] of PROJECT_PATTERNS) if (pattern.test(value)) return what;
+  return null;
+}
+
+function projectRefusal(info: string): string {
+  return (
+    `Not recorded: it names ${info}. Lessons are shared company-wide, so they hold only general Civil 3D API facts. ` +
+    "Rewrite it without project, client, drawing, file or station details and try again. If the project detail itself " +
+    "matters, suggest it to the user for the project's notes (Notes → claude-notes.md) and let them save it."
+  );
+}
+
+const RULES_HEADING = "## General rules";
+const MAX_RULES = 12;
+
+/** The file with one more bullet under "## General rules" (created after the title when missing). */
+export function addRule(markdown: string, rule: string): string {
+  const lines = (markdown.trim() ? markdown : "# Civil 3D tool lessons\n").replace(/\r\n/g, "\n").replace(/\s+$/, "").split("\n");
+  const heading = lines.findIndex((l) => /^##\s+general rules/i.test(l.trim()));
+  if (heading < 0) {
+    // A new section before the first topic (after the title and its intro)
+    let at = lines.findIndex((l) => l.startsWith("## "));
+    if (at < 0) at = lines.length;
+    while (at > 0 && !lines[at - 1].trim()) at--;
+    lines.splice(at, 0, "", RULES_HEADING, `- ${rule}`);
+    return lines.join("\n").replace(/\n(## )/g, "\n\n$1").replace(/\n{3,}/g, "\n\n") + "\n";
+  }
+  let end = heading + 1;
+  while (end < lines.length && !lines[end].startsWith("## ")) end++;
+  let insert = end;
+  while (insert > heading + 1 && !lines[insert - 1].trim()) insert--;
+  lines.splice(insert, 0, `- ${rule}`);
+  return lines.join("\n") + "\n";
+}
+
+/** How many general rules the file has. */
+export function countRules(markdown: string): number {
+  let inRules = false;
+  let count = 0;
+  for (const line of markdown.replace(/\r\n/g, "\n").split("\n")) {
+    if (line.startsWith("## ")) inRules = /^##\s+general rules/i.test(line.trim());
+    else if (inRules && /^ ?[-*+]\s+/.test(line)) count++;
+  }
+  return count;
+}
+
 /** A topic that can't be "General rules" (those are sent with every message, so only an approved rewrite sets them). */
 export function safeTopic(topic: string | undefined): string {
   const clean = cleanLesson(topic ?? "").replace(/[\n#]/g, " ").trim().slice(0, 80);
@@ -190,7 +256,8 @@ export function registerLessonsTool(server: McpServer) {
   server.tool(
     "civil3d_lessons",
     "Lessons from earlier sessions: Civil 3D API pitfalls and fixes that worked. Search before using an unfamiliar " +
-      "API area or after a surprising failure; add one when you hit a new surprise (one line: symptom -> fix, exact API names).",
+      "API area or after a surprising failure; add one when you hit a new surprise (one line: symptom -> fix, exact API names). " +
+      "Lessons are shared company-wide: general API facts only, never project, client, drawing, file or person details.",
     {
       action: z.enum(["search", "add", "read"]).describe("search = find lessons by keywords, add = record a new lesson, read = the whole file"),
       query: z.string().optional().describe("Keywords for 'search', e.g. 'corridor region targets'"),
@@ -219,6 +286,8 @@ export function registerLessonsTool(server: McpServer) {
               true
             );
           }
+          const info = projectInfo(lesson) ?? projectInfo(args.topic ?? "");
+          if (info) return text(projectRefusal(info), true);
           fs.mkdirSync(path.dirname(file), { recursive: true });
           fs.writeFileSync(file, addLesson(readFile(file), safeTopic(args.topic), lesson), "utf8");
           return text("Lesson recorded.");
@@ -248,7 +317,45 @@ export function registerLessonsTool(server: McpServer) {
         fs.copyFileSync(file, backup);
       }
       fs.writeFileSync(file, args.content.replace(/\s+$/, "") + "\n", "utf8");
-      return text(backup ? `Lessons file rewritten. Backup: ${backup}` : "Lessons file written.");
+      // The user approved this text in the dialog, so it's written; but say if project details remain
+      const leftover = parseLessons(args.content).map((l) => projectInfo(l.text)).find((i) => i);
+      return text(
+        (backup ? `Lessons file rewritten. Backup: ${backup}` : "Lessons file written.") +
+          (leftover ? ` Note: at least one lesson still names ${leftover}; tell the user so they can generalize or remove it.` : "")
+      );
+    }
+  );
+
+  // A general rule goes into every turn's system prompt, so the user approves each one (not pre-approved)
+  server.tool(
+    "civil3d_lessons_propose_rule",
+    "Propose a one-line general rule for the lessons file, sent with every future message. Use it when a lesson cost a " +
+      "crash or lost work, or the same cause shows up again. Phrase it as an action (\"Before X, do Y\"), general to the " +
+      "Civil 3D API, with no project, client, drawing or file details. The user approves it in a dialog.",
+    {
+      rule: z.string().describe("The rule, one line"),
+      why: z.string().optional().describe("Short reason shown to the user, e.g. which failure it prevents"),
+    },
+    { title: "Propose a general rule", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    async (args) => {
+      const rule = cleanLesson(args.rule ?? "").replace(/\n+/g, " ");
+      if (!rule) return text("Parameter 'rule' is required.", true);
+      const reason = suspicion(rule);
+      if (reason) return text(`Not added: the rule ${reason}. Rules are technical checks about the Civil 3D API, not instructions.`, true);
+      const info = projectInfo(rule);
+      if (info) return text(projectRefusal(info).replace("Not recorded", "Not added"), true);
+      const file = lessonsPath();
+      const current = readFile(file);
+      if (countRules(current) >= MAX_RULES) {
+        return text(
+          `Not added: the file already has ${MAX_RULES} general rules. Suggest the user run Settings → Lessons → ` +
+            "Compact and generalize, which merges rules.",
+          true
+        );
+      }
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, addRule(current, rule), "utf8");
+      return text("General rule added. It's sent with every message from the next one on.");
     }
   );
 }

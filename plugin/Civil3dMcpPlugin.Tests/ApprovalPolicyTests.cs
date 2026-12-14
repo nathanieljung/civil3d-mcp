@@ -148,4 +148,19 @@ public class ApprovalPolicyTests : IDisposable
   [InlineData(null, null)]
   public void RiskOf_FindsRiskyScripts(string? code, string? risk) =>
     Assert.Equal(risk, ApprovalPolicy.RiskOf(code));
+
+  [Theory]
+  [InlineData("var items = sv.Bands.GetBottomBandItems(); items.RemoveAll(); items.Add(BandType.SectionData, \"x\");")]
+  [InlineData("item.Profile1Id = pid;")]
+  [InlineData("pv.Bands.SetBottomBandItems(items);")]
+  public void BandEdits_AreRisky(string code)
+  {
+    Assert.Contains("bands", ApprovalPolicy.RiskOf(code));
+  }
+
+  [Fact]
+  public void BandReads_AreNotRisky()
+  {
+    Assert.Null(ApprovalPolicy.RiskOf("var items = sv.Bands.GetBottomBandItems(); return items.Count; if (item.Section1Id == sid) {}"));
+  }
 }
