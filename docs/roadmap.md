@@ -12,6 +12,7 @@ Status: **idea** (not scoped) · **scoped** (doc written, nothing built) · **in
 | Project / client memory | idea | Decide where it is stored (per-project notes vs. a shared location); keep it separate from the company-wide lessons file | none yet |
 | Claude Code plugins | idea | Decide how palette sessions use Claude Code plugins (their skills, agents and MCP servers), and whether to package the Civil 3D skills and lessons as a plugin the company can install. Today palette sessions run with hooks off and only the skills and connectors chosen in the palette | none yet |
 | Native file read and write | idea | Give palette sessions file tools (read, write, edit) that don't go through Civil 3D scripts. Today palette sessions have no built-in tools, and queries read files only through the `ReadText`/`ReadLines` helpers limited to the drawing's project folders. Decide the folders allowed, an approval step for writes, and how it fits the script guard | none yet |
+| Slash commands | idea | Let the user type `/` in the palette's message box for a command list, like Claude Code in the CLI and desktop app. Decide which commands to offer (for example the palette's saved commands, skills, clearing the conversation, switching model, turning plan first on or off) and how they relate to the existing Commands, Skills and Settings buttons | none yet |
 | Connector tool-search test | idea | In the palette, compare the context figure for Microsoft 365 with tool search on and off | none yet |
 
 ## Done recently
