@@ -179,6 +179,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
 
     _input = new PromptBox { Dock = DockStyle.Fill };
     _input.Submitted += () => Submit(newConversation: false);
+    _input.TextChanged += (_, _) => InputTextChanged?.Invoke();
 
     // One line of the input row: as tall as a standard bordered text box (the box itself is multiline)
     int rowHeight = Font.Height + 8;
@@ -369,6 +370,34 @@ internal sealed partial class ClaudePaletteControl : UserControl
 
   public void FocusInput() => _input.Focus();
 
+  /// <summary>The text in the input box changed (typing, or set from code).</summary>
+  public event Action? InputTextChanged;
+
+  /// <summary>Gets first pick of Up, Down, Tab, Enter and Esc in the input box (see <see cref="PromptBox.KeyIntercept"/>).</summary>
+  [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+  public Func<System.Windows.Forms.Keys, bool>? InputKeyHandler
+  {
+    get => _input.KeyIntercept;
+    set => _input.KeyIntercept = value;
+  }
+
+  /// <summary>
+  /// Sees the text before it is sent. Return true when it was handled (such as a slash command); the
+  /// handler then decides whether the box is cleared.
+  /// </summary>
+  [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+  public Func<string, bool>? BeforeSubmit { get; set; }
+
+  /// <summary>Add a panel directly above the input row (below the accessories); it takes space only while visible.</summary>
+  public void AddInputPanel(Control panel)
+  {
+    Controls.Add(panel);
+    Controls.SetChildIndex(_bottom, Controls.Count - 1);   // the input row stays outermost
+  }
+
+  /// <summary>Send a Claude Code slash command as it is (it answers without a model turn).</summary>
+  public void SendCommand(string text) => ClaudeSession.Start(text, newConversation: false, displayText: text, passThrough: true);
+
   /// <summary>Send a prompt as if typed (ignored while Claude is busy, with a message).</summary>
   public void Send(string prompt, string? displayText = null) => ClaudeSession.Start(prompt, newConversation: false, displayText);
 
@@ -391,6 +420,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
   {
     var text = _input.Text.Trim();
     if (text.Length == 0) return;
+    if (!newConversation && BeforeSubmit?.Invoke(text) == true) return;
     _input.Clear();
     ClaudeSession.Start(text, newConversation);
   }
@@ -477,7 +507,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
     var known = SkillCatalog.Known;
     if (known.Count == 0)
     {
-      items.Add(Note("No skills found in ~/.claude/skills.\nBuilt-in skills appear after your first message."));
+      items.Add(Note("No skills found in %USERPROFILE%\\.claude\\skills.\nBuilt-in skills appear after your first message."));
     }
 
     AddSkillGroup(items, "Your skills", known.Where(s => s.Source == SkillInfo.User));
@@ -682,6 +712,13 @@ internal sealed partial class ClaudePaletteControl : UserControl
   public void AppendUser(string text) => _conversation.BeginTurn(text);
   public void AppendAssistant(string text) => _conversation.AppendAssistant(text);
   public void AppendInfo(string text) => _conversation.AppendInfo(text);
+
+  /// <summary>Empty the on-screen log (not while Claude is working).</summary>
+  public void ClearLog()
+  {
+    if (IsBusy) return;
+    _conversation.Clear();
+  }
   public void AppendError(string text) => _conversation.AppendError(text);
 
   /// <summary>A tool call, filed under its work line ("Read the drawing", "Used Microsoft 365"…).</summary>

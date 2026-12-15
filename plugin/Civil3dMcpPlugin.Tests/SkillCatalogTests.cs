@@ -52,4 +52,49 @@ public class SkillCatalogTests
   {
     Assert.Equal(expected, SkillCatalog.ParseDescription(text));
   }
+
+  private static string TempDir() => Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "skilltest-" + Guid.NewGuid().ToString("N"))).FullName;
+
+  private static string MakeDefault(string root, string name)
+  {
+    var dir = Directory.CreateDirectory(Path.Combine(root, name)).FullName;
+    File.WriteAllText(Path.Combine(dir, "SKILL.md"), "---" + Environment.NewLine + "name: " + name + Environment.NewLine + "description: test" + Environment.NewLine + "---" + Environment.NewLine + "body");
+    return dir;
+  }
+
+  [Fact]
+  public void InstallDefaults_CopiesOnce_AndOffersTheNameOnce()
+  {
+    var src = TempDir(); var dest = TempDir();
+    MakeDefault(src, "civil3d-handoff");
+    var seeded = new HashSet<string>();
+
+    Assert.Equal(new[] { "civil3d-handoff" }, SkillCatalog.InstallDefaults(src, dest, seeded));
+    Assert.True(File.Exists(Path.Combine(dest, "civil3d-handoff", "SKILL.md")));
+
+    // The user deletes it: it must not come back
+    Directory.Delete(Path.Combine(dest, "civil3d-handoff"), true);
+    Assert.Empty(SkillCatalog.InstallDefaults(src, dest, seeded));
+    Assert.False(Directory.Exists(Path.Combine(dest, "civil3d-handoff")));
+  }
+
+  [Fact]
+  public void InstallDefaults_KeepsAnExistingFolder()
+  {
+    var src = TempDir(); var dest = TempDir();
+    MakeDefault(src, "civil3d-handoff");
+    var mine = Directory.CreateDirectory(Path.Combine(dest, "civil3d-handoff")).FullName;
+    File.WriteAllText(Path.Combine(mine, "SKILL.md"), "mine");
+
+    SkillCatalog.InstallDefaults(src, dest, new HashSet<string>());
+    Assert.Equal("mine", File.ReadAllText(Path.Combine(mine, "SKILL.md")));
+  }
+
+  [Fact]
+  public void InstallDefaults_SkipsFoldersWithoutSkillFile()
+  {
+    var src = TempDir(); var dest = TempDir();
+    Directory.CreateDirectory(Path.Combine(src, "empty"));
+    Assert.Empty(SkillCatalog.InstallDefaults(src, dest, new HashSet<string>()));
+  }
 }

@@ -49,6 +49,11 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="$(RoslynVersion)" />
   </ItemGroup>
 
+  <!-- Skills the palette installs into %USERPROFILE%\.claude\skills and turns on the first time it runs -->
+  <ItemGroup>
+    <Content Include="DefaultSkills\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- Civil 3D / AutoCAD references -->
   <ItemGroup>
     <Reference Include="accoremgd">

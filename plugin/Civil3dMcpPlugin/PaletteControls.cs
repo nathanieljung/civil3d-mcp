@@ -63,6 +63,16 @@ internal sealed class PromptBox : TextBox
   /// <summary>Enter was pressed (without Shift).</summary>
   public event Action? Submitted;
 
+  /// <summary>
+  /// Asked first about Up, Down, Tab, Enter and Esc (no Shift or Ctrl); return true to take the key
+  /// (the slash command list uses this while it is open).
+  /// </summary>
+  [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+  public Func<Keys, bool>? KeyIntercept { get; set; }
+
+  private bool Intercepted(Keys keyData) =>
+    keyData is Keys.Up or Keys.Down or Keys.Tab or Keys.Enter or Keys.Escape && KeyIntercept?.Invoke(keyData) == true;
+
   /// <summary>The number of lines the text needs changed (typing, wrapping, resizing).</summary>
   public event Action? LinesChanged;
 
@@ -103,6 +113,11 @@ internal sealed class PromptBox : TextBox
 
   protected override bool ProcessDialogKey(Keys keyData)
   {
+    if (Intercepted(keyData))
+    {
+      if (keyData == Keys.Enter) _submittedOnKeyDown = true;
+      return true;
+    }
     // Some hosts route Enter here instead of KeyDown
     if (keyData == Keys.Enter)
     {
@@ -115,6 +130,12 @@ internal sealed class PromptBox : TextBox
 
   protected override void OnKeyDown(KeyEventArgs e)
   {
+    if (Intercepted(e.KeyData))
+    {
+      e.Handled = e.SuppressKeyPress = true;
+      if (e.KeyCode == Keys.Enter) _submittedOnKeyDown = true;
+      return;
+    }
     if (e.KeyCode == Keys.Enter && !e.Shift)
     {
       e.Handled = e.SuppressKeyPress = true;

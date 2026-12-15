@@ -39,10 +39,15 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
 
   public int Order => 30;
 
+  public bool AppliesToSlashCommands => true;   // the model decides the context window /context reports
+
   public ModelPickerFeature() => Load();
+
+  private ClaudePaletteControl? _palette;
 
   public void Attach(ClaudePaletteControl palette)
   {
+    _palette = palette;
     var menu = new ContextMenuStrip { ShowItemToolTips = true };
     _button = new ToolStripDropDownButton { DropDown = menu, ToolTipText = "Model and effort for Claude in this palette" };
     menu.Opening += (_, _) => Rebuild(menu);
@@ -62,6 +67,76 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
     };
     UpdateButton();
     palette.AddToolbarItem(_button, ToolbarSlot.Model);
+  }
+
+  public IEnumerable<SlashCommand> SlashCommands => new[]
+  {
+    new SlashCommand("model", "Choose the Claude model", SetModel)
+    {
+      ArgumentHint = "[haiku|sonnet|opus|fable|default]",
+      Preview = args => ModelPreview(args),
+      NeedsIdle = false,
+    },
+    new SlashCommand("effort", "Choose how long Claude thinks", SetEffort)
+    {
+      ArgumentHint = "[low|medium|high|xhigh|max|default]",
+      Preview = args => EffortPreview(args),
+      NeedsIdle = false,
+    },
+  };
+
+  private string ModelPreview(string args)
+  {
+    string? model; lock (_gate) model = _model;
+    var current = model == null ? "Default" : Models.FirstOrDefault(m => m.Alias == model).Label ?? model;
+    if (args.Length == 0) return $"Model is {current}. Type a name: " + string.Join(", ", Models.Select(m => m.Alias ?? "default")) + ".";
+    var match = FindModel(args);
+    return match is { } m ? $"Switch to {m.Label} from your next message: {m.Hint}" : $"No model called \"{args}\". Try " + string.Join(", ", Models.Select(x => x.Alias ?? "default")) + ".";
+  }
+
+  private string EffortPreview(string args)
+  {
+    string? effort; lock (_gate) effort = _effort;
+    if (args.Length == 0) return $"Effort is {effort ?? "default"}. Type a level: " + string.Join(", ", Efforts.Select(e => e ?? "default")) + ".";
+    return FindEffort(args, out var level) ? $"Set effort to {level ?? "default"} from your next message." : $"No effort level \"{args}\".";
+  }
+
+  private static (string? Alias, string Label, string Hint)? FindModel(string text)
+  {
+    var key = text.Trim();
+    if (key.Equals("default", StringComparison.OrdinalIgnoreCase)) return Models[0];
+    foreach (var m in Models) if (m.Alias != null && m.Alias.Equals(key, StringComparison.OrdinalIgnoreCase)) return m;
+    return null;
+  }
+
+  private static bool FindEffort(string text, out string? level)
+  {
+    var key = text.Trim();
+    level = null;
+    if (key.Equals("default", StringComparison.OrdinalIgnoreCase)) return true;
+    foreach (var e in Efforts) if (e != null && e.Equals(key, StringComparison.OrdinalIgnoreCase)) { level = e; return true; }
+    return false;
+  }
+
+  private void SetModel(string args)
+  {
+    if (args.Length == 0) { _palette?.AppendInfo(ModelPreview("")); return; }
+    if (FindModel(args) is not { } m) { _palette?.AppendError(ModelPreview(args)); return; }
+    if (m.Alias == CreditsModel && !ConfirmCredits(_palette)) return;
+    lock (_gate) _model = m.Alias;
+    Save();
+    UpdateButton();
+    _palette?.AppendInfo($"Model: {m.Label}, from your next message.");
+  }
+
+  private void SetEffort(string args)
+  {
+    if (args.Length == 0) { _palette?.AppendInfo(EffortPreview("")); return; }
+    if (!FindEffort(args, out var level)) { _palette?.AppendError(EffortPreview(args)); return; }
+    lock (_gate) _effort = level;
+    Save();
+    UpdateButton();
+    _palette?.AppendInfo($"Effort: {level ?? "default"}, from your next message.");
   }
 
   public void BeforeLaunch(LaunchContext launch)

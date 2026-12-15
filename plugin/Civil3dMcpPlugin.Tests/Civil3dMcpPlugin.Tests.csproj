@@ -28,6 +28,7 @@
     <Compile Include="..\Civil3dMcpPlugin\LessonsBook.cs" Link="Plugin\LessonsBook.cs" />
     <Compile Include="..\Civil3dMcpPlugin\ScriptAliases.cs" Link="Plugin\ScriptAliases.cs" />
     <Compile Include="..\Civil3dMcpPlugin\SkillCatalog.cs" Link="Plugin\SkillCatalog.cs" />
+    <Compile Include="..\Civil3dMcpPlugin\SlashCommands.cs" Link="Plugin\SlashCommands.cs" />
     <Compile Include="..\Civil3dMcpPlugin\ScriptGuard.cs" Link="Plugin\ScriptGuard.cs" />
     <Compile Include="..\Civil3dMcpPlugin\ScriptSandbox.cs" Link="Plugin\ScriptSandbox.cs" />
     <Compile Include="..\Civil3dMcpPlugin\ScriptFileAccess.cs" Link="Plugin\ScriptFileAccess.cs" />

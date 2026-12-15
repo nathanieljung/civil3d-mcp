@@ -50,6 +50,29 @@ internal sealed class PlanFirstFeature : IPaletteFeature
     palette.BusyChanged += _ => UpdateLinks();
   }
 
+  public IEnumerable<SlashCommand> SlashCommands => new[]
+  {
+    new SlashCommand("plan", "Turn Plan first on or off", args =>
+    {
+      bool? want = args.ToLowerInvariant() switch { "on" => true, "off" => false, "" => !_enabled, _ => null };
+      if (want == null) { _palette?.AppendError("Use /plan on, /plan off, or /plan to switch."); return; }
+      if (_button != null) _button.Checked = want.Value;   // runs the same code as clicking the toggle
+      _palette?.AppendInfo(want.Value
+        ? "Plan first is on: Claude replies with a numbered plan before changing the drawing."
+        : "Plan first is off: Claude makes changes after your approval.");
+    })
+    {
+      ArgumentHint = "[on|off]",
+      Preview = args => args.ToLowerInvariant() switch
+      {
+        "on" => "Turn Plan first on",
+        "off" => "Turn Plan first off",
+        _ => _enabled ? "Plan first is on. Enter turns it off." : "Plan first is off. Enter turns it on.",
+      },
+      NeedsIdle = false,
+    },
+  };
+
   /// <summary>A typed reply that reads like approval ("go", "yes, but…", "approved").</summary>
   private static readonly System.Text.RegularExpressions.Regex ApprovalWords = new(
     @"^\W*(go|go ahead|yes|yep|yeah|ok|okay|approve|approved|do it|proceed|sounds good|looks good|lgtm)\b",

@@ -1,6 +1,6 @@
 # Slash commands
 
-**Status:** scoped, nothing built. **Goal:** typing `/` in the palette's message box opens a filtered command list, like
+**Status:** in progress. Phase 0 (spike) done; phases 1 and 2 built, not yet tried in a running Civil 3D. **Goal:** typing `/` in the palette's message box opens a filtered command list, like
 Claude Code in the CLI and desktop app, so common actions are one keystroke away and don't each need a toolbar button.
 
 ## What the palette has today
@@ -22,7 +22,7 @@ Palette sessions run `claude -p`. In that mode Claude Code handles some of its o
 |---|---|
 | `/context` | Works: a table of tokens by category and per MCP tool, including the **autocompact buffer** (33k of a 1M window on this setup) |
 | `/cost` | Works: plan usage for the session and week, and what contributes to it |
-| `/compact` | Accepted, but a fresh session has nothing to compact, so it printed nothing. Needs testing on a resumed session |
+| `/compact` | Works on a resumed session from the command line (spike, 2026-12-14): compacts, no assistant message, a `user` event carrying `<local-command-stdout>Compacted </local-command-stdout>`, empty `result`. **Typed into the palette it reached the model as plain text** (a full-context turn at about 724k tokens): the palette sent more than the bare command (lessons, selection, plan wrapper or an attached view are added to the prompt). Slash commands now go out unmodified, see "Built" |
 
 Two traps found along the way:
 
@@ -31,8 +31,29 @@ Two traps found along the way:
 - Anything that isn't a command goes to the model as ordinary text, which costs a turn. The palette must only forward
   commands it knows are handled by Claude Code.
 
+Spike results (same day): through the palette's two input paths, plain stdin text and `--input-format stream-json`, `/cost`
+arrives as one synthetic `assistant` event (`model` is `<synthetic>`) with the text, then a `result` with `num_turns` 0. The
+parser already shows that as an assistant message, so `/context` and `/cost` needed no parser change. `/compact` needed the
+`<local-command-stdout>` handling described above.
+
 Not yet tested: `/skill-name` invocation of an enabled skill, `/model`, `/clear`, `/help` and the rest of Claude Code's
 built-in list in `-p` mode. Treat those as unknown until the spike.
+
+## Built (phases 1 and 2)
+
+- `SlashCommands.cs`: `SlashCommand` (name, description, run, optional argument hint, preview and "needs idle") and
+  `SlashMatcher` (filter: exact name, then prefix, then contains; parse "/name args"). Unit tested.
+- `SlashPopup.cs`: the in-layout list above the input row, with a preview line under it for the highlighted command.
+- `SlashCommandsFeature.cs`: opens the list when the box starts with `/` and has no space, Up/Down/Tab/Enter/Esc, runs commands on
+  Enter (or Send) and sends non-commands as ordinary text. Adds `/new`, `/clear` (empties the log, then starts a new conversation), `/stop`, `/context`, `/cost`, `/compact`, `/help`, plus one
+  command per saved command (runs it on the open drawing, without Claude).
+- Other features list their own commands through `IPaletteFeature.SlashCommands`: `/plan [on|off]`, `/model [name]`,
+  `/effort [level]`.
+- Pass-through: `ClaudePaletteControl.SendCommand` starts a turn with `passThrough`. Only features that set
+  `AppliesToSlashCommands` (model, history) run for it, so nothing else is added to the prompt and one-time state (an attached
+  view, undo notes) is not used up.
+
+Still to try in a running Civil 3D: the popup's look and keyboard handling inside the palette, and `/compact` end to end.
 
 ## Design
 
@@ -41,7 +62,7 @@ built-in list in `-p` mode. Treat those as unknown until the spike.
 1. **Palette commands**: handled by the plugin, no Claude call. Candidates: `/new` (same as `/clear`), `/stop`,
    `/model`, `/effort`, `/plan` (turn plan first on or off), `/connectors`, `/skills`, `/history`, `/notes`, `/undo`,
    `/settings`, `/help`.
-2. **Claude Code pass-through**: `/context`, `/cost`, `/compact`. The palette sends the text and shows Claude Code's
+2. **Claude Code pass-through**: `/context`, `/cost` (`/compact` is not handled this way, see Findings). The palette sends the text and shows Claude Code's
    reply as an info block instead of an assistant message.
 3. **Things the user saved**: saved commands (run without Claude), saved prompts (put text in the box), and enabled skills
    (`/skill-name`). Palette commands win name clashes.
@@ -74,7 +95,7 @@ parser needs a path that shows that text as an info block. How it arrives with `
 
 | Phase | Scope | Why this order |
 |---|---|---|
-| 0. Spike | Run `/context`, `/cost`, `/compact` (on a resumed session) and `/skill-name` through the palette's real launch path; record the events and where the text appears | The whole pass-through design depends on this |
+| 0. Spike (done) | Run `/context`, `/cost`, `/compact` (on a resumed session) and `/skill-name` through the palette's real launch path; record the events and where the text appears | The whole pass-through design depends on this |
 | 1. Popup and palette commands | Registry, popup panel, filtering, keyboard handling; `/new`, `/stop`, `/plan`, `/model`, `/settings`, `/help` | Needs no Claude Code behaviour, and is useful alone |
 | 2. Pass-through | `/context`, `/cost`, `/compact` with their output shown in the log | Builds on the spike; `/context` also supports the autocompact slider |
 | 3. User items | Saved commands, saved prompts, enabled skills in the list | Needs the registry from phase 1 |
@@ -86,7 +107,7 @@ parser needs a path that shows that text as an info block. How it arrives with `
   Code.)
 - Which toolbar buttons stay once commands exist? Keep them: the toolbar shows state (such as the model name), and the
   commands are a keyboard route to the same actions.
-- Should the user's own Claude Code commands and skills (from `~/.claude`) appear? Palette sessions run with hooks off and
+- Should the user's own Claude Code commands and skills (from `%USERPROFILE%\.claude`) appear? Palette sessions run with hooks off and
   only the skills turned on in the palette, so by default no.
 - Does `/compact` in the palette reset the footer's context figure, and does it interact with the planned autocompact
   slider? See the roadmap row for that feature.

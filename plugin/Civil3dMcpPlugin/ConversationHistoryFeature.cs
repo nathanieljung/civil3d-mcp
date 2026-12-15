@@ -35,6 +35,8 @@ internal sealed class ConversationHistoryFeature : IPaletteFeature
     palette.AddToolbarItem(button, ToolbarSlot.History);
   }
 
+  public bool AppliesToSlashCommands => true;   // /compact can give the conversation a new session id
+
   public void BeforeLaunch(LaunchContext launch)
   {
     var title = ConversationLog.FirstLine(launch.DisplayText ?? launch.Prompt, 80);

@@ -12,11 +12,12 @@ Status: **idea** (not scoped) · **scoped** (doc written, nothing built) · **in
 | Project / client memory | idea | Decide where it is stored (per-project notes vs. a shared location); keep it separate from the company-wide lessons file | none yet |
 | Claude Code plugins | idea | Decide how palette sessions use Claude Code plugins (their skills, agents and MCP servers), and whether to package the Civil 3D skills and lessons as a plugin the company can install. Today palette sessions run with hooks off and only the skills and connectors chosen in the palette | none yet |
 | Native file read and write | idea | Give palette sessions file tools (read, write, edit) that don't go through Civil 3D scripts. Today palette sessions have no built-in tools, and queries read files only through the `ReadText`/`ReadLines` helpers limited to the drawing's project folders. Decide the folders allowed, an approval step for writes, and how it fits the script guard | none yet |
-| Slash commands | scoped | Phase 0 spike: run `/context`, `/cost`, `/compact` (resumed session) and `/skill-name` through the palette's real launch path and see where the output arrives | [slash-commands](features/slash-commands.md) |
+| Slash commands | in progress | Try the popup and `/context`, `/cost`, `/compact` in a running Civil 3D; then phase 3 (saved prompts, enabled skills) and phase 4 (arguments), and `/skill-name` through the launch path | [slash-commands](features/slash-commands.md) |
 | Autocompact slider | idea | Add a Settings slider for how full the context gets before Claude Code compacts the conversation automatically (the palette sets nothing today, so Claude Code's default applies). Check which launch setting or environment variable controls the threshold in the installed Claude Code version, and show the result in the footer's context figure | none yet |
 | Connector tool-search test | idea | In the palette, compare the context figure for Microsoft 365 with tool search on and off | none yet |
 
 ## Done recently
 
 - Palette script guard (symbol-level sandbox check), limited file reads for queries, crash marker for scripts that close Civil 3D.
+- `civil3d-handoff` skill ships with the plugin: installed into `%USERPROFILE%\.claude\skills` and turned on once, writes a handoff note for a fresh session (`plugin/Civil3dMcpPlugin/DefaultSkills/`).
 - Connectors start off each Civil 3D session; the Connectors menu shows an estimated token cost for each.

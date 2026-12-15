@@ -64,6 +64,9 @@ internal sealed class ClaudeStreamParser
     public readonly StringBuilder Json = new();
   }
 
+  private static readonly System.Text.RegularExpressions.Regex LocalCommandOutput =
+    new(@"<local-command-stdout>(.*?)</local-command-stdout>", System.Text.RegularExpressions.RegexOptions.Singleline);
+
   public ClaudeStreamParser(
     IClaudeOutput output,
     IReadOnlyList<ConnectorInfo>? enabledConnectors = null,
@@ -127,6 +130,14 @@ internal sealed class ClaudeStreamParser
         return false;
 
       case "user":
+        // A slash command Claude Code ran itself (such as /compact) reports in a plain text message
+        if (evt["message"]?["content"] is JsonValue plain && plain.TryGetValue<string>(out var plainText)
+            && LocalCommandOutput.Match(plainText) is { Success: true } local
+            && local.Groups[1].Value.Trim() is { Length: > 0 } commandOutput)
+        {
+          _output.Info(commandOutput);
+          return false;
+        }
         // Every result goes to its step: status and timing in the palette, full text in the step viewer
         foreach (var item in Content(evt))
         {

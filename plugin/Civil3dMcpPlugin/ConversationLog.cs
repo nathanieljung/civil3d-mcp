@@ -196,6 +196,14 @@ internal sealed partial class ConversationLog
     AppendPlain(text + "\n", DetailColor, italic: true);
   }
 
+  /// <summary>Remove everything from the log (nothing while a turn is running). Turn numbers start again at 1.</summary>
+  public void Clear()
+  {
+    if (_live != null) return;
+    _turns.Clear();
+    _box.Clear();
+  }
+
   // ---- Turn lifecycle ------------------------------------------------------
 
   public void BeginTurn(string prompt)

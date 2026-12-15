@@ -22,8 +22,21 @@ internal interface IPaletteFeature
   /// </summary>
   void Attach(ClaudePaletteControl palette) { }
 
+  /// <summary>
+  /// True when <see cref="BeforeLaunch"/> should also run for a Claude Code slash command (/context, /cost,
+  /// /compact). Most features add content or use up one-time state (an attached view, a pending note), which
+  /// a command must not consume, so the default is false.
+  /// </summary>
+  bool AppliesToSlashCommands => false;
+
   /// <summary>Before each Claude turn starts (main thread): add arguments, settings, system prompt or content.</summary>
   void BeforeLaunch(LaunchContext launch) { }
+
+  /// <summary>
+  /// Commands this feature adds to the message box's "/" list. Read each time the list opens, so a
+  /// command's preview can show current state. Palette commands win over saved commands with the same name.
+  /// </summary>
+  IEnumerable<SlashCommand> SlashCommands => Array.Empty<SlashCommand>();
 
   /// <summary>Every stream-json event from Claude Code (output thread: post to the UI to touch controls).</summary>
   void OnEvent(JsonObject evt) { }

@@ -7,7 +7,7 @@ namespace Civil3DMcpPlugin;
 /// <summary>A Claude Code skill the palette can turn on.</summary>
 internal sealed record SkillInfo(string Name, string Source, string? Description, bool HasExtraFiles)
 {
-  public const string User = "user";          // ~/.claude/skills/<name>
+  public const string User = "user";          // %USERPROFILE%\.claude\skills\<name>
   public const string ClaudeAi = "claude.ai";  // synced from claude.ai (anthropic-skills:<name>)
   public const string BuiltIn = "built-in";    // ships with Claude Code or a plugin
 
@@ -29,7 +29,7 @@ internal sealed record SkillInfo(string Name, string Source, string? Description
 /// <summary>
 /// The Claude Code skills the palette can make available, and which ones the user
 /// turned on. Skills on disk (yours and those synced from claude.ai) are found by
-/// scanning ~/.claude/skills; the full list, including built-in skills, comes from
+/// scanning %USERPROFILE%\.claude\skills; the full list, including built-in skills, comes from
 /// the init event of every palette session.
 /// </summary>
 internal static class SkillCatalog
@@ -39,6 +39,7 @@ internal static class SkillCatalog
   private static readonly object Gate = new();
   private static List<SkillInfo> _known = new();
   private static HashSet<string> _enabled = new(StringComparer.Ordinal);
+  private static HashSet<string> _seeded = new(StringComparer.Ordinal);
   private static bool _loaded;
 
   /// <summary>Raised when the list changes (possibly on a background thread).</summary>
@@ -119,7 +120,7 @@ internal static class SkillCatalog
   private static string SkillsRoot =>
     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "skills");
 
-  /// <summary>Your skills (~/.claude/skills/&lt;name&gt;) and claude.ai skills (~/.claude/skills/synced/&lt;id&gt;/&lt;name&gt;).</summary>
+  /// <summary>Your skills (%USERPROFILE%\.claude\skills\&lt;name&gt;) and claude.ai skills (%USERPROFILE%\.claude\skills\synced\&lt;id&gt;/&lt;name&gt;).</summary>
   private static List<SkillInfo> ScanDisk()
   {
     var found = new List<SkillInfo>();
@@ -195,6 +196,54 @@ internal static class SkillCatalog
     return byName.Values.OrderBy(Rank).ThenBy(s => s.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
   }
 
+  // ---- Skills shipped with the plugin ----------------------------------------
+
+  /// <summary>The DefaultSkills folder next to the plugin, if the build produced one.</summary>
+  private static string? DefaultSkillsRoot
+  {
+    get
+    {
+      var dir = ClaudePaths.PluginDirectory;
+      var path = dir == null ? null : Path.Combine(dir, "DefaultSkills");
+      return path != null && Directory.Exists(path) ? path : null;
+    }
+  }
+
+  /// <summary>
+  /// Copies each skill folder in <paramref name="sourceRoot"/> that <paramref name="seeded"/>
+  /// doesn't list yet into <paramref name="skillsRoot"/>, then lists it. A folder of the same name
+  /// already there is left alone. Returns the names offered this time (for turning on).
+  /// </summary>
+  internal static List<string> InstallDefaults(string sourceRoot, string skillsRoot, ISet<string> seeded)
+  {
+    var offered = new List<string>();
+    try
+    {
+      foreach (var dir in Directory.GetDirectories(sourceRoot).OrderBy(d => d, StringComparer.Ordinal))
+      {
+        var name = Path.GetFileName(dir);
+        if (seeded.Contains(name) || !File.Exists(Path.Combine(dir, "SKILL.md"))) continue;
+
+        var target = Path.Combine(skillsRoot, name);
+        if (!Directory.Exists(target)) CopyFolder(dir, target);
+        seeded.Add(name);
+        offered.Add(name);
+      }
+    }
+    catch
+    {
+      // Not fatal: the skill is offered again next time
+    }
+    return offered;
+  }
+
+  private static void CopyFolder(string from, string to)
+  {
+    Directory.CreateDirectory(to);
+    foreach (var file in Directory.GetFiles(from)) File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
+    foreach (var sub in Directory.GetDirectories(from)) CopyFolder(sub, Path.Combine(to, Path.GetFileName(sub)));
+  }
+
   // ---- Persistence -----------------------------------------------------------
 
   private static string SettingsPath => Path.Combine(ClaudePaths.WorkDir, SettingsFile);
@@ -206,6 +255,7 @@ internal static class SkillCatalog
       if (_loaded) return;
       _loaded = true;
       var builtIns = new List<string>();
+      bool seededNew = false;
       try
       {
         if (File.Exists(SettingsPath) && JsonNode.Parse(File.ReadAllText(SettingsPath)) is JsonObject root)
@@ -214,13 +264,28 @@ internal static class SkillCatalog
             (root["enabledSkills"] as JsonArray ?? new JsonArray()).Select(n => n?.ToString()).OfType<string>(),
             StringComparer.Ordinal);
           builtIns = (root["builtInSkills"] as JsonArray ?? new JsonArray()).Select(n => n?.ToString()).OfType<string>().ToList();
+          _seeded = new HashSet<string>(
+            (root["seededDefaults"] as JsonArray ?? new JsonArray()).Select(n => n?.ToString()).OfType<string>(),
+            StringComparer.Ordinal);
         }
       }
       catch
       {
         // A damaged settings file just means starting with nothing enabled
       }
+
+      // Skills that ship with the plugin: installed and turned on once, so turning one off sticks
+      if (DefaultSkillsRoot is { } source)
+      {
+        foreach (var name in InstallDefaults(source, SkillsRoot, _seeded))
+        {
+          _enabled.Add(name);
+          seededNew = true;
+        }
+      }
+
       _known = Merge(builtIns, ScanDisk());
+      if (seededNew) Save();
     }
   }
 
@@ -234,6 +299,8 @@ internal static class SkillCatalog
         // Built-in skills can't be found on disk, so remember them from the last session
         ["builtInSkills"] = new JsonArray(_known.Where(s => s.Source == SkillInfo.BuiltIn)
           .Select(s => (JsonNode)JsonValue.Create(s.Name)!).ToArray()),
+        // Shipped skills already offered once, so one the user turned off or deleted stays that way
+        ["seededDefaults"] = new JsonArray(_seeded.OrderBy(n => n).Select(n => (JsonNode)JsonValue.Create(n)!).ToArray()),
       };
       File.WriteAllText(SettingsPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }

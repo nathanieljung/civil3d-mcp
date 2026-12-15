@@ -35,6 +35,9 @@ internal static partial class ClaudeSession
     get { lock (Gate) return _process is { HasExited: false }; }
   }
 
+  /// <summary>A conversation is under way (Claude Code gave a session id), so /compact has something to work on.</summary>
+  public static bool HasSession => _sessionId != null;
+
   public static void ResetConversation()
   {
     if (IsRunning) return;
@@ -59,7 +62,7 @@ internal static partial class ClaudeSession
   /// Start a Claude turn. Call from the main thread. <paramref name="displayText"/> is what the
   /// palette shows as "You: …" when it differs from the full prompt sent to Claude.
   /// </summary>
-  public static void Start(string prompt, bool newConversation, string? displayText = null)
+  public static void Start(string prompt, bool newConversation, string? displayText = null, bool passThrough = false)
   {
     ClaudePalette.Show();
 
@@ -86,8 +89,11 @@ internal static partial class ClaudeSession
       Drawing = drawing,
       Product = Product,
       SessionId = _sessionId,
+      PassThrough = passThrough,
     };
-    PaletteFeatures.ForEach(f => f.BeforeLaunch(launch));
+    // A slash command goes to Claude Code exactly as typed, and only features that say so (model, history)
+    // take part: the others would add lessons, selections or an attached view, or use up one-time state
+    PaletteFeatures.ForEach(f => { if (!passThrough || f.AppliesToSlashCommands) f.BeforeLaunch(launch); });
     if (launch.Cancel)
     {
       var reason = launch.CancelReason;
