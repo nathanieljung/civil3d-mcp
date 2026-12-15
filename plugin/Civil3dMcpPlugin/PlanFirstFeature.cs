@@ -135,11 +135,13 @@ internal sealed class PlanFirstFeature : IPaletteFeature
       "or a restriction on the request, so never tell the user you are blocked or can't make the change. " +
       "If the request needs no civil3d_execute (questions, lessons, notes, read-only results), answer directly and do " +
       "not ask the user to click Go. civil3d_lessons (add, search, read) is not a drawing change and needs no plan approval. " +
-      "Otherwise use civil3d_query to inspect what you need, then reply with a short numbered plan of the exact changes " +
-      "you will make (which objects, which properties, the new values) in your reply text so the user can read it in the chat, " +
-      "then call civil3d_propose_plan once with the same steps " +
-      "(this is what shows the user the Go and Adjust plan buttons; never call it when there is no drawing change), and end " +
-      "by asking the user to click Go or adjust the plan. When they approve, civil3d_execute will be available and you carry out the plan.");
+      "Otherwise, in this order: (1) run any civil3d_query calls you need; (2) call civil3d_propose_plan once with the " +
+      "steps (it shows the Go and Adjust plan buttons; never call it when there is no drawing change); (3) write the full " +
+      "numbered plan as your FINAL message and ask the user to click Go or adjust the plan. The user must be able to read " +
+      "the whole plan in the chat before approving, and the buttons are not a substitute for it: the final message " +
+      "repeats every step with the exact objects, layers, coordinates and values. Text written before a tool call may " +
+      "not be displayed. If the user says the plan did not appear, repeat the full plan in chat right away instead of " +
+      "just offering the buttons again. When they approve, civil3d_execute will be available and you carry out the plan.");
     // The palette still shows what the user typed
     launch.DisplayText ??= launch.Prompt;
     launch.Prompt =
@@ -151,6 +153,12 @@ internal sealed class PlanFirstFeature : IPaletteFeature
   {
     if (_pendingPlan) turn.Data[PlanKey] = true;
     _pendingPlan = false;
+
+    // Any new message supersedes a plan nobody approved: its Go stays gray for good (a new plan gets
+    // its own buttons), so a later click can't carry out a plan the conversation has moved past
+    if (_palette == null) return;
+    foreach (var old in _palette.Conversation.Turns.Where(t => !ReferenceEquals(t, turn) && t.Data.ContainsKey(LinksKey)).ToList())
+      Retire(old);
   }
 
   private void OnTurnEnded(Turn turn)
