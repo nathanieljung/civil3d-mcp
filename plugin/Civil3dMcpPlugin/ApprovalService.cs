@@ -14,6 +14,26 @@ internal static class ApprovalService
 {
   private static readonly object DialogGate = new();
 
+  /// <summary>The exact lesson (read from the file by its id, not taken from Claude's words) and what replaces it.</summary>
+  private static string RemoveLessonText(JsonObject? input)
+  {
+    var id = input?["id"]?.ToString() ?? "";
+    string? lesson = null;
+    try
+    {
+      if (File.Exists(LessonsFeature.FilePath))
+        lesson = LessonsBook.Parse(File.ReadAllText(LessonsFeature.FilePath)).FindById(id)?.Text;
+    }
+    catch { }
+    var text = lesson == null
+      ? $"No lesson with id {id} was found; nothing will change."
+      : $"REMOVE lesson [#{id}]:\r\n\r\n- {lesson.Replace("\n", "\r\n")}";
+    if (lesson != null && input?["replacement"]?.ToString() is { Length: > 0 } replacement)
+      text += $"\r\n\r\nREPLACE WITH:\r\n\r\n- {replacement}";
+    if (input?["why"]?.ToString() is { Length: > 0 } why) text += "\r\n\r\nWhy: " + why;
+    return text;
+  }
+
   public static object RequestApproval(JsonObject? parameters)
   {
     var toolName = PluginRuntime.GetOptionalString(parameters, "toolName") ?? "(unknown tool)";
@@ -34,6 +54,9 @@ internal static class ApprovalService
       "civil3d_execute" => "Claude wants to modify the drawing",
       "civil3d_query" => "Claude wants to read the drawing",
       "civil3d_lessons_rewrite" => "Claude wants to rewrite the lessons file (the old one is kept as a backup)",
+      "civil3d_lessons_remove" => input?["replacement"]?.ToString() is { Length: > 0 }
+        ? "Claude wants to replace a lesson (shared company-wide; the old file is kept as a backup)"
+        : "Claude wants to delete a lesson (shared company-wide; the old file is kept as a backup)",
       "civil3d_lessons_propose_rule" => "Claude wants to add a general rule to the lessons (sent with every message from now on)",
       _ => $"Claude wants to use {shortName}",
     };
@@ -59,6 +82,7 @@ internal static class ApprovalService
       string? markdown = shortName switch
       {
         "civil3d_lessons_rewrite" => input?["content"]?.ToString(),
+        "civil3d_lessons_remove" => RemoveLessonText(input),
         "civil3d_lessons_propose_rule" => "- " + input?["rule"]?.ToString() +
           (input?["why"]?.ToString() is { Length: > 0 } why ? "\r\n\r\nWhy: " + why : ""),
         _ => null,

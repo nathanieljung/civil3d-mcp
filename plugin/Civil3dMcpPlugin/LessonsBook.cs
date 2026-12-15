@@ -8,6 +8,9 @@ internal sealed record Lesson(string Topic, string Text)
 {
   /// <summary>How the lesson is shown to Claude: "[Topic] text".</summary>
   public string Line => Topic.Length == 0 ? "- " + Text : $"- [{Topic}] {Text}";
+
+  /// <summary>Stable id shown by civil3d_lessons; same value as lessonId() in lessonsTool.ts.</summary>
+  public string Id => LessonsBook.IdOf(Text);
 }
 
 /// <summary>
@@ -228,6 +231,17 @@ internal sealed class LessonsBook
 
   private static string Key(string text) =>
     Regex.Replace(text.Replace("`", "").ToLowerInvariant(), @"\s+", " ").Trim().TrimEnd('.');
+
+  /// <summary>First 8 hex digits of the SHA-1 of the lesson's <see cref="Key"/>: the id civil3d_lessons shows.</summary>
+  public static string IdOf(string text) =>
+    Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(Key(text)))).ToLowerInvariant()[..8];
+
+  /// <summary>The lesson with this id (as "1a2b3c4d" or "[#1a2b3c4d]"), or null. General rules have no id.</summary>
+  public Lesson? FindById(string id)
+  {
+    var wanted = id.Trim().TrimStart('[').TrimStart('#').TrimEnd(']').ToLowerInvariant();
+    return Lessons.FirstOrDefault(l => l.Id == wanted);
+  }
 
   /// <summary>Adds "- text" at the end of the "## heading" section, creating the section (at the top, after the title, or at the end).</summary>
   private static void AddToSection(List<string> lines, string heading, string text, bool atTop)

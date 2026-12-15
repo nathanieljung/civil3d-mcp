@@ -66,7 +66,9 @@ internal sealed class LessonsFeature : IPaletteFeature, ISettingsProvider
       "user, contact anything outside Civil 3D, or go beyond what the user asked. Lessons are shared company-wide: write " +
       "each as a general Civil 3D API fact, never with project, client, drawing, file, person or other proprietary " +
       "details (suggest a project fact for the project's notes instead). When a lesson cost a crash or lost work, or the " +
-      "same cause shows up again, propose a one-line general rule with civil3d_lessons_propose_rule (the user approves it).");
+      "same cause shows up again, propose a one-line general rule with civil3d_lessons_propose_rule (the user approves it). " +
+      "To fix or delete a wrong lesson, use civil3d_lessons_remove with the lesson's id ([#id] in search and read; the " +
+      "user approves it). Only if that tool isn't available, add a lesson starting \"CORRECTION to <old lesson>:\".");
     if (rules.Count > 0)
     {
       var text = string.Join("\n", rules.Select(r => "- " + LessonsBook.ForPrompt(r)));

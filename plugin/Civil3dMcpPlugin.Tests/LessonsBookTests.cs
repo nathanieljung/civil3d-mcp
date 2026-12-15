@@ -27,6 +27,21 @@ public class LessonsBookTests
     """;
 
   [Fact]
+  public void LessonIdsMatchTheMcpServerAndFindTheLesson()
+  {
+    // Same value as lessonId() in src/tools/lessonsTool.ts (SHA-1 of the normalized text, first 8 hex digits)
+    Assert.Equal("0201277a", LessonsBook.IdOf("Rebuild once after assembly edits."));
+    Assert.Equal(LessonsBook.IdOf("`Foo.Bar()`  Throws."), LessonsBook.IdOf("foo.bar() throws"));
+
+    var book = LessonsBook.Parse(Sample);
+    var lesson = book.Lessons[1];
+    Assert.Same(lesson, book.FindById($"[#{lesson.Id}]"));
+    Assert.Same(lesson, book.FindById(lesson.Id.ToUpperInvariant()));
+    Assert.Null(book.FindById("deadbeef"));
+    Assert.Null(book.FindById(LessonsBook.IdOf(book.Rules[0])));   // general rules have no id
+  }
+
+  [Fact]
   public void SplitsRulesFromLessons()
   {
     var book = LessonsBook.Parse(Sample);
