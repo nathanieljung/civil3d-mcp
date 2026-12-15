@@ -17,6 +17,7 @@ internal sealed class PlanFirstFeature : IPaletteFeature
   private const string PlanKey = "planFirst";
   private const string LinksKey = "planFirst.links";
   private const string ExecuteTool = "mcp__" + ClaudeSession.McpServerName + "__civil3d_execute";
+  private const string ProposePlanTool = "mcp__" + ClaudeSession.McpServerName + "__civil3d_propose_plan";
 
   private ClaudePaletteControl? _palette;
   private ToolStripButton? _button;
@@ -127,13 +128,17 @@ internal sealed class PlanFirstFeature : IPaletteFeature
     // So the request itself says this is a review step, and the system prompt explains why
     // civil3d_execute is missing and that it comes back once the user approves.
     launch.DisallowedTools.Add(ExecuteTool);
+    launch.AllowedTools.Add(ProposePlanTool);   // a marker with no effect on the drawing: no approval dialog
     launch.SystemPrompt.Add(
       "PLAN FIRST MODE: the user reviews changes before they are made. In this turn, civil3d_execute is " +
       "intentionally left out until the user approves your plan; this is a review step, not a permission problem " +
       "or a restriction on the request, so never tell the user you are blocked or can't make the change. " +
-      "Use civil3d_query to inspect what you need, then reply with a short numbered plan of the exact changes " +
-      "you will make (which objects, which properties, the new values) and end by asking the user to click Go " +
-      "or adjust the plan. When they approve, civil3d_execute will be available and you carry out the plan.");
+      "If the request needs no civil3d_execute (questions, lessons, notes, read-only results), answer directly and do " +
+      "not ask the user to click Go. civil3d_lessons (add, search, read) is not a drawing change and needs no plan approval. " +
+      "Otherwise use civil3d_query to inspect what you need, then reply with a short numbered plan of the exact changes " +
+      "you will make (which objects, which properties, the new values), call civil3d_propose_plan once with those steps " +
+      "(this is what shows the user the Go and Adjust plan buttons; never call it when there is no drawing change), and end " +
+      "by asking the user to click Go or adjust the plan. When they approve, civil3d_execute will be available and you carry out the plan.");
     // The palette still shows what the user typed
     launch.DisplayText ??= launch.Prompt;
     launch.Prompt =
@@ -150,14 +155,13 @@ internal sealed class PlanFirstFeature : IPaletteFeature
   private void OnTurnEnded(Turn turn)
   {
     if (_palette == null || !turn.Data.ContainsKey(PlanKey)) return;
-    // No reply (stopped, failed), or no numbered plan in it (Claude answered without proposing
-    // changes, e.g. "nothing to change"): nothing to approve
-    if (turn.TextShown.Length == 0) return;
-    if (!System.Text.RegularExpressions.Regex.IsMatch(turn.TextShown, @"(?m)^\s*\d{1,3}[.)]\s+\S")) return;
+    // Go only when Claude marked the reply as a plan with a drawing change (civil3d_propose_plan);
+    // answers, lessons and read-only results have nothing to approve
+    if (!turn.ToolSteps.Any(s => s.ShortName == "civil3d_propose_plan")) return;
 
     var log = _palette.Conversation;
-    var go = log.AddAction(turn, "Go", Go);
-    var adjust = log.AddAction(turn, "Adjust plan", Adjust);
+    var go = log.AddAction(turn, "Go", Go, button: true);
+    var adjust = log.AddAction(turn, "Adjust plan", Adjust, button: true);
     turn.Data[LinksKey] = new[] { go, adjust };
     UpdateLinks();
   }
@@ -165,6 +169,11 @@ internal sealed class PlanFirstFeature : IPaletteFeature
   private void Go(Turn turn)
   {
     if (_palette == null || _palette.IsBusy) return;
+    if (!turn.Data.ContainsKey(LinksKey))
+    {
+      _palette.AppendInfo("Nothing to execute: there is no pending change to approve.");
+      return;
+    }
     Retire(turn);
     _allowOnce = true;
     _palette.Send("Approved: go ahead with the plan. civil3d_execute is available now; make the changes.", "Go ahead with the plan.");

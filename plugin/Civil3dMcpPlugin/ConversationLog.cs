@@ -132,6 +132,7 @@ internal sealed partial class ConversationLog
     public required string Text;
     public required Action<Turn> Run;
     public bool Enabled = true;
+    public bool Button;               // drawn as a padded, shaded button instead of an underlined link
     public int Offset = -1;           // where the link was drawn, relative to the turn start
     public int Length;
   }
@@ -241,9 +242,9 @@ internal sealed partial class ConversationLog
   }
 
   /// <summary>Add a link under a turn (shown once the turn is over).</summary>
-  public TurnAction AddAction(Turn turn, string text, Action<Turn> run)
+  public TurnAction AddAction(Turn turn, string text, Action<Turn> run, bool button = false)
   {
-    var action = new TurnAction { Text = text, Run = run };
+    var action = new TurnAction { Text = text, Run = run, Button = button };
     turn.Actions.Add(action);
     Render(turn, keepView: !turn.Live);
     return action;
@@ -713,7 +714,18 @@ internal sealed partial class ConversationLog
       for (int i = 0; i < turn.Actions.Count; i++)
       {
         var action = turn.Actions[i];
-        if (i > 0) Add(new Run("   ", DetailColor));
+        if (i > 0) Add(new Run(action.Button ? "  " : "   ", DetailColor));
+        if (action.Button)
+        {
+          // A shaded, padded, bold block that's easy to hit; the padding is part of the click target
+          var label = "  " + action.Text + "  ";
+          action.Offset = offset;
+          action.Length = label.Length;
+          Add(action.Enabled
+            ? new Run(label, Theme.Current.AccentText, Bold: true, Back: Theme.Current.Accent)
+            : new Run(label, DetailColor, Back: Theme.Current.Button));
+          continue;
+        }
         action.Offset = offset;
         action.Length = action.Text.Length;
         Add(action.Enabled ? new Run(action.Text, LinkColor, Underline: true) : new Run(action.Text, DetailColor));
