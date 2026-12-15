@@ -331,11 +331,15 @@ internal sealed partial class ConversationLog
   {
     var turn = EnsureLive();
     if (turn.ThinkingClock.IsRunning) EndThinking();
-    MoveTextToNotes(turn);
-
     var shortName = ToolNames.Short(toolName);
+    // The plan is written just before civil3d_propose_plan: it must stay in the chat (not fold into the
+    // collapsed progress notes like text before other tool calls), with the text after it following on
+    if (shortName == "civil3d_propose_plan") { if (turn.Text.Length > 0) turn.Text.Append("\n\n"); }
+    else MoveTextToNotes(turn);
+
     var (key, label) = shortName switch
     {
+      "civil3d_propose_plan" => ("civil3d_propose_plan", "Proposed a plan"),
       "civil3d_query" => ("civil3d_query", "Read the drawing"),
       "civil3d_execute" => ("civil3d_execute", "Changed the drawing"),
       "civil3d_skills" => ("civil3d_skills", "Looked up code skills"),

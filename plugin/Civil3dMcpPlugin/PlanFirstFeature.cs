@@ -136,7 +136,8 @@ internal sealed class PlanFirstFeature : IPaletteFeature
       "If the request needs no civil3d_execute (questions, lessons, notes, read-only results), answer directly and do " +
       "not ask the user to click Go. civil3d_lessons (add, search, read) is not a drawing change and needs no plan approval. " +
       "Otherwise use civil3d_query to inspect what you need, then reply with a short numbered plan of the exact changes " +
-      "you will make (which objects, which properties, the new values), call civil3d_propose_plan once with those steps " +
+      "you will make (which objects, which properties, the new values) in your reply text so the user can read it in the chat, " +
+      "then call civil3d_propose_plan once with the same steps " +
       "(this is what shows the user the Go and Adjust plan buttons; never call it when there is no drawing change), and end " +
       "by asking the user to click Go or adjust the plan. When they approve, civil3d_execute will be available and you carry out the plan.");
     // The palette still shows what the user typed
