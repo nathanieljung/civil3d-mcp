@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Text;
 using System.Windows.Forms;
+using App = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace Civil3DMcpPlugin;
 
@@ -45,6 +47,8 @@ internal sealed class SlashCommandsFeature : IPaletteFeature
       catch (Exception ex) { PluginLog.Write($"{feature.GetType().Name}.SlashCommands failed: {ex.Message}"); }
     }
     all.AddRange(SavedCommandItems());
+    all.AddRange(SkillItems());
+    all.AddRange(PromptItems());
     return all;
   }
 
@@ -82,6 +86,42 @@ internal sealed class SlashCommandsFeature : IPaletteFeature
         ? "Replace the conversation so far with a summary" + (args.Length > 0 ? $", keeping: {args}" : "") + ". Uses one model turn over the whole conversation."
         : "Nothing to compact yet: send a message first.",
     },
+    new SlashCommand("status", "Show the conversation, model and connection", _ => ShowStatus())
+    {
+      Preview = _ => "Conversation id, state, model, effort, auto-compact window, skills, drawing and versions.",
+      NeedsIdle = false,
+    },
+    new SlashCommand("doctor", "Check that Claude Code and the MCP server are found", _ => Doctor())
+    {
+      Preview = _ => "Look for the Claude Code CLI, Node.js and the MCP server, and show where the log file is.",
+      NeedsIdle = false,
+    },
+    new SlashCommand("skills", "List skills, or turn them on or off", Skills)
+    {
+      ArgumentHint = "[on|off|refresh] [name]",
+      Preview = args => SkillsPreview(args),
+      NeedsIdle = false,
+    },
+    new SlashCommand("steps", "Open the step viewer for the last task", _ => OpenSteps())
+    {
+      Preview = _ => "Open the window that shows each step of the last task: the code, its result and its timing.",
+      NeedsIdle = false,
+    },
+    new SlashCommand("log", "Open the plugin's log file", _ => OpenLog())
+    {
+      Preview = _ => "Open the plugin log in your text editor: errors and what the palette did, for troubleshooting.",
+      NeedsIdle = false,
+    },
+    new SlashCommand("settings", "Open the palette's settings", args =>
+    {
+      // After the key press is handled: a dialog opened from inside it can misbehave in the AutoCAD host
+      _palette?.BeginInvoke(new Action(() => SettingsFeature.Open(args.Length > 0 ? args : null)));
+    })
+    {
+      ArgumentHint = "[section]",
+      Preview = args => args.Length > 0 ? $"Open Settings at the \"{args}\" section." : "Open Settings: plan, model, appearance, approvals, lessons and more.",
+      NeedsIdle = false,
+    },
     new SlashCommand("help", "List the slash commands", _ => ShowHelp())
     {
       Preview = _ => "List every command with what it does.",
@@ -97,6 +137,202 @@ internal sealed class SlashCommandsFeature : IPaletteFeature
       return;
     }
     _palette?.SendCommand(args.Length > 0 ? "/compact " + args : "/compact");
+  }
+
+  // ---- Status, doctor, steps, log ---------------------------------------------
+
+  private void ShowStatus()
+  {
+    if (_palette == null) return;
+    var s = new StringBuilder("Status:");
+    s.Append("\n  Conversation  ").Append(ClaudeSession.CurrentSessionId ?? "none yet (it starts with your next message)");
+    s.Append("\n  State         ").Append(_palette.IsBusy ? "Claude is working" : "idle");
+    if (PaletteFeatures.All.OfType<ModelPickerFeature>().FirstOrDefault() is { } model) s.Append("\n  Model         ").Append(model.Describe());
+    int skills = 0;
+    try { skills = SkillCatalog.Enabled.Count; } catch { }
+    s.Append("\n  Skills on     ").Append(skills);
+    string drawing = "none open";
+    try { if (App.DocumentManager.MdiActiveDocument is { } doc) drawing = doc.Name; } catch { }
+    s.Append("\n  Drawing       ").Append(drawing);
+    string civil = "?";
+    try { civil = App.Version.ToString(); } catch { }
+    s.Append("\n  Civil 3D      ").Append(civil);
+    s.Append("\n  Plugin        ").Append(typeof(SlashCommandsFeature).Assembly.GetName().Version);
+    _palette.AppendInfo(s.ToString());
+  }
+
+  private void Doctor()
+  {
+    if (_palette == null) return;
+    _palette.AppendInfo("Checking…");
+    Task.Run(() =>
+    {
+      var lines = new List<string>();
+      void Line(bool ok, string what, string detail) => lines.Add($"  {(ok ? "OK     " : "MISSING")}  {what}: {detail}");
+
+      var claude = ClaudePaths.FindClaude();
+      Line(claude != null, "Claude Code CLI", claude ?? "not found. Install Claude Code, or set CIVIL3D_CLAUDE_PATH.");
+      if (claude != null) lines.Add("           version " + ClaudeVersion(claude));
+      var node = ClaudePaths.FindNode();
+      Line(node != null, "Node.js", node ?? "not found. Install Node.js, or set CIVIL3D_NODE_PATH.");
+      var server = ClaudePaths.FindMcpServer();
+      Line(server != null, "MCP server", server ?? "not found. Run 'npm run build' in the repo, or set CIVIL3D_MCP_SERVER.");
+      var skillsFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "skills");
+      Line(Directory.Exists(skillsFolder), "Skills folder", skillsFolder);
+      lines.Add("  Log file: " + PluginLog.FilePath);
+      ClaudePalette.Post(c => c.AppendInfo("Doctor:\n" + string.Join("\n", lines)));
+    });
+  }
+
+  private static string ClaudeVersion(string claude)
+  {
+    try
+    {
+      using var process = Process.Start(new ProcessStartInfo(claude, "--version")
+      {
+        UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+      });
+      if (process == null) return "(could not start)";
+      if (!process.WaitForExit(8000)) { try { process.Kill(); } catch { } return "(no answer in 8 seconds)"; }
+      return process.StandardOutput.ReadToEnd().Trim();
+    }
+    catch (Exception ex)
+    {
+      return $"(could not run it: {ex.Message})";
+    }
+  }
+
+  private void OpenSteps()
+  {
+    if (_palette == null) return;
+    var log = _palette.Conversation;
+    var turn = log.Turns.LastOrDefault(t => t.ToolSteps.Any());
+    if (turn == null) { _palette.AppendInfo("No task has run any steps yet."); return; }
+    StepViewer.ShowStep(log, turn, null);
+  }
+
+  private void OpenLog()
+  {
+    if (!File.Exists(PluginLog.FilePath)) { _palette?.AppendInfo($"No log file yet ({PluginLog.FilePath})."); return; }
+    Process.Start(new ProcessStartInfo(PluginLog.FilePath) { UseShellExecute = true });
+  }
+
+  // ---- Skills and saved prompts --------------------------------------------------
+
+  /// <summary>One command per skill that is turned on: asks Claude to use it, with the text after the name.</summary>
+  private static IEnumerable<SlashCommand> SkillItems()
+  {
+    IReadOnlyList<SkillInfo> enabled;
+    try { enabled = SkillCatalog.Enabled; }
+    catch { yield break; }
+
+    foreach (var skill in enabled)
+    {
+      var s = skill;
+      yield return new SlashCommand(s.BareName, string.IsNullOrWhiteSpace(s.Description) ? "Skill" : ConversationLog.FirstLine(s.Description, 90), args => RunSkill(s, args))
+      {
+        ArgumentHint = "[what to do]",
+        Preview = args => $"Ask Claude to use the {s.BareName} skill" + (args.Length > 0 ? $": {args}" : ". Add what you want after the name.")
+                          + (string.IsNullOrWhiteSpace(s.Description) ? "" : "  " + ConversationLog.FirstLine(s.Description, 110)),
+      };
+    }
+  }
+
+  private static void RunSkill(SkillInfo skill, string args)
+  {
+    var prompt = $"Use the {skill.Name} skill." + (args.Length > 0 ? " " + args : "");
+    var shown = "/" + skill.BareName + (args.Length > 0 ? " " + args : "");
+    ClaudePalette.Post(c => c.Send(prompt, shown));
+  }
+
+  /// <summary>One command per saved prompt (named from its title): sends the prompt.</summary>
+  private static IEnumerable<SlashCommand> PromptItems()
+  {
+    IReadOnlyList<SavedPrompt> prompts;
+    try { prompts = PromptLibrary.All; }
+    catch { yield break; }
+
+    foreach (var prompt in prompts)
+    {
+      var p = prompt;
+      var name = SlashArgs.Slug(p.Title);
+      if (name.Length == 0) continue;
+      yield return new SlashCommand(name, "Saved prompt: " + p.Title, _ => ClaudePalette.Post(c => c.Send(p.Text)))
+      {
+        Preview = _ => "Send your saved prompt: " + ConversationLog.FirstLine(p.Text, 160),
+      };
+    }
+  }
+
+  private static string SkillsPreview(string args)
+  {
+    var words = args.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+    var verb = words.Length == 0 ? "" : words[0].ToLowerInvariant();
+    var name = words.Length > 1 ? words[1] : "";
+    switch (verb)
+    {
+      case "on":
+      case "off":
+        if (verb == "off" && name.Length == 0) return "Turn every skill off.";
+        if (name.Length == 0) return "Say which skill: /skills on <name>.";
+        return FindSkill(name) is { } skill
+          ? $"Turn the {skill.BareName} skill {verb}."
+          : $"No single skill matches \"{name}\": type more of its name.";
+      case "refresh":
+        return "Look in %USERPROFILE%\\.claude\\skills again for new skills.";
+      default:
+        return $"List the skills ({SkillCatalog.Enabled.Count} on). Add on or off with a name, or refresh.";
+    }
+  }
+
+  private static SkillInfo? FindSkill(string text)
+  {
+    var known = SkillCatalog.Known;
+    return SlashArgs.PickByText(known, text, s => s.BareName) ?? SlashArgs.PickByText(known, text, s => s.Name);
+  }
+
+  private void Skills(string args)
+  {
+    if (_palette == null) return;
+    var words = args.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+    var verb = words.Length == 0 ? "" : words[0].ToLowerInvariant();
+    var name = words.Length > 1 ? words[1] : "";
+
+    switch (verb)
+    {
+      case "on":
+      case "off":
+        if (verb == "off" && name.Length == 0)
+        {
+          SkillCatalog.DisableAll();
+          _palette.AppendInfo("All skills are off.");
+          return;
+        }
+        if (FindSkill(name) is not { } skill) { _palette.AppendError(SkillsPreview(args)); return; }
+        SkillCatalog.SetEnabled(skill.Name, verb == "on");
+        _palette.AppendInfo($"The {skill.BareName} skill is {verb}." + (verb == "on" ? $" Run it with /{skill.BareName}." : ""));
+        return;
+      case "refresh":
+        SkillCatalog.Refresh();
+        _palette.AppendInfo($"Found {SkillCatalog.Known.Count} skills.");
+        return;
+    }
+
+    var known = SkillCatalog.Known.Where(s => s.Source != SkillInfo.BuiltIn).ToList();
+    var text = new StringBuilder();
+    if (known.Count == 0)
+    {
+      text.Append("No skills found in %USERPROFILE%\\.claude\\skills.");
+    }
+    else
+    {
+      text.Append("Skills (on first):");
+      foreach (var s in known.OrderByDescending(s => SkillCatalog.IsEnabled(s.Name)).ThenBy(s => s.BareName, StringComparer.OrdinalIgnoreCase).Take(40))
+        text.Append("\n  ").Append(SkillCatalog.IsEnabled(s.Name) ? "on   " : "off  ").Append(s.BareName)
+            .Append(SkillCatalog.IsEnabled(s.Name) ? "  (run it with /" + s.BareName + ")" : "");
+      text.Append("\n/skills on <name> and /skills off <name> turn one on or off.");
+    }
+    _palette.AppendInfo(text.ToString());
   }
 
   private void ShowHelp()
@@ -242,13 +478,18 @@ internal sealed class SlashCommandsFeature : IPaletteFeature
 
     _palette.InputText = "";
     Hide();
-    try
+    // After the key press is fully handled: commands open dialogs and menus, which can misbehave from inside it
+    var palette = _palette;
+    palette.BeginInvoke(new Action(() =>
     {
-      command.Run(args);
-    }
-    catch (Exception ex)
-    {
-      _palette.AppendError($"/{command.Name}: {ex.Message}");
-    }
+      try
+      {
+        command.Run(args);
+      }
+      catch (Exception ex)
+      {
+        palette.AppendError($"/{command.Name}: {ex.Message}");
+      }
+    }));
   }
 }

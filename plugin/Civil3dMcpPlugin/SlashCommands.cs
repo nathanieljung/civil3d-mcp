@@ -86,3 +86,59 @@ internal static class SlashMatcher
     return list;
   }
 }
+
+/// <summary>Reading the arguments after a command's name. No UI: unit tested.</summary>
+internal static class SlashArgs
+{
+  /// <summary>"200k", "1m" or "150000" as a number of tokens.</summary>
+  public static bool TryParseTokens(string text, out int tokens)
+  {
+    tokens = 0;
+    text = text.Trim().Replace(",", "").Replace("_", "");
+    if (text.Length == 0) return false;
+    double factor = 1;
+    var last = char.ToLowerInvariant(text[^1]);
+    if (last == 'k') { factor = 1_000; text = text[..^1]; }
+    else if (last == 'm') { factor = 1_000_000; text = text[..^1]; }
+    if (!double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var number) || number <= 0) return false;
+    var value = Math.Round(number * factor);
+    if (value > int.MaxValue) return false;
+    tokens = (int)value;
+    return true;
+  }
+
+  /// <summary>
+  /// The one item the text names: an exact name, else the only name that starts with it, else the only
+  /// name that contains it (letter case ignored). Null when nothing matches or the best match is ambiguous.
+  /// </summary>
+  public static T? PickByText<T>(IEnumerable<T> items, string text, Func<T, string> name) where T : class
+  {
+    text = text.Trim();
+    if (text.Length == 0) return null;
+    var list = items.ToList();
+    foreach (Func<string, bool> test in new Func<string, bool>[]
+    {
+      n => n.Equals(text, StringComparison.OrdinalIgnoreCase),
+      n => n.StartsWith(text, StringComparison.OrdinalIgnoreCase),
+      n => n.Contains(text, StringComparison.OrdinalIgnoreCase),
+    })
+    {
+      var hits = list.Where(i => test(name(i))).ToList();
+      if (hits.Count == 1) return hits[0];
+      if (hits.Count > 1) return null;
+    }
+    return null;
+  }
+
+  /// <summary>A title as a command name: "QC the alignments" becomes "qc-the-alignments".</summary>
+  public static string Slug(string title)
+  {
+    var sb = new System.Text.StringBuilder();
+    foreach (var ch in title.Trim())
+    {
+      if (char.IsLetterOrDigit(ch)) sb.Append(char.ToLowerInvariant(ch));
+      else if (sb.Length > 0 && sb[^1] != '-') sb.Append('-');
+    }
+    return sb.ToString().Trim('-');
+  }
+}

@@ -1,6 +1,6 @@
 # Slash commands
 
-**Status:** in progress. Phase 0 (spike) done; phases 1 and 2 built, not yet tried in a running Civil 3D. **Goal:** typing `/` in the palette's message box opens a filtered command list, like
+**Status:** in progress. Phase 0 (spike) done; phases 1 to 3 built, not yet tried in a running Civil 3D. **Goal:** typing `/` in the palette's message box opens a filtered command list, like
 Claude Code in the CLI and desktop app, so common actions are one keystroke away and don't each need a toolbar button.
 
 ## What the palette has today
@@ -53,7 +53,30 @@ built-in list in `-p` mode. Treat those as unknown until the spike.
   `AppliesToSlashCommands` (model, history) run for it, so nothing else is added to the prompt and one-time state (an attached
   view, undo notes) is not used up.
 
-Still to try in a running Civil 3D: the popup's look and keyboard handling inside the palette, and `/compact` end to end.
+## Built (phase 3)
+
+Commands run after the key press is handled (`BeginInvoke`), because many open dialogs or menus.
+
+| Command | What it does | Lives in |
+|---|---|---|
+| `/skills [on\|off\|refresh] [name]` | List skills, turn one on or off | `SlashCommandsFeature` |
+| `/<skill-name> [what to do]` | One per enabled skill: a normal turn that asks Claude to use the skill (so lessons and the other features still apply) | `SlashCommandsFeature` |
+| `/<prompt-title>` | One per saved prompt, named from its title (`QC the alignments` is `/qc-the-alignments`) | `SlashCommandsFeature` |
+| `/autocompact [200k\|1m\|default]` | Sets the window in `modelSettings.<model id>.autoCompactWindow` through `--settings` for every model the palette offers. Checked with `/context`. Remembered in `palette-model.json` | `ModelPickerFeature` |
+| `/history`, `/resume [title]`, `/export`, `/copy [all]` | Open the History menu, continue the most recent (or the named) conversation, save as Markdown, copy the last reply or everything | `ConversationHistoryFeature` |
+| `/undo` | Same as the Undo task link on the newest task that changed the drawing (asks first) | `UndoTurnFeature` |
+| `/attach [clear]` | Attach (or retake, or remove) a picture of the current view | `ViewImageFeature` |
+| `/lessons [open\|compact]` | Counts, open the file, or start the compaction | `LessonsFeature` |
+| `/font [bigger\|smaller\|reset]` | Text size, one step at a time (the Settings range) | `AppearanceFeature` |
+| `/commands [save\|folder\|delete name]` | List, save the last task as a command, open the folder, delete | `SavedCommandsFeature` |
+| `/steps`, `/log`, `/settings [section]` | Open the step viewer on the last task, the plugin log, or Settings | `SlashCommandsFeature` |
+| `/status`, `/doctor` | Session id, state, model, skills, drawing and versions; whether the CLI, Node and the MCP server are found | `SlashCommandsFeature` |
+
+`SlashArgs` (unit tested) reads sizes such as `200k`, picks the one item a typed name refers to (exact, then prefix, then
+contains, and nothing when it is ambiguous) and turns a title into a command name.
+
+Still to try in a running Civil 3D: the popup's look and keyboard handling inside the palette, `/compact` end to end, and
+the commands that open menus or dialogs (`/history`, `/export`, `/commands save`, `/undo`).
 
 ## Design
 
@@ -98,7 +121,7 @@ parser needs a path that shows that text as an info block. How it arrives with `
 | 0. Spike (done) | Run `/context`, `/cost`, `/compact` (on a resumed session) and `/skill-name` through the palette's real launch path; record the events and where the text appears | The whole pass-through design depends on this |
 | 1. Popup and palette commands | Registry, popup panel, filtering, keyboard handling; `/new`, `/stop`, `/plan`, `/model`, `/settings`, `/help` | Needs no Claude Code behaviour, and is useful alone |
 | 2. Pass-through | `/context`, `/cost`, `/compact` with their output shown in the log | Builds on the spike; `/context` also supports the autocompact slider |
-| 3. User items | Saved commands, saved prompts, enabled skills in the list | Needs the registry from phase 1 |
+| 3. User items (built) | Saved commands, saved prompts, enabled skills in the list, plus the rest of the palette's actions | Needs the registry from phase 1 |
 | 4. Arguments | Argument hints and completion, for example `/model` listing the models | Polish, after the basics are in use |
 
 ## Open questions

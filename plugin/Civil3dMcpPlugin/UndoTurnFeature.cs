@@ -71,6 +71,22 @@ internal sealed class UndoTurnFeature : IPaletteFeature
     _pendingNotes.Clear();
   }
 
+  public IEnumerable<SlashCommand> SlashCommands => new[]
+  {
+    new SlashCommand("undo", "Undo Claude's last change to the drawing", _ =>
+    {
+      if (Top is { } top) Undo(top);
+      else _palette?.AppendInfo(NothingToUndo);
+    })
+    {
+      Preview = _ => Top is { } top && Info(top) is { } info
+        ? $"Roll {SafeFileName(info.Document)} back to before task {top.Number} ({info.Committed} change{(info.Committed == 1 ? "" : "s")}). Asks first."
+        : NothingToUndo,
+    },
+  };
+
+  private const string NothingToUndo = "Nothing to undo: no task has changed a drawing, or its changes were undone or can't be reached any more.";
+
   // ---- Tracking writes ---------------------------------------------------------
 
   /// <summary>Main thread, command context, before the drawing is locked.</summary>

@@ -162,6 +162,39 @@ internal sealed class LessonsFeature : IPaletteFeature, ISettingsProvider
     "General rules only if they're sound technical checks. Then tell me in a few lines what you merged, dropped, and " +
     "which general rules you added.";
 
+  public IEnumerable<SlashCommand> SlashCommands => new[]
+  {
+    new SlashCommand("lessons", "Show the lessons file, open it, or compact it", LessonsCommand)
+    {
+      ArgumentHint = "[open|compact]",
+      Preview = args => args.ToLowerInvariant() switch
+      {
+        "open" => "Open the lessons file in your editor.",
+        "compact" => "Start a new conversation in which Claude merges and generalizes the lessons. You review the new file first.",
+        _ => "Show how many rules and lessons Claude has recorded. Add \"open\" or \"compact\".",
+      },
+    },
+  };
+
+  private void LessonsCommand(string args)
+  {
+    switch (args.ToLowerInvariant())
+    {
+      case "open":
+        if (!File.Exists(FilePath)) { ClaudePalette.Post(c => c.AppendInfo("No lessons yet.")); return; }
+        try { Process.Start(new ProcessStartInfo(FilePath) { UseShellExecute = true }); }
+        catch (Exception ex) { ClaudePalette.Post(c => c.AppendError($"/lessons: {ex.Message}")); }
+        return;
+      case "compact":
+        StartCompaction();
+        return;
+    }
+    var book = Book();
+    ClaudePalette.Post(c => c.AppendInfo(book == null
+      ? "No lessons yet. Claude records them with the civil3d_lessons tool when something surprises it."
+      : $"{book.Rules.Count} general rules and {book.Lessons.Count} lessons in {FilePath}.\n  /lessons open  opens the file\n  /lessons compact  merges and generalizes them"));
+  }
+
   private void StartCompaction()
   {
     if (!File.Exists(FilePath))

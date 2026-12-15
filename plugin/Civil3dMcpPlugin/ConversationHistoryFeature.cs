@@ -14,6 +14,7 @@ internal sealed class ConversationHistoryFeature : IPaletteFeature
   private const int MenuEntries = 15;
 
   private ClaudePaletteControl? _palette;
+  private ToolStripDropDownButton? _button;
   private readonly ContextMenuStrip _menu = new() { ShowItemToolTips = true };
 
   // What the turn being launched is about, until its init event says which session it is
@@ -26,13 +27,84 @@ internal sealed class ConversationHistoryFeature : IPaletteFeature
   public void Attach(ClaudePaletteControl palette)
   {
     _palette = palette;
-    var button = new ToolStripDropDownButton("History")
+    _button = new ToolStripDropDownButton("History")
     {
       DropDown = _menu,
       ToolTipText = "Resume an earlier conversation, or export this one",
     };
     _menu.Opening += (_, _) => Rebuild();
-    palette.AddToolbarItem(button, ToolbarSlot.History);
+    palette.AddToolbarItem(_button, ToolbarSlot.History);
+  }
+
+  // ---- Slash commands --------------------------------------------------------
+
+  public IEnumerable<SlashCommand> SlashCommands => new[]
+  {
+    new SlashCommand("history", "Show recent conversations", _ => _button?.ShowDropDown())
+    {
+      Preview = _ => "Open the History menu: continue an earlier conversation, export or copy this one.",
+      NeedsIdle = false,
+    },
+    new SlashCommand("resume", "Continue an earlier conversation", ResumeCommand)
+    {
+      ArgumentHint = "[part of its title]",
+      Preview = args => ResumePreview(args),
+    },
+    new SlashCommand("export", "Save this conversation as a Markdown file", _ =>
+    {
+      if (_palette?.Conversation.Turns.Count > 0) Export(); else _palette?.AppendInfo("Nothing to export yet.");
+    })
+    {
+      Preview = _ => "Choose a file and save the prompts, steps and replies as Markdown.",
+      NeedsIdle = false,
+    },
+    new SlashCommand("copy", "Copy Claude's last reply", CopyCommand)
+    {
+      ArgumentHint = "[all]",
+      Preview = args => args.Equals("all", StringComparison.OrdinalIgnoreCase)
+        ? "Copy the whole conversation as Markdown."
+        : "Copy Claude's last reply to the clipboard. Add \"all\" for the whole conversation.",
+      NeedsIdle = false,
+    },
+  };
+
+  /// <summary>The conversation /resume would continue: the most recent other one, or the one the text names.</summary>
+  private static HistoryEntry? ResumeTarget(string args)
+  {
+    var current = ClaudeSession.CurrentSessionId;
+    var recent = ConversationHistory.Recent(100).Where(e => e.SessionId != current).ToList();
+    return args.Length == 0 ? recent.FirstOrDefault() : SlashArgs.PickByText(recent, args, e => e.Title);
+  }
+
+  private static string ResumePreview(string args)
+  {
+    if (ResumeTarget(args) is { } e)
+      return $"Continue \"{ConversationLog.FirstLine(e.Title, 50)}\" ({e.LastUsed:MMM d}, {e.Turns} message{(e.Turns == 1 ? "" : "s")})" + (e.Drawing.Length > 0 ? $" from {e.Drawing}." : ".");
+    return args.Length == 0 ? "No earlier conversations yet." : $"No single conversation matches \"{args}\": type more of its title, or use /history.";
+  }
+
+  private void ResumeCommand(string args)
+  {
+    if (_palette == null) return;
+    if (ResumeTarget(args) is { } entry) ClaudeSession.ResumeSession(entry.SessionId, entry.Started, _palette.Conversation);
+    else _palette.AppendError(ResumePreview(args));
+  }
+
+  private void CopyCommand(string args)
+  {
+    if (_palette == null) return;
+    var turns = _palette.Conversation.Turns;
+    if (args.Equals("all", StringComparison.OrdinalIgnoreCase))
+    {
+      if (turns.Count == 0) { _palette.AppendInfo("Nothing to copy yet."); return; }
+      Clipboard.SetText(ToMarkdown(_palette.Conversation));
+      _palette.AppendInfo("Copied the conversation.");
+      return;
+    }
+    var text = turns.Select(t => t.TextShown.Length > 0 ? t.TextShown : t.Text.ToString().Trim()).LastOrDefault(t => t.Length > 0);
+    if (text == null) { _palette.AppendInfo("Claude has not replied yet."); return; }
+    Clipboard.SetText(text);
+    _palette.AppendInfo("Copied Claude's last reply.");
   }
 
   public bool AppliesToSlashCommands => true;   // /compact can give the conversation a new session id
