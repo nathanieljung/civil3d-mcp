@@ -259,7 +259,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
     Theme.Changed += OnThemeChanged;
     Disposed += (_, _) => Theme.Changed -= OnThemeChanged;
 
-    AppendInfo("Ask Claude about the active drawing. Type below or use the CLAUDE command. Changes to the drawing need your approval.");
+    AppendInfo("Ask Claude about the active drawing. Type below. Changes to the drawing need your approval.");
 
     // Civil 3D closed while a script ran last session (see ScriptCrashMarker): say which one, once
     if (ScriptCrashMarker.Pending is { } crash)

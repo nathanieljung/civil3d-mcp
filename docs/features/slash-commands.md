@@ -5,13 +5,15 @@ Claude Code in the CLI and desktop app, so common actions are one keystroke away
 
 ## What the palette has today
 
-- The message box (`PromptBox` in `PaletteControls.cs`) sends on Enter. `ClaudePalette.Submit` hands the text to
+- The message box (`PromptBox` in `PaletteControls.cs`, no length limit) sends on Enter. `ClaudePalette.Submit` hands the text to
   `ClaudeSession.Start`. Nothing looks at a leading `/`.
 - Actions live on toolbar buttons added by features (`IPaletteFeature`, one per file): Skills, Connectors, Commands
   (saved C# commands), Prompts (saved prompts), model and effort, plan first, history, notes, cost, settings, attach view,
   and the New and Stop buttons.
 - The `CLAUDE`, `CLAUDENEW`, `CLAUDESTOP` and `CLAUDEPALETTE` commands are Civil 3D command-line entry points, a separate
-  thing from this feature.
+  thing from this feature. `CLAUDE` and `CLAUDENEW` only open the palette with the cursor in the message box (`CLAUDENEW`
+  starts a new conversation first): they no longer read a prompt from the command line, because a multi-line paste there
+  sent its first line to Claude and AutoCAD ran every other line as commands.
 
 ## Findings (tested 2026-12-14 against Claude Code 2.1.333)
 

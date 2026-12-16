@@ -85,6 +85,9 @@ internal sealed class PromptBox : TextBox
     AcceptsReturn = true;
     WordWrap = true;
     ScrollBars = ScrollBars.None;
+    // No length limit: the TextBox default (32,767) silently cut long pastes such as handoff notes.
+    // 0 means as much as memory allows; the prompt goes to Claude Code on stdin, which has no limit.
+    MaxLength = 0;
   }
 
   /// <summary>Lines the text takes at the current width, wrapped lines included.</summary>

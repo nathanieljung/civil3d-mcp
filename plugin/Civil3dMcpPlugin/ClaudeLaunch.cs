@@ -137,7 +137,7 @@ internal static class ClaudeLaunch
 
   public static string SystemPrompt(
     string drawing, IReadOnlyList<ConnectorInfo> connectors, IReadOnlyList<SkillInfo> skills, string product = DefaultProduct) =>
-    $"You are running inside {product}, launched by the user from the CLAUDE command. " +
+    $"You are running inside {product}, launched by the user from the Claude palette. " +
     (string.IsNullOrEmpty(drawing) ? "No drawing is open. " : $"The active drawing is: {drawing}. ") +
     "Use civil3d_query for reading drawing data (runs automatically), civil3d_execute for changes " +
     "(the user approves each change in a dialog), and civil3d_skills for code templates. " +

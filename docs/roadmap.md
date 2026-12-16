@@ -24,6 +24,8 @@ Status: **idea** (not scoped) · **scoped** (doc written, nothing built) · **in
 - Palette script guard (symbol-level sandbox check), limited file reads for queries, crash marker for scripts that close Civil 3D.
 - `civil3d-handoff` skill ships with the plugin: installed into `%USERPROFILE%\.claude\skills` and turned on once, writes a handoff note for a fresh session (`plugin/Civil3dMcpPlugin/DefaultSkills/`).
 - Connectors start off each Civil 3D session; the Connectors menu shows an estimated token cost for each.
+- `CLAUDE` and `CLAUDENEW` open the palette and focus its message box instead of reading a prompt from the command line (a multi-line paste into that prompt ran every line after the first as AutoCAD commands).
+- Palette message box has no length limit (was the TextBox default of 32,767 characters, which silently cut long pastes such as handoff notes).
 
 
 Plan first (2026-12-14): Go and Adjust plan show only on turns where Claude called `civil3d_propose_plan` (a marker tool, plan-first turns only), so answers, lessons and read-only replies get no Go. The prompt says civil3d_lessons needs no approval. Go on a turn with no pending plan says "Nothing to execute". Go and Adjust plan draw as shaded, padded buttons.
