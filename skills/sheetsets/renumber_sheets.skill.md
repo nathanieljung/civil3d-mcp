@@ -51,13 +51,20 @@ return SheetSets.ApplyRenumber(rule, "TOKEN_FROM_PREVIEW", null);
 The user adds the sheet in the Sheet Set Manager where it belongs. Then, each previewed and applied in turn (preview
 the next one only after the previous apply, since its token depends on the set):
 
-1. Numbers: `Number = "{number+1}", FromSheet = "<the sheet after the new one>"` (add `SkipUnnumbered = true` if
-   some sheets have no number).
-2. Titles with a discipline sequence (e.g. "C1.04"): `Number = null, Title = "{title+1}", FromSheet = "<same>",
-   Subsets = new[] { "<the discipline's subset>" }`.
-3. The new sheet itself: `set_sheets` with its number and title.
+1. **Numbers (the usual step):** `Number = "{number+1}", FromSheet = "<the sheet after the new one>"` (add
+   `SkipUnnumbered = true` if some sheets have no number).
+2. **The new sheet itself:** `set_sheets` with its number (and title).
+3. **Titles: only if the user wants it.** Don't shift titles by default. Look at the titles after the new sheet: if
+   they carry a sequence too (e.g. "C1.04", "C1.05" in a discipline), offer to shift them, and do it only if the user
+   agrees: `Number = null, Title = "{title+1}", FromSheet = "<same>", Subsets = new[] { "<the discipline's subset>" }`.
+   Most sets keep titles as names ("GRADING PLAN"), which must not change.
 
 Removing a sheet is the same with `-1`.
+
+`{title±k}` shifts the **last** number in each title, which may not be the sequence ("PLAN STA 10+00" would become
+"10+01"). The preview warns about titles shaped differently from the rest; go through the table with the user and
+leave such sheets out (`ExcludeSheets`, or a narrower `Subsets`). On a shared cloud set an apply reaches everyone
+within seconds, so check before approving.
 
 ## Usage Notes
 - `ApplyRenumber` is blocked in civil3d_query. It recomputes the plan and refuses (changing nothing) unless the

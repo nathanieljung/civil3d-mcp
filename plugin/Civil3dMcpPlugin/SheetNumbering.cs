@@ -168,7 +168,7 @@ public static class SheetNumbering
     }
 
     var changes = new List<RenumberChange>();
-    var unshifted = 0;
+    var shifts = new ShiftCheck();
     // One counter for the set, or one per subset (a nested subset between a subset's sheets has its own)
     var next = new Dictionary<string, int>(StringComparer.Ordinal);
     for (var i = from; i < sheets.Count; i++)
@@ -179,15 +179,41 @@ public static class SheetNumbering
       var n = next.TryGetValue(key, out var v) ? v : rule.Start;
       next[key] = n + rule.Step;
 
-      var number = rule.Number == null ? sheet.Number : Expand(rule.Number, sheet, n, ref unshifted);
-      var title = rule.Title == null ? sheet.Title : Expand(rule.Title, sheet, n, ref unshifted);
+      var number = rule.Number == null ? sheet.Number : Expand(rule.Number, sheet, n, shifts);
+      var title = rule.Title == null ? sheet.Title : Expand(rule.Title, sheet, n, shifts);
       changes.Add(new RenumberChange(sheet.Id, sheet.Subset, sheet.Number, number, sheet.Title, title));
     }
 
     var warnings = Warnings(sheets, changes);
-    if (unshifted > 0)
-      warnings.Add($"{unshifted} value(s) had no whole number to shift (or would go below 0), so {{number±k}}/{{title±k}} left them as they were.");
+    if (shifts.Unshifted > 0)
+      warnings.Add($"{shifts.Unshifted} value(s) had no whole number to shift (or would go below 0), so {{number±k}}/{{title±k}} left them as they were.");
+    var odd = OddShapes(shifts.Shifted);
+    if (odd.Count > 0)
+      warnings.Add($"{odd.Count} shifted value(s) are shaped differently from the rest, and only their LAST number was shifted, " +
+                   "which may not be the sequence (e.g. a station \"10+00\"). Check these rows, and leave them out with ExcludeSheets " +
+                   "or a narrower Subsets: " + string.Join("; ", odd.Take(10).Select(v => $"\"{v}\"")) + (odd.Count > 10 ? "; ..." : "") + ".");
     return new RenumberPlan(changes, warnings, TokenOf(changes));
+  }
+
+  /// <summary>What the shift tokens did, for the preview's warnings.</summary>
+  private sealed class ShiftCheck
+  {
+    public int Unshifted;
+    /// <summary>Values (before the shift) whose last number was shifted.</summary>
+    public List<string> Shifted { get; } = new();
+  }
+
+  /// <summary>
+  /// Shifted values that don't look like the rest ("C1.04" and "C1.05" share the shape "C#.#"; "PLAN STA 10+00"
+  /// doesn't). A lone value is odd when it has more than one number.
+  /// </summary>
+  public static List<string> OddShapes(IReadOnlyList<string> values)
+  {
+    if (values.Count == 0) return new List<string>();
+    if (values.Count == 1) return WholeNumber.Matches(values[0]).Count > 1 ? values.ToList() : new List<string>();
+    string Shape(string v) => WholeNumber.Replace(v.Trim(), "#").ToUpperInvariant();
+    var common = values.GroupBy(Shape).OrderByDescending(g => g.Count()).First().Key;
+    return values.Where(v => Shape(v) != common).Distinct().ToList();
   }
 
   /// <summary>The value with its last whole number shifted by <paramref name="by"/>, padding kept; null when it has none or it would go below 0.</summary>
@@ -267,11 +293,12 @@ public static class SheetNumbering
     return m.Success ? m.Value : subsetName.Trim();
   }
 
-  private static string Expand(string pattern, SheetRow sheet, int n, ref int unshifted)
+  private static readonly Regex WholeNumber = new(@"\d+", RegexOptions.CultureInvariant);
+
+  private static string Expand(string pattern, SheetRow sheet, int n, ShiftCheck shifts)
   {
     var subset = sheet.Subset.Split('/').LastOrDefault() ?? "";
-    var missed = 0;
-    var result = Token.Replace(pattern, m =>
+    return Token.Replace(pattern, m =>
     {
       if (m.Value == "{{") return "{";
       if (m.Value == "}}") return "}";
@@ -287,11 +314,10 @@ public static class SheetNumbering
       };
       if (!m.Groups["shift"].Success) return value;
       var shifted = Shift(value, int.Parse(m.Groups["shift"].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture));
-      if (shifted == null) missed++;
+      if (shifted == null) shifts.Unshifted++;
+      else shifts.Shifted.Add(value);
       return shifted ?? value;
     }).Trim();
-    unshifted += missed;
-    return result;
   }
 
   private static void Validate(string? pattern, string what)

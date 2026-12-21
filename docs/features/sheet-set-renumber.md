@@ -180,6 +180,22 @@ Fallback: keep an approved renumber and apply it when the set becomes writable (
 - The `sheet_fields` skill puts these fields in a title block's attributes on every layout and reports the ones that
   failed.
 
+## Field updating in closed drawings (tested 2026-12-21, Civil 3D 2027, shared cloud set)
+
+- `FIELDEVAL` is 31 by default (open, save, plot, eTransmit, regen), so a drawing's sheet fields catch up whenever
+  it's opened, saved or plotted. A closed drawing keeps the **old** values in the file meanwhile: that's what the ACC
+  viewer, file previews and anything reading the DWG without AutoCAD show.
+- **A side database evaluates AcSm fields.** In a closed drawing read with `ReadDwgFile` (not opened in the editor)
+  while the SSM had the set open, `Database.EvaluateFields(FieldEvaluationContext.Demand)` updated all 24 stale sheet
+  number and title fields (9 layouts) to the set's values, child status `Success`. In memory only: nothing was saved.
+- Blank sheet numbers show the field's placeholder `----` in the drawing; not stale.
+- Seen once: a `%<\AcSm SheetSet.Total Sheets>%` field read 281 in a set of 284 sheets, unchanged after evaluating.
+  Not investigated (it may count only some sheets).
+- Not built yet: saving. Writing closed drawings means `ReadDwgFile` for write, `EvaluateFields`, `SaveAs` to the
+  same path, and on ACC folders Desktop Connector uploading each one. To decide: which drawings (only those a
+  renumber touched, never ones the project marks off-limits), drawings someone else has open, and the version and
+  thumbnail a side-database save writes.
+
 ## Prior art
 
 [abrman/dst-edit](https://github.com/abrman/dst-edit) is a browser editor that decodes `.dst` files directly (a
@@ -198,6 +214,9 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
    edits: rule options `FromSheet` (start at a sheet, in set order), `ExcludeSheets` and `SkipUnnumbered`, and the
    shift tokens `{number+1}` / `{title-1}` (the value's last whole number, padding kept). An insert is two rules
    (numbers from the next sheet, titles within the discipline's subset) plus a `set_sheets` edit for the new sheet;
-   the `renumber_sheets` skill shows it.
+   the `renumber_sheets` skill shows it. **Numbers shift by default; titles only when the user asks** (one project
+   numbers its titles by discipline, most keep titles as names). Since `{title±k}` shifts the last number, the
+   preview warns about shifted values shaped unlike the rest (`OddShapes`: "PLAN STA 10+00" among "C1.04"s).
+   Possible later: shifting a sheet's custom property the same way.
 4. Field updating (phase 3): after a renumber, evaluate the AcSm fields in each affected drawing. Untested: whether
    AcSm fields evaluate in a side database (not open in the editor), or whether drawings must be opened.

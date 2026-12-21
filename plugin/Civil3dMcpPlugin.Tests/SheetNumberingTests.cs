@@ -157,6 +157,26 @@ public class SheetNumberingTests
   }
 
   [Fact]
+  public void TitleShift_FlagsTitlesShapedUnlikeTheRest()
+  {
+    var set = new[]
+    {
+      new SheetRow("a", "C1", "11", "C1.04"),
+      new SheetRow("b", "C1", "12", "C1.05"),
+      new SheetRow("c", "C1", "13", "PLAN STA 10+00"),
+      new SheetRow("d", "C1", "14", "C1.06"),
+    };
+    var plan = SheetNumbering.Plan(set, new RenumberRule { Number = null, Title = "{title+1}" });
+    var w = Assert.Single(plan.Warnings, x => x.Contains("shaped differently"));
+    Assert.Contains("\"PLAN STA 10+00\"", w);
+    Assert.DoesNotContain("C1.0", w);
+    // Plain sequences don't warn
+    Assert.DoesNotContain(SheetNumbering.Plan(set.Take(2).ToArray(), new RenumberRule { Number = null, Title = "{title+1}" }).Warnings,
+      x => x.Contains("shaped differently"));
+    Assert.Equal(new[] { "STA 10+00" }, SheetNumbering.OddShapes(new[] { "STA 10+00" }));
+  }
+
+  [Fact]
   public void ExcludeSheets_AndSkipUnnumbered_TakeNoNumber()
   {
     var set = new[] { new SheetRow("a", "", "1", "Cover"), new SheetRow("n", "", "", "Notes"), new SheetRow("b", "", "3", "Plan"), new SheetRow("c", "", "4", "Detail") };
