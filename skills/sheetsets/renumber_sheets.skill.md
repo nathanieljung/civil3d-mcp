@@ -53,6 +53,9 @@ return SheetSets.ApplyRenumber(rule, "TOKEN_FROM_PREVIEW", null);
 - It refuses when the `.dst` is read-only or locked by someone else. Tell the user why; don't try to work around it.
 - Result `Saved` false: the edits may only be in memory. Tell the user to check the Sheet Set Manager before closing it.
 
+- To change one or a few named sheets, use `set_sheets` (`PreviewSheetEdits`/`ApplySheetEdits`), not a rule over
+  a whole subset.
+
 ## Shared cloud sets (experimental, Civil 3D 2027)
 
 A shared cloud-connected set (`CloudBased` true, `ReadOnly` true) open in the Sheet Set Manager is edited in the
@@ -67,6 +70,12 @@ warning says so. Before applying:
 4. Read `SheetSets.WatchEvents()` after a few seconds and again later. Report `MODIFIED_BY_USER`, the lock going
    back to unlocked (`state changed, no event`) and any `diff`. Then ask the user to check the Sheet Set Manager,
    and a second user if possible. Report what happened faithfully, including no save.
+
+Tested 2026-12-21 on Civil 3D 2027: the lock was released (the cloud save) within a second, a second user saw the
+change, title fields updated, and later cloud refreshes kept it. But the Sheet Set Manager palette on this machine
+kept showing the old values: tell the user. Closing and reopening the set should show the new ones (not confirmed).
+`SheetSets.RefreshPalette()` (civil3d_execute; event 14 by default, or 21 or 28) is an experiment to redraw it:
+ask the user whether the palette changed after each try.
 
 Later than Civil 3D 2027, `ApplyRenumber` refuses: tell the user it was tested on 2027 only, and pass
 `allowUntestedVersion: true` (the 4th argument) only after they agree to try it.

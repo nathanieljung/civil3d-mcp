@@ -20,7 +20,8 @@ return SheetSets.Watch(null);   // replaces any earlier watch; returns the start
 
 ```csharp
 var r = SheetSets.WatchEvents();      // WatchEvents(false) keeps them for the next read
-return r;
+return new { r.Unread, r.RecordedSinceStart,
+    events = r.Events.Select(e => new { e.Time, e.Source, e.Event, e.Name, e.Detail }) };
 ```
 
 ## State only, any time (civil3d_query)
@@ -51,8 +52,9 @@ return SheetSets.StopWatching();   // returns the events not read yet
      fingerprint stays the same.
   A cloud refresh shows as `LOAD_BEGIN`/`LOAD_COMPLETE` with the lock "opening from the cloud" for about 2 s, with or
   without changes. On cloud sets revision, read-only, dirty and the file time/size never change.
-- `WatchEvents()` returns the unread `events` (and `unread`, their count); `recordedSinceStart` counts every event
-  since the watch started.
+- `WatchEvents()` returns a `WatchReport`: `Events` (the unread ones; each has `Time`, `Source`, `Event`, `Type`,
+  `Id`, `Name`, `Detail`), `Unread` (their count), `RecordedSinceStart` (every event since the watch started),
+  `Watching` (null when no watch runs) and `Since`.
 - The watch lasts for the Civil 3D session, and every event is also appended to `ssm-events.log` in the palette's work
   folder (`%LOCALAPPDATA%\Civil3dMcp\claude`). The log names sheets, so don't copy it into lessons.
 - Summarize for the user: which events each action caused, whether the lock, revision or file time changed, and how

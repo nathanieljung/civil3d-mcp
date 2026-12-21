@@ -24,7 +24,9 @@ First version:
 ## Design
 
 - **Script global, not a new MCP tool.** Scripts get `SheetSets` (`SheetSetTools`), next to `Document`, `CivilDoc`...:
-  `List()`, `Read(dst?)`, `PreviewRenumber(rule, dst?)`, `ApplyRenumber(rule, token, dst?)`. Skills in
+  `List()`, `Read(dst?, details)`, `PreviewRenumber(rule, dst?)`, `ApplyRenumber(rule, token, dst?)`,
+  `PreviewSheetEdits(edits, dst?)`, `ApplySheetEdits(edits, token, dst?)`, plus the diagnostics `State`, `Watch`,
+  `WatchEvents` (a typed `WatchReport`), `StopWatching` and `RefreshPalette`. Skills in
   `skills/sheetsets/` show Claude the two-step flow. The tool descriptions name the global.
 - **Preview, then apply with a token.** `PreviewRenumber` returns every sheet in scope (old → new), warnings
   (duplicate numbers across the whole set, empty values) and a Markdown `Table`, plus a `Token`: a hash of all old
@@ -141,8 +143,17 @@ covers this; anything found depends on undocumented behaviour.
    - No waiting afterwards: the call runs on AutoCAD's main thread, where the SSM saves, so the 2 s file check of the
      file-set path could hold the save up. (That wait may explain the earlier late saves.)
    - The result carries the state before and after, and warns about sheets whose values didn't take in the SSM's copy.
-   To learn: does the edit fire `MODIFIED_BY_USER`, does the lock go to "locked here" and back to unlocked (the save),
-   and does a second user see it? Run with a watch, on a scratch cloud set first, one sheet first.
+   **Result (2026-12-21, Civil 3D 2027, it works):** two applies (13 titles each, a change and its revert) on a shared
+   set of about 280 sheets. Each fired `MODIFIED_BY_USER`, then the lock went to "locked here" with a new fingerprint,
+   the diff listed all 13 changes, and the lock came back to unlocked (the cloud save) 0.4 to 0.65 s after the edit,
+   with no event. A coworker's SSM showed the edit, the AcSm title fields in the drawings updated, and two later cloud
+   refreshes kept the values. Revision, read-only, dirty and the local `.dst` never changed.
+   **Open problem:** the SSM palette on this machine kept showing the old values, even after cloud refreshes, while
+   the database, the cloud and the fields had the new ones. The palette is the Connected SSM web app, which learns of
+   changes from the web side; an API edit doesn't go through it. Experiment: `SheetSets.RefreshPalette(eventCode)`
+   raises `SHEETS_RENUMBERED` (14) on the sheet set, or `ACSM_DATABASE_CHANGED` (21) / `RELOAD_COMPLETE` (28) on
+   the database, through `NotifyRegisteredEventHandlers` (no data change; execute only). Untested: which, if any,
+   redraws the palette, and whether closing and reopening the set does. Apply's notes tell the user meanwhile.
 3. If it isn't pushed: `NotifyRegisteredEventHandlers` with a change event, which may be what the user's manual
    actions did when a renumber was saved late.
 4. Last resort: `AddChange` (arguments guessed from the `.dst` XML).
@@ -174,10 +185,11 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
 ## Next steps
 
 1. Try a renumber on a **copy** of a file set and check that `Saved` is true and SSM shows the new numbers.
-2. Cloud sets: run experiment 2 (built) on a scratch shared cloud set with a watch and a second user. This is the
-   highest-value gap: a large fix (about 150 edits in the last test) had to be typed into the SSM by hand. If the
-   edit isn't saved, try experiment 3.
-3. A per-sheet setter: given sheet ids (or layouts) and new numbers/titles, the same preview, token and apply flow as
-   the renumber.
+2. Cloud sets: the save works on 2027. Find what redraws the local SSM palette after an API edit: try
+   `RefreshPalette` with 14, 21 and 28, then closing and reopening the set. If one works, call it from apply.
+3. *(built)* A per-sheet setter: `PreviewSheetEdits(edits)` / `ApplySheetEdits(edits, token)` with
+   `SheetEdit(Sheet, Number, Title)`, the sheet found by id, layout name or current number (exactly one match).
+   Same warnings, token, guards and cloud path as the renumber (shared apply code). Skill `set_sheets`. Untested in
+   Civil 3D.
 4. Field updating (phase 3): after a renumber, evaluate the AcSm fields in each affected drawing. Untested: whether
    AcSm fields evaluate in a side database (not open in the editor), or whether drawings must be opened.

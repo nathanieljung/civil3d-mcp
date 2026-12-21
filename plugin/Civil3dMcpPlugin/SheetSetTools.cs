@@ -25,6 +25,15 @@ public sealed record SheetSetState(
   string File, bool ReadOnly, bool? CloudBased, string? CloudFileId, string Lock, string? LockOwner, bool? Dirty,
   int? Revision, string? Fingerprint, bool? Loaded, DateTime? FileWritten, long FileSize);
 
+/// <summary>A watch started by <see cref="SheetSetTools.Watch"/>.</summary>
+public sealed record WatchStart(string Watching, string Log, SheetSetState State);
+
+/// <summary>What <see cref="SheetSetTools.WatchEvents"/> returns.</summary>
+/// <param name="Watching">The watched .dst; null when no watch is running.</param>
+/// <param name="RecordedSinceStart">Every event since the watch started (read or not).</param>
+/// <param name="Unread">How many are in <paramref name="Events"/>: the ones not read before.</param>
+public sealed record WatchReport(string? Watching, DateTime? Since, int RecordedSinceStart, int Unread, IReadOnlyList<SheetSetEvent> Events);
+
 /// <summary>What <see cref="SheetSetTools.ApplyRenumber"/> did.</summary>
 /// <param name="Saved">The .dst file was rewritten (its time or size changed). False means the edits may only be in memory (always false on shared cloud sets, which save to the cloud).</param>
 public sealed record RenumberResult(int Changed, bool Saved, string File, IReadOnlyList<string> Notes);
@@ -102,10 +111,27 @@ public sealed class SheetSetTools
   /// with old and new values, warnings, a Markdown <c>Table</c> to show the user, and the <c>Token</c>
   /// ApplyRenumber needs.
   /// </summary>
-  public RenumberPlan PreviewRenumber(RenumberRule rule, string? dstPath = null)
+  public RenumberPlan PreviewRenumber(RenumberRule rule, string? dstPath = null) =>
+    Preview(rows => SheetNumbering.Plan(rows, rule), dstPath);
+
+  /// <summary>
+  /// What setting these values on these sheets would change (see <see cref="SheetEdit"/>: a sheet by id,
+  /// layout or current number), with warnings, a <c>Table</c> and the <c>Token</c> ApplySheetEdits needs.
+  /// </summary>
+  public RenumberPlan PreviewSheetEdits(IEnumerable<SheetEdit> edits, string? dstPath = null) =>
+    Preview(rows => SheetNumbering.PlanEdits(rows, edits.ToList()), dstPath);
+
+  /// <summary>Sets the values the preview with this <paramref name="token"/> showed; otherwise as ApplyRenumber.</summary>
+  public RenumberResult ApplySheetEdits(IEnumerable<SheetEdit> edits, string token, string? dstPath = null, bool allowUntestedVersion = false)
+  {
+    var list = edits.ToList();
+    return Apply(rows => SheetNumbering.PlanEdits(rows, list), token, dstPath, allowUntestedVersion);
+  }
+
+  private RenumberPlan Preview(Func<List<SheetRow>, RenumberPlan> planner, string? dstPath)
   {
     using var open = Open(dstPath);
-    var plan = SheetNumbering.Plan(Rows(open.Db), rule);
+    var plan = planner(Rows(open.Db));
     var file = open.Db.GetFileName();
     var extra = new List<string>();
     var cloud = CloudBased(open.Db) == true;
@@ -144,16 +170,19 @@ public sealed class SheetSetTools
   /// saves to the cloud itself, as after an edit in its Rename and Renumber dialog. Tested on Civil 3D 2027
   /// only; on later versions it refuses unless <paramref name="allowUntestedVersion"/> is true (the user agreed).
   /// </summary>
-  public RenumberResult ApplyRenumber(RenumberRule rule, string token, string? dstPath = null, bool allowUntestedVersion = false)
+  public RenumberResult ApplyRenumber(RenumberRule rule, string token, string? dstPath = null, bool allowUntestedVersion = false) =>
+    Apply(rows => SheetNumbering.Plan(rows, rule), token, dstPath, allowUntestedVersion);
+
+  private RenumberResult Apply(Func<List<SheetRow>, RenumberPlan> planner, string token, string? dstPath, bool allowUntestedVersion)
   {
     using var open = Open(dstPath);
     var db = open.Db;
     var file = db.GetFileName();
 
-    var plan = SheetNumbering.Plan(Rows(db), rule);
+    var plan = planner(Rows(db));
     if (!string.Equals(plan.Token, token?.Trim(), StringComparison.OrdinalIgnoreCase))
       throw new InvalidOperationException(
-        "The sheet set or the rule changed since the preview (token mismatch). Nothing was changed. Run PreviewRenumber again and show the user the new table.");
+        "The sheet set, the rule or the edits changed since the preview (token mismatch). Nothing was changed. Preview again and show the user the new table.");
     if (plan.Changed == 0) return new RenumberResult(0, false, file, new[] { "Nothing to change." });
 
     if (IsReadOnly(file))
@@ -256,8 +285,8 @@ public sealed class SheetSetTools
     var notes = new List<string>
     {
       "EXPERIMENTAL cloud save: the changes were made in the Sheet Set Manager's copy of this shared cloud set, which saves to " +
-      "the cloud by itself, as after an edit in its Rename and Renumber dialog. The local .dst never changes, so Saved is false " +
-      "and the API can't confirm the save." + (major > CloudTestedMajor ? $" Untested version (AutoCAD {App.Version}): the user agreed to try." : ""),
+      "the cloud by itself, as after an edit in its Rename and Renumber dialog (on Civil 3D 2027 it saved within a second and a " +
+      "second user saw it). The local .dst never changes, so Saved is false and the API can't confirm the save." + (major > CloudTestedMajor ? $" Untested version (AutoCAD {App.Version}): the user agreed to try." : ""),
       "To confirm: with SheetSets.Watch running, expect the lock to be released (\"state changed, no event\") within seconds to " +
       "minutes; then ask the user to check the numbers in the Sheet Set Manager, and if possible a second user, or reopen the set. " +
       "If the lock never comes back to unlocked or the second user doesn't see the changes, tell the user the cloud save didn't " +
@@ -265,6 +294,9 @@ public sealed class SheetSetTools
       $"State before: {stateBefore}",
       $"State after:  {StateLine(db)}",
     };
+    notes.Add("The Sheet Set Manager palette on this machine may keep showing the old values (tested 2026-12-21), although the " +
+              "set, the cloud copy and the fields have the new ones. Tell the user; closing and reopening the set in the Sheet Set " +
+              "Manager should show them (not confirmed yet), and SheetSets.RefreshPalette() is an experiment to redraw it.");
     if (missed.Count > 0)
       notes.Add($"WARNING: {missed.Count} sheet(s) don't show the new values in the Sheet Set Manager's copy: " +
                 string.Join("; ", missed.Take(10).Select(c => $"{c.Id} ({c.OldNumber})")) + ".");
@@ -292,27 +324,48 @@ public sealed class SheetSetTools
   /// Starts recording the Sheet Set Manager's events for a sheet set (replacing any earlier watch).
   /// Read them with WatchEvents(); they're also appended to ssm-events.log in the palette's work folder.
   /// </summary>
-  public object Watch(string? dstPath = null)
+  public WatchStart Watch(string? dstPath = null)
   {
     lock (WatchGate)
     {
       StopWatchingLocked();
       var open = Open(dstPath);
       _watchedDb = open;
-      _watcher = new SheetSetWatcher(open.Mgr, open.Db, Path.Combine(ClaudePaths.WorkDir, "ssm-events.log"));
-      return new { watching = _watcher.File, log = Path.Combine(ClaudePaths.WorkDir, "ssm-events.log"), state = StateOf(open.Db) };
+      var log = Path.Combine(ClaudePaths.WorkDir, "ssm-events.log");
+      _watcher = new SheetSetWatcher(open.Mgr, open.Db, log);
+      return new WatchStart(_watcher.File, log, StateOf(open.Db));
     }
   }
 
   /// <summary>Events recorded since the last call (cleared unless <paramref name="clear"/> is false).</summary>
-  public object WatchEvents(bool clear = true)
+  public WatchReport WatchEvents(bool clear = true)
   {
     lock (WatchGate)
     {
-      if (_watcher == null) return new { watching = (string?)null, events = new List<SheetSetEvent>() };
+      if (_watcher == null) return new WatchReport(null, null, 0, 0, new List<SheetSetEvent>());
       var events = _watcher.Take(clear);
-      return new { watching = _watcher.File, since = _watcher.Started, recordedSinceStart = _watcher.Total, unread = events.Count, events };
+      return new WatchReport(_watcher.File, _watcher.Started, _watcher.Total, events.Count, events);
     }
+  }
+
+  /// <summary>
+  /// Experiment: asks the Sheet Set Manager's listeners to redraw, by raising an AcSm event on the set
+  /// (after an API edit the local palette can keep showing old values). <paramref name="eventCode"/>:
+  /// 14 SHEETS_RENUMBERED (default, on the sheet set), 21 ACSM_DATABASE_CHANGED or 28 RELOAD_COMPLETE
+  /// (on the database). Changes no data. Returns the state before and after.
+  /// </summary>
+  public List<string> RefreshPalette(int eventCode = 14, string? dstPath = null)
+  {
+    if (eventCode is not (14 or 21 or 28))
+      throw new ArgumentException("eventCode must be 14 (SHEETS_RENUMBERED), 21 (ACSM_DATABASE_CHANGED) or 28 (RELOAD_COMPLETE).");
+    using var open = Open(dstPath);
+    var db = open.Db;
+    if (open.OpenedHere) throw new InvalidOperationException("The Sheet Set Manager doesn't have this set open, so there's no palette to refresh.");
+    var before = StateLine(db);
+    IAcSmPersist target = eventCode == 14 ? db.GetSheetSet() : db;
+    db.NotifyRegisteredEventHandlers((AcSmEvent)eventCode, target);
+    return new List<string> { $"Raised {(AcSmEvent)eventCode} on the {(eventCode == 14 ? "sheet set" : "database")}.", $"State before: {before}", $"State after:  {StateLine(db)}",
+      "Ask the user whether the Sheet Set Manager palette now shows the new values." };
   }
 
   /// <summary>Stops the watch; returns the events not read yet.</summary>
@@ -452,7 +505,12 @@ public sealed class SheetSetTools
   internal static List<SheetRow> Rows(AcSmDatabase db)
   {
     var rows = new List<SheetRow>();
-    Walk(db.GetSheetSet(), "", null, (s, subset) => rows.Add(new SheetRow(Id(s), subset, s.GetNumber() ?? "", s.GetTitle() ?? "", s.GetDoNotPlot())));
+    Walk(db.GetSheetSet(), "", null, (s, subset) =>
+    {
+      string? layout = null;
+      try { layout = s.GetLayout()?.GetName(); } catch { }
+      rows.Add(new SheetRow(Id(s), subset, s.GetNumber() ?? "", s.GetTitle() ?? "", s.GetDoNotPlot(), layout));
+    });
     return rows;
   }
 

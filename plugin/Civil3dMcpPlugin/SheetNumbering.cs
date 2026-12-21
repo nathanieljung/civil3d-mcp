@@ -9,7 +9,15 @@ namespace Civil3DMcpPlugin.SheetSetModel;
 /// <summary>A sheet as the numbering rules see it: where it sits in the set and its current values.</summary>
 /// <param name="Id">The sheet's id in the sheet set (stable across sessions).</param>
 /// <param name="Subset">Subset path from the top of the set, "A/B"; empty for sheets directly in the set.</param>
-public sealed record SheetRow(string Id, string Subset, string Number, string Title, bool DoNotPlot = false);
+/// <param name="Layout">The sheet's layout name, when known (lets <see cref="SheetEdit"/> find a sheet by layout).</param>
+public sealed record SheetRow(string Id, string Subset, string Number, string Title, bool DoNotPlot = false, string? Layout = null);
+
+/// <summary>
+/// New values for one sheet (<see cref="SheetNumbering.PlanEdits"/>). <paramref name="Sheet"/> finds it by
+/// sheet id, else layout name, else current number (case ignored); it must match exactly one sheet.
+/// Null keeps the value. Values are literal (no tokens).
+/// </summary>
+public sealed record SheetEdit(string Sheet, string? Number = null, string? Title = null);
 
 /// <summary>
 /// How to renumber sheets. Patterns take tokens: <c>{n}</c> (the sequence number, or <c>{n:000}</c>
@@ -151,6 +159,47 @@ public static class SheetNumbering
     }
 
     return new RenumberPlan(changes, Warnings(sheets, changes), TokenOf(changes));
+  }
+
+  /// <summary>Set values on named sheets: the plan lists those sheets in set order, with the same warnings and token as a rule.</summary>
+  public static RenumberPlan PlanEdits(IReadOnlyList<SheetRow> sheets, IReadOnlyList<SheetEdit> edits)
+  {
+    if (edits.Count == 0) throw new ArgumentException("No sheet edits given.");
+    var bySheet = new Dictionary<string, SheetEdit>(StringComparer.Ordinal);
+    foreach (var e in edits)
+    {
+      if (string.IsNullOrWhiteSpace(e.Sheet)) throw new ArgumentException("A sheet edit has no Sheet (id, layout or number).");
+      if (e.Number == null && e.Title == null) throw new ArgumentException($"The edit for \"{e.Sheet}\" changes nothing: set Number, Title or both.");
+      var row = Find(sheets, e.Sheet.Trim());
+      if (!bySheet.TryAdd(row.Id, e))
+        throw new ArgumentException($"Sheet {row.Id} ({row.Number} {row.Title}) has two edits (\"{bySheet[row.Id].Sheet}\" and \"{e.Sheet}\").");
+    }
+
+    var changes = sheets.Where(s => bySheet.ContainsKey(s.Id)).Select(s =>
+    {
+      var e = bySheet[s.Id];
+      return new RenumberChange(s.Id, s.Subset, s.Number, e.Number?.Trim() ?? s.Number, s.Title, e.Title?.Trim() ?? s.Title);
+    }).ToList();
+    return new RenumberPlan(changes, Warnings(sheets, changes), TokenOf(changes));
+  }
+
+  /// <summary>The one sheet with this id, else layout name, else number.</summary>
+  private static SheetRow Find(IReadOnlyList<SheetRow> sheets, string key)
+  {
+    foreach (var (what, match) in new (string, Func<SheetRow, bool>)[]
+             {
+               ("id", s => Same(s.Id, key)),
+               ("layout", s => s.Layout != null && Same(s.Layout, key)),
+               ("number", s => Same(s.Number, key)),
+             })
+    {
+      var found = sheets.Where(match).ToList();
+      if (found.Count == 1) return found[0];
+      if (found.Count > 1)
+        throw new ArgumentException($"\"{key}\" matches {found.Count} sheets by {what}: " +
+          string.Join("; ", found.Take(5).Select(s => $"{s.Id} ({s.Number} {s.Title}, layout {s.Layout ?? "?"})")) + ". Use the sheet id.");
+    }
+    throw new ArgumentException($"No sheet with id, layout or number \"{key}\".");
   }
 
   /// <summary>Whether the rule touches this sheet.</summary>

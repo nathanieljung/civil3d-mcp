@@ -94,6 +94,40 @@ public class SheetNumberingTests
     Assert.DoesNotContain(plan.Warnings, w => w.Contains("would be on"));
   }
 
+  private static readonly SheetRow[] WithLayouts = Set.Select((s, i) => s with { Layout = $"L{i + 1}" }).ToArray();
+
+  [Fact]
+  public void SheetEdits_FindById_Layout_OrNumber_InSetOrder()
+  {
+    var plan = SheetNumbering.PlanEdits(WithLayouts, new[]
+    {
+      new SheetEdit("8", Title: "Grading Plan"),       // by number
+      new SheetEdit("g3", Number: "C1"),              // by id
+      new SheetEdit("l4", Number: "C2", Title: "Det"), // by layout, case ignored
+    });
+    Assert.Equal(new[] { "g3", "g4", "g5" }, plan.Sheets.Select(s => s.Id));
+    Assert.Equal(new[] { "C1", "C2", "8" }, Numbers(plan));
+    Assert.Equal(new[] { "Site Plan", "Det", "Grading Plan" }, plan.Sheets.Select(s => s.NewTitle));
+    Assert.Equal(3, plan.Changed);
+  }
+
+  [Fact]
+  public void SheetEdits_Problems_Throw()
+  {
+    var dup = WithLayouts.Append(new SheetRow("g6", "", "9", "Copy", Layout: "L9")).ToArray();
+    Assert.Contains("matches 2 sheets by number", Assert.Throws<ArgumentException>(() => SheetNumbering.PlanEdits(dup, new[] { new SheetEdit("9", Title: "x") })).Message);
+    Assert.Contains("No sheet", Assert.Throws<ArgumentException>(() => SheetNumbering.PlanEdits(WithLayouts, new[] { new SheetEdit("zzz", "1") })).Message);
+    Assert.Contains("two edits", Assert.Throws<ArgumentException>(() => SheetNumbering.PlanEdits(WithLayouts, new[] { new SheetEdit("g3", "1"), new SheetEdit("L3", "2") })).Message);
+    Assert.Contains("changes nothing", Assert.Throws<ArgumentException>(() => SheetNumbering.PlanEdits(WithLayouts, new[] { new SheetEdit("g3") })).Message);
+  }
+
+  [Fact]
+  public void SheetEdits_WarnAboutDuplicatesTheyCause()
+  {
+    var plan = SheetNumbering.PlanEdits(WithLayouts, new[] { new SheetEdit("g3", Number: "1") });
+    Assert.Contains(plan.Warnings, w => w.Contains("\"1\" would be on 2 sheets"));
+  }
+
   [Theory]
   [InlineData("{x}", "unknown token")]
   [InlineData("C-{n", "lone brace")]

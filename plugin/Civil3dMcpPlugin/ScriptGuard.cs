@@ -149,6 +149,10 @@ internal static class ScriptGuard
       "In a query, open other drawings with OpenSideDatabase(path) (dispose it when done), which only reads project folders",
     ["Civil3DMcpPlugin.SheetSetModel.SheetSetTools.ApplyRenumber"] =
       "SheetSets.ApplyRenumber saves the sheet set, so it needs civil3d_execute (asks for approval). Show the user PreviewRenumber's Table first",
+    ["Civil3DMcpPlugin.SheetSetModel.SheetSetTools.ApplySheetEdits"] =
+      "SheetSets.ApplySheetEdits saves the sheet set, so it needs civil3d_execute (asks for approval). Show the user PreviewSheetEdits's Table first",
+    ["Civil3DMcpPlugin.SheetSetModel.SheetSetTools.RefreshPalette"] =
+      "SheetSets.RefreshPalette raises Sheet Set Manager events (an experiment), so it needs civil3d_execute (asks for approval)",
   };
 
   private const string ReflectionValue =
