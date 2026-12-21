@@ -10,6 +10,8 @@
     <Civil3DVersion Condition="'$(Civil3DVersion)' == ''">2027</Civil3DVersion>
     <TargetFramework>net10.0-windows</TargetFramework>
     <TargetFramework Condition="$(Civil3DVersion) &lt; 2027">net8.0-windows</TargetFramework>
+    <!-- The 2027 sheet set interop has the cloud (Connected SSM) interfaces; 2025's doesn't -->
+    <DefineConstants Condition="$(Civil3DVersion) &gt;= 2027">$(DefineConstants);ACSM_CLOUD</DefineConstants>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- WinForms for the Claude palette and approval dialog -->
@@ -74,6 +76,15 @@
     </Reference>
     <Reference Include="AeccDbMgd">
       <HintPath>$(AeccReferencesPath)\AeccDbMgd.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <!--
+      Sheet Set Manager (AcSm) COM interfaces. Embedded: the interop references AXDBLib, which AutoCAD
+      doesn't ship as a file, and AutoCAD doesn't load the interop until the SSM palette needs it.
+    -->
+    <Reference Include="AcSmComponents.Interop">
+      <HintPath>$(AcadReferencesPath)\AcSmComponents.Interop.dll</HintPath>
+      <EmbedInteropTypes>True</EmbedInteropTypes>
       <Private>False</Private>
     </Reference>
   </ItemGroup>

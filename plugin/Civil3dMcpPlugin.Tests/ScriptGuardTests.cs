@@ -36,6 +36,10 @@ namespace Civil3dMcpPlugin.Tests
         public class ProfileViewBandItem { public Autodesk.AutoCAD.DatabaseServices.ObjectId Profile1Id { get; set; } }
         public class ProfileViewBandItemCollection { public void RemoveAll() {} }
       }
+      namespace Civil3DMcpPlugin.SheetSetModel
+      {
+        public class SheetSetTools { public object PreviewRenumber(object rule) => null; public object ApplyRenumber(object rule, string token) => null; }
+      }
       """;
 
     private static readonly MetadataReference Stubs = BuildStubs();
@@ -116,6 +120,7 @@ namespace Civil3dMcpPlugin.Tests
     [InlineData("return File.Exists(@\"C:\\temp\\x\");", "ReadText")]
     [InlineData("var r = new StreamReader(@\"C:\\temp\\x\"); return r.ReadToEnd();", "ReadText")]
     [InlineData("new Database().ReadDwgFile(@\"C:\\temp\\x.dwg\"); return null;", "OpenSideDatabase")]
+    [InlineData("return new Civil3DMcpPlugin.SheetSetModel.SheetSetTools().ApplyRenumber(null, \"abc\");", "civil3d_execute")]
     public void Blocked_InQueriesOnly(string code, string reasonPart)
     {
       var why = Violation(code, readOnly: true);
@@ -135,6 +140,7 @@ namespace Civil3dMcpPlugin.Tests
     [InlineData("return new ObjectId().GetObject();")]
     [InlineData("return Activator.CreateInstance(typeof(object));")]
     [InlineData("return Type.GetTypeFromProgID(\"AcSmComponents.AcSmSheetSetMgr.26\");")]
+    [InlineData("return new Civil3DMcpPlugin.SheetSetModel.SheetSetTools().PreviewRenumber(null);")]
     public void Allowed_InQueries(string code)
     {
       Assert.Null(Violation(code, readOnly: true));

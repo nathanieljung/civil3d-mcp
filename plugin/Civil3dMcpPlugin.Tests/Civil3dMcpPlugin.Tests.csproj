@@ -33,6 +33,7 @@
     <Compile Include="..\Civil3dMcpPlugin\ScriptSandbox.cs" Link="Plugin\ScriptSandbox.cs" />
     <Compile Include="..\Civil3dMcpPlugin\ScriptFileAccess.cs" Link="Plugin\ScriptFileAccess.cs" />
     <Compile Include="..\Civil3dMcpPlugin\ScriptCrashMarker.cs" Link="Plugin\ScriptCrashMarker.cs" />
+    <Compile Include="..\Civil3dMcpPlugin\SheetNumbering.cs" Link="Plugin\SheetNumbering.cs" />
   </ItemGroup>
 
   <ItemGroup>

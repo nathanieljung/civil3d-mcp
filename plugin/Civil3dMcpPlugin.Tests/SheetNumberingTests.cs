@@ -1,0 +1,124 @@
+using Civil3DMcpPlugin.SheetSetModel;
+using Xunit;
+
+namespace Civil3dMcpPlugin.Tests;
+
+public class SheetNumberingTests
+{
+  private static readonly SheetRow[] Set =
+  {
+    new("g1", "", "1", "Cover"),
+    new("g2", "G - General", "5", "Notes"),
+    new("g3", "C - Civil", "9", "Site Plan"),
+    new("g4", "C - Civil/Details", "7", "Details"),
+    new("g5", "C - Civil", "8", "Grading", DoNotPlot: true),
+  };
+
+  private static string[] Numbers(RenumberPlan p) => p.Sheets.Select(s => s.NewNumber).ToArray();
+
+  [Fact]
+  public void Sequential_ThroughTheWholeSet_InSetOrder()
+  {
+    var plan = SheetNumbering.Plan(Set, new RenumberRule());
+    Assert.Equal(new[] { "1", "2", "3", "4", "5" }, Numbers(plan));
+    Assert.Equal(4, plan.Changed); // the cover sheet was already 1
+    Assert.Empty(plan.Warnings);
+  }
+
+  [Fact]
+  public void StartStepAndPadding()
+  {
+    var plan = SheetNumbering.Plan(Set, new RenumberRule { Number = "{n:000}", Start = 10, Step = 10 });
+    Assert.Equal(new[] { "010", "020", "030", "040", "050" }, Numbers(plan));
+  }
+
+  [Fact]
+  public void RestartPerSubset_KeepsCountingAcrossANestedSubset()
+  {
+    var plan = SheetNumbering.Plan(Set, new RenumberRule { Number = "{code}{n:00}", RestartPerSubset = true });
+    // g5 is the second sheet of "C - Civil", although "Details" sits between them
+    Assert.Equal(new[] { "01", "G01", "C01", "Details01", "C02" }, Numbers(plan));
+  }
+
+  [Fact]
+  public void SubsetFilter_ByNameOrPath_IncludesNestedSubsets()
+  {
+    Assert.Equal(new[] { "g3", "g4", "g5" }, SheetNumbering.Plan(Set, new RenumberRule { Subsets = new[] { "c - civil" } }).Sheets.Select(s => s.Id));
+    Assert.Equal(new[] { "g4" }, SheetNumbering.Plan(Set, new RenumberRule { Subsets = new[] { "C - Civil/Details" } }).Sheets.Select(s => s.Id));
+    Assert.Equal(new[] { "g4" }, SheetNumbering.Plan(Set, new RenumberRule { Subsets = new[] { "Details" } }).Sheets.Select(s => s.Id));
+  }
+
+  [Fact]
+  public void SkipDoNotPlot_LeavesThoseSheetsOutOfTheSequence()
+  {
+    var plan = SheetNumbering.Plan(Set, new RenumberRule { SkipDoNotPlot = true });
+    Assert.DoesNotContain(plan.Sheets, s => s.Id == "g5");
+    Assert.Equal(new[] { "1", "2", "3", "4" }, Numbers(plan));
+  }
+
+  [Fact]
+  public void Titles_FromAPattern_NumbersKept()
+  {
+    var plan = SheetNumbering.Plan(Set, new RenumberRule { Number = null, Title = "{code}-{n} {title}", Subsets = new[] { "G - General" } });
+    var g2 = Assert.Single(plan.Sheets);
+    Assert.Equal("5", g2.NewNumber);
+    Assert.Equal("G-1 Notes", g2.NewTitle);
+  }
+
+  [Fact]
+  public void LiteralBraces()
+  {
+    var plan = SheetNumbering.Plan(Set, new RenumberRule { Number = "{{{n}}}", Subsets = new[] { "Details" } });
+    Assert.Equal("{1}", Assert.Single(plan.Sheets).NewNumber);
+  }
+
+  [Fact]
+  public void DuplicateNumbers_WithSheetsOutsideTheRule_Warn()
+  {
+    // Renumber only Civil from 1: sheet g1 outside the rule is already "1"
+    var plan = SheetNumbering.Plan(Set, new RenumberRule { Subsets = new[] { "C - Civil" } });
+    Assert.Contains(plan.Warnings, w => w.Contains("\"1\""));
+  }
+
+  [Theory]
+  [InlineData("{x}", "unknown token")]
+  [InlineData("C-{n", "lone brace")]
+  [InlineData("{title:00}", "only {n}")]
+  public void BadPatterns_Throw(string pattern, string why)
+  {
+    var ex = Assert.Throws<ArgumentException>(() => SheetNumbering.Plan(Set, new RenumberRule { Number = pattern }));
+    Assert.Contains(why, ex.Message);
+  }
+
+  [Fact]
+  public void RuleThatChangesNothing_Throws()
+  {
+    Assert.Throws<ArgumentException>(() => SheetNumbering.Plan(Set, new RenumberRule { Number = null }));
+    Assert.Throws<ArgumentException>(() => SheetNumbering.Plan(Set, new RenumberRule { Step = 0 }));
+  }
+
+  [Fact]
+  public void Token_ChangesWhenTheSetOrTheRuleDoes()
+  {
+    var a = SheetNumbering.Plan(Set, new RenumberRule()).Token;
+    Assert.Equal(a, SheetNumbering.Plan(Set, new RenumberRule()).Token);
+    Assert.NotEqual(a, SheetNumbering.Plan(Set, new RenumberRule { Start = 2 }).Token);
+    var edited = Set.Select(s => s.Id == "g3" ? s with { Number = "99" } : s).ToArray();
+    Assert.NotEqual(a, SheetNumbering.Plan(edited, new RenumberRule()).Token);
+  }
+
+  [Fact]
+  public void Table_ListsChangedSheetsOnly()
+  {
+    var table = SheetNumbering.Plan(Set, new RenumberRule()).Table;
+    Assert.DoesNotContain("Cover", table);
+    Assert.Contains("| C - Civil | 9 → 3 | Site Plan |", table);
+  }
+
+  [Theory]
+  [InlineData("C - Civil", "C")]
+  [InlineData("G0 General", "G0")]
+  [InlineData("TS_Traffic", "TS")]
+  [InlineData("Civil", "Civil")]
+  public void CodeOf(string subset, string code) => Assert.Equal(code, SheetNumbering.CodeOf(subset));
+}

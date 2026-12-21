@@ -2,6 +2,7 @@ using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
 using Autodesk.AutoCAD.EditorInput;
 using Autodesk.Civil.ApplicationServices;
+using Civil3DMcpPlugin.SheetSetModel;
 
 namespace Civil3DMcpPlugin;
 
@@ -62,6 +63,23 @@ public class ScriptContext
       db.Dispose();
       throw;
     }
+  }
+
+  // ---- Sheet sets -------------------------------------------------------------------
+
+  private SheetSetTools? _sheetSets;
+
+  /// <summary>
+  /// The Sheet Set Manager: <c>SheetSets.List()</c>, <c>Read()</c>, <c>PreviewRenumber(rule)</c>, and
+  /// <c>ApplyRenumber(rule, token)</c> (civil3d_execute only). A .dst path, when given, must be in the
+  /// drawing's project folders.
+  /// </summary>
+  public SheetSetTools SheetSets => _sheetSets ??= new SheetSetTools(Allowed, Document.Name, CurrentLayout());
+
+  private static string? CurrentLayout()
+  {
+    try { return LayoutManager.Current.CurrentLayout; }
+    catch { return null; }
   }
 
   private string Allowed(string path)

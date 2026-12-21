@@ -46,7 +46,9 @@ public static class RoslynExecutor
         "Autodesk.Civil",
         "Autodesk.Civil.ApplicationServices",
         "Autodesk.Civil.DatabaseServices",
-        "Autodesk.Civil.Settings"
+        "Autodesk.Civil.Settings",
+        // Sheet set helpers (RenumberRule...) for the SheetSets global
+        "Civil3DMcpPlugin.SheetSetModel"
       )
       .WithAllowUnsafe(false)
       // #r and #load resolve nothing: only the assemblies Civil 3D already loaded are usable

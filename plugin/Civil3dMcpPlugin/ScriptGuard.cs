@@ -147,6 +147,8 @@ internal static class ScriptGuard
       "Use civil3d_execute and open the group ForWrite",
     ["Autodesk.AutoCAD.DatabaseServices.Database.ReadDwgFile"] =
       "In a query, open other drawings with OpenSideDatabase(path) (dispose it when done), which only reads project folders",
+    ["Civil3DMcpPlugin.SheetSetModel.SheetSetTools.ApplyRenumber"] =
+      "SheetSets.ApplyRenumber saves the sheet set, so it needs civil3d_execute (asks for approval). Show the user PreviewRenumber's Table first",
   };
 
   private const string ReflectionValue =

@@ -1,0 +1,205 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+
+// Its own namespace so scripts import just these types (RoslynExecutor)
+namespace Civil3DMcpPlugin.SheetSetModel;
+
+/// <summary>A sheet as the numbering rules see it: where it sits in the set and its current values.</summary>
+/// <param name="Id">The sheet's id in the sheet set (stable across sessions).</param>
+/// <param name="Subset">Subset path from the top of the set, "A/B"; empty for sheets directly in the set.</param>
+public sealed record SheetRow(string Id, string Subset, string Number, string Title, bool DoNotPlot = false);
+
+/// <summary>
+/// How to renumber sheets. Patterns take tokens: <c>{n}</c> (the sequence number, or <c>{n:000}</c>
+/// zero-padded), <c>{subset}</c> (the sheet's subset name), <c>{code}</c> (the subset name's first word,
+/// e.g. "C" from "C - Civil"), and <c>{number}</c> / <c>{title}</c> (the sheet's current values).
+/// <c>{{</c> and <c>}}</c> write literal braces.
+/// </summary>
+public sealed class RenumberRule
+{
+  /// <summary>New sheet number pattern; null keeps the numbers.</summary>
+  public string? Number { get; set; } = "{n}";
+
+  /// <summary>New sheet title pattern; null keeps the titles.</summary>
+  public string? Title { get; set; }
+
+  /// <summary>First value of {n}.</summary>
+  public int Start { get; set; } = 1;
+
+  /// <summary>Step between values of {n}.</summary>
+  public int Step { get; set; } = 1;
+
+  /// <summary>Restart {n} at Start in each subset (instead of counting through the whole set).</summary>
+  public bool RestartPerSubset { get; set; }
+
+  /// <summary>Only sheets in these subsets (by name or path, nested subsets included); null or empty: all sheets.</summary>
+  public string[]? Subsets { get; set; }
+
+  /// <summary>Leave sheets marked "Do not plot" alone (they don't take a number in the sequence).</summary>
+  public bool SkipDoNotPlot { get; set; }
+}
+
+/// <summary>One sheet's old and new values.</summary>
+public sealed record RenumberChange(string Id, string Subset, string OldNumber, string NewNumber, string OldTitle, string NewTitle)
+{
+  public bool Changed => OldNumber != NewNumber || OldTitle != NewTitle;
+}
+
+/// <summary>
+/// What a rule would do to a sheet set: every sheet in scope with its old and new values, warnings
+/// (duplicate numbers, empty values), and a token that ApplyRenumber checks so it changes exactly
+/// what the preview showed.
+/// </summary>
+public sealed record RenumberPlan(IReadOnlyList<RenumberChange> Sheets, IReadOnlyList<string> Warnings, string Token)
+{
+  public int InScope => Sheets.Count;
+  public int Changed => Sheets.Count(s => s.Changed);
+
+  /// <summary>The preview as a Markdown table (changed sheets only), for showing the user before approval.</summary>
+  public string Table
+  {
+    get
+    {
+      var rows = Sheets.Where(s => s.Changed).ToList();
+      if (rows.Count == 0) return "No sheet changes.";
+      var sb = new StringBuilder("| Subset | Number | Title |\n|---|---|---|\n");
+      foreach (var r in rows)
+        sb.Append("| ").Append(Cell(r.Subset)).Append(" | ")
+          .Append(Arrow(r.OldNumber, r.NewNumber)).Append(" | ")
+          .Append(Arrow(r.OldTitle, r.NewTitle)).Append(" |\n");
+      return sb.ToString();
+    }
+  }
+
+  private static string Arrow(string from, string to) => from == to ? Cell(from) : $"{Cell(from)} → {Cell(to)}";
+  private static string Cell(string s) => s.Replace("|", "\\|").Replace("\r", " ").Replace("\n", " ");
+}
+
+/// <summary>Applies a <see cref="RenumberRule"/> to sheets. No AutoCAD types, so it's unit tested.</summary>
+public static class SheetNumbering
+{
+  private static readonly Regex Token = new(@"\{\{|\}\}|\{(?<name>[a-z]+)(:(?<fmt>[^{}]*))?\}|[{}]",
+    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+  private static readonly HashSet<string> Tokens = new(StringComparer.OrdinalIgnoreCase) { "n", "subset", "code", "number", "title" };
+
+  /// <summary>The rule applied to the sheets, in sheet set order.</summary>
+  public static RenumberPlan Plan(IReadOnlyList<SheetRow> sheets, RenumberRule rule)
+  {
+    if (rule.Number == null && rule.Title == null)
+      throw new ArgumentException("The rule changes nothing: set Number, Title or both.");
+    if (rule.Step == 0) throw new ArgumentException("Step can't be 0.");
+    Validate(rule.Number, nameof(rule.Number));
+    Validate(rule.Title, nameof(rule.Title));
+
+    var changes = new List<RenumberChange>();
+    // One counter for the set, or one per subset (a nested subset between a subset's sheets has its own)
+    var next = new Dictionary<string, int>(StringComparer.Ordinal);
+    foreach (var sheet in sheets)
+    {
+      if (!InScope(sheet, rule)) continue;
+      var key = rule.RestartPerSubset ? sheet.Subset : "";
+      var n = next.TryGetValue(key, out var v) ? v : rule.Start;
+      next[key] = n + rule.Step;
+
+      var number = rule.Number == null ? sheet.Number : Expand(rule.Number, sheet, n);
+      var title = rule.Title == null ? sheet.Title : Expand(rule.Title, sheet, n);
+      changes.Add(new RenumberChange(sheet.Id, sheet.Subset, sheet.Number, number, sheet.Title, title));
+    }
+
+    return new RenumberPlan(changes, Warnings(sheets, changes), TokenOf(changes));
+  }
+
+  /// <summary>Whether the rule touches this sheet.</summary>
+  public static bool InScope(SheetRow sheet, RenumberRule rule)
+  {
+    if (rule.SkipDoNotPlot && sheet.DoNotPlot) return false;
+    if (rule.Subsets is not { Length: > 0 } wanted) return true;
+    var path = sheet.Subset.Split('/', StringSplitOptions.RemoveEmptyEntries);
+    foreach (var w in wanted)
+    {
+      var want = w.Trim().Trim('/');
+      if (want.Length == 0) continue;
+      var parts = want.Split('/', StringSplitOptions.RemoveEmptyEntries);
+      // A path from the top ("Civil/Plans") or any one subset name ("Plans"), nested subsets included
+      if (parts.Length > 1
+            ? path.Length >= parts.Length && parts.Select((p, i) => Same(p, path[i])).All(x => x)
+            : path.Any(p => Same(p, want)))
+        return true;
+    }
+    return false;
+  }
+
+  /// <summary>The subset name's first word: "C" from "C - Civil", "G0" from "G0 General".</summary>
+  public static string CodeOf(string subsetName)
+  {
+    var m = Regex.Match(subsetName.Trim(), @"^[^\s\-–—_:]+", RegexOptions.CultureInvariant);
+    return m.Success ? m.Value : subsetName.Trim();
+  }
+
+  private static string Expand(string pattern, SheetRow sheet, int n)
+  {
+    var subset = sheet.Subset.Split('/').LastOrDefault() ?? "";
+    return Token.Replace(pattern, m =>
+    {
+      if (m.Value == "{{") return "{";
+      if (m.Value == "}}") return "}";
+      var fmt = m.Groups["fmt"].Success ? m.Groups["fmt"].Value : null;
+      return m.Groups["name"].Value.ToLowerInvariant() switch
+      {
+        "n" => n.ToString(fmt, CultureInfo.InvariantCulture),
+        "subset" => subset,
+        "code" => CodeOf(subset),
+        "number" => sheet.Number,
+        "title" => sheet.Title,
+        _ => m.Value,
+      };
+    }).Trim();
+  }
+
+  private static void Validate(string? pattern, string what)
+  {
+    if (pattern == null) return;
+    foreach (Match m in Token.Matches(pattern))
+    {
+      if (m.Value is "{" or "}")
+        throw new ArgumentException($"{what} pattern \"{pattern}\" has a lone brace; write {{{{ or }}}} for a literal one.");
+      if (m.Groups["name"].Success && !Tokens.Contains(m.Groups["name"].Value))
+        throw new ArgumentException($"{what} pattern \"{pattern}\": unknown token {m.Value}. Tokens: {{n}}, {{n:000}}, {{subset}}, {{code}}, {{number}}, {{title}}.");
+      if (m.Groups["fmt"].Success && !m.Groups["name"].Value.Equals("n", StringComparison.OrdinalIgnoreCase))
+        throw new ArgumentException($"{what} pattern \"{pattern}\": only {{n}} takes a format ({m.Value}).");
+    }
+  }
+
+  private static List<string> Warnings(IReadOnlyList<SheetRow> all, List<RenumberChange> changes)
+  {
+    var warnings = new List<string>();
+    if (changes.Count == 0) warnings.Add("No sheets match the rule's subsets.");
+
+    // Numbers after the change, for the whole set: sheets outside the rule keep theirs
+    var newNumber = changes.ToDictionary(c => c.Id, c => c.NewNumber);
+    var after = all.Select(s => (s.Id, Number: newNumber.TryGetValue(s.Id, out var v) ? v : s.Number)).ToList();
+    foreach (var dup in after.Where(s => s.Number.Length > 0).GroupBy(s => s.Number, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
+      warnings.Add($"Number \"{dup.Key}\" would be on {dup.Count()} sheets.");
+
+    var blankNumbers = changes.Count(c => c.NewNumber.Length == 0 && c.OldNumber.Length > 0);
+    if (blankNumbers > 0) warnings.Add($"{blankNumbers} sheet(s) would get an empty number.");
+    var blankTitles = changes.Count(c => c.NewTitle.Length == 0 && c.OldTitle.Length > 0);
+    if (blankTitles > 0) warnings.Add($"{blankTitles} sheet(s) would get an empty title.");
+    return warnings;
+  }
+
+  /// <summary>Short hash of every sheet's old and new values: changes when the set or the rule does.</summary>
+  private static string TokenOf(IEnumerable<RenumberChange> changes)
+  {
+    var sb = new StringBuilder();
+    foreach (var c in changes)
+      sb.Append(c.Id).Append('\u001f').Append(c.OldNumber).Append('\u001f').Append(c.NewNumber).Append('\u001f')
+        .Append(c.OldTitle).Append('\u001f').Append(c.NewTitle).Append('\u001e');
+    return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())))[..12].ToLowerInvariant();
+  }
+
+  private static bool Same(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
+}
