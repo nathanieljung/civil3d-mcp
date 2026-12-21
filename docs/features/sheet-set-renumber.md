@@ -57,8 +57,27 @@ First version:
   Once the file became writable, SSM flushed the pending changes by itself.
 - Undocumented `IAcSmDatabase_Internal3` / `IAcSmSheetSetMgr_Internal2` have change-queue methods (`AddChange`,
   `MergeChangesFromWebSSM`, `SaveToFileForced`). Changes seem to flow web → desktop. Not used.
+- **Cloud renumber not saved (2026-12-21):** on a cloud-connected set whose `.dst` was writable, `ApplyRenumber`
+  returned `Saved = false`. The numbers changed in memory only, and whether they were saved later is unconfirmed. So
+  the read-only check alone doesn't catch it. Now the preview warns on cloud sets, the result says NOT SAVED and tells
+  the user to save the set from the Sheet Set Manager, and `Read()` returns `FileWritten` to check later.
 - The test log is at `%LOCALAPPDATA%\Civil3dMcp\claude\ssm-web-test-results.md` (not in the repo: it names a
   production project).
+
+## Sheet fields (tested 2026-12-21, Civil 3D 2027)
+
+- Use `AcSm` fields: `%<\AcSm Sheet.Number>%` and `%<\AcSm Sheet.Title>%` (add `\f "%tc1"` for uppercase), set with
+  `AttributeReference.SetField`, then `AddNewlyCreatedDBObject` and `Evaluate()`. `AcVar CurrentSheetNumber` /
+  `CurrentSheetTitle` fields made through the API show `####` (child status OtherError, no message), even with a
+  valid `AcSheetSetData` link. The Field dialog makes AcSm fields too.
+- AcSm sheet fields store no link to a sheet: each resolves to the sheet for the layout it's on, so one field code
+  works on every layout. The drawing must belong to the set (`AcSheetSetData` in its named object dictionary).
+- Check the child field (`GetChildren()[0].EvaluationStatus.Status`, `GetStringValue()`) and the attribute's
+  `TextString`. The top-level field always reports Success.
+- `Field.GetData` takes string keys only, and fields have no way to list or count their data items. Dialog-made fields store no
+  data keys, so there's nothing hidden to copy.
+- The `sheet_fields` skill puts these fields in a title block's attributes on every layout and reports the ones that
+  failed.
 
 ## Prior art
 
@@ -69,8 +88,10 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
 
 ## Next steps
 
-1. Try `SheetSets.Read()` and a renumber preview/apply in Civil 3D 2027 on a **copy** of a file set (after a restart,
-   so the new plugin code loads). Check that `Saved` is true and SSM shows the new numbers.
-2. Try a cloud-connected set: the read-only refusal, and a renumber once the file is writable. Check that Desktop
-   Connector uploads a new version.
-3. Build field updating (phase 3).
+1. Try a renumber on a **copy** of a file set and check that `Saved` is true and SSM shows the new numbers.
+2. Cloud sets: confirm whether the earlier `Saved = false` renumber was saved from SSM (`Read().FileWritten`, ACC
+   version history). Test a cloud set locked by someone else (should be refused). If cloud saves never reach the disk
+   through the API, decide whether to refuse cloud sets in `ApplyRenumber` or look at
+   `IAcSmDatabase_Internal3.SaveToFileForced` on a throwaway set.
+3. Field updating (phase 3): after a renumber, evaluate the AcSm fields in each affected drawing. Untested: whether
+   AcSm fields evaluate in a side database (not open in the editor), or whether drawings must be opened.

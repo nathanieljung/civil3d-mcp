@@ -13,8 +13,9 @@ public sealed record SheetInfo(
   string? Layout, string? Drawing, IReadOnlyDictionary<string, string> Properties);
 
 /// <summary>A sheet set read by <see cref="SheetSetTools.Read"/>: its properties, subsets in order, and every sheet in order.</summary>
+/// <param name="FileWritten">When the .dst was last written (UTC): shows whether a renumber reached the disk.</param>
 public sealed record SheetSetInfo(
-  string Name, string File, string Description, bool ReadOnly, bool? CloudBased, string Lock,
+  string Name, string File, string Description, bool ReadOnly, bool? CloudBased, string Lock, DateTime? FileWritten,
   IReadOnlyDictionary<string, string> Properties, IReadOnlyList<string> Subsets, IReadOnlyList<SheetInfo> Sheets);
 
 /// <summary>What <see cref="SheetSetTools.ApplyRenumber"/> did.</summary>
@@ -77,8 +78,9 @@ public sealed class SheetSetTools
         layout, drawing, Properties(sheet.GetCustomPropertyBag())));
     });
     var file = db.GetFileName();
+    var written = Stamp(file).Item1;
     return new SheetSetInfo(set.GetName(), file, set.GetDesc() ?? "", IsReadOnly(file), CloudBased(db), LockName(db),
-      Properties(set.GetCustomPropertyBag()), subsets, sheets);
+      written == default ? null : written, Properties(set.GetCustomPropertyBag()), subsets, sheets);
   }
 
   /// <summary>
@@ -89,8 +91,18 @@ public sealed class SheetSetTools
   public RenumberPlan PreviewRenumber(RenumberRule rule, string? dstPath = null)
   {
     using var open = Open(dstPath);
-    return SheetNumbering.Plan(Rows(open.Db), rule);
+    var plan = SheetNumbering.Plan(Rows(open.Db), rule);
+    var file = open.Db.GetFileName();
+    var extra = new List<string>();
+    if (IsReadOnly(file)) extra.Add("The sheet set file is read-only, so ApplyRenumber will refuse. " + ReadOnlyHint(open.Db));
+    else if (CloudBased(open.Db) == true) extra.Add(CloudSaveWarning);
+    // Warnings aren't part of the token, so adding them here doesn't change what ApplyRenumber checks
+    return extra.Count == 0 ? plan : plan with { Warnings = plan.Warnings.Concat(extra).ToList() };
   }
+
+  private const string CloudSaveWarning =
+    "Cloud-connected set: a renumber has changed the numbers in the Sheet Set Manager without writing the .dst (Saved = false). " +
+    "After applying, the user may need to save the set from the Sheet Set Manager.";
 
   /// <summary>
   /// Renumbers the sheets as the preview with this <paramref name="token"/> showed, and saves the .dst.
@@ -148,8 +160,10 @@ public sealed class SheetSetTools
     var saved = false;
     for (var i = 0; i < 20 && !(saved = Stamp(file) != before); i++) Thread.Sleep(100);
     if (!saved)
-      notes.Add("The .dst file didn't change on disk, so the new numbers may only be in memory. Check the Sheet Set Manager, " +
-                "and don't close it until the set is saved. " + ReadOnlyHint(db));
+      notes.Add("NOT SAVED: the .dst file on disk didn't change, so the new numbers are only in the Sheet Set Manager's memory and " +
+                "are lost if Civil 3D closes first. Tell the user to save the set from the Sheet Set Manager, then check with " +
+                "SheetSets.Read() that FileWritten is later than " + before.Item1.ToString("u") + "." +
+                (CloudBased(db) == true ? " This is a cloud-connected set: Desktop Connector uploads it only after the .dst is written." : ""));
     notes.Add("Sheet number and title fields in the drawings show the new values after the drawings are opened and their fields updated (UPDATEFIELD or REGEN).");
     return new RenumberResult(changed, saved, file, notes);
   }
