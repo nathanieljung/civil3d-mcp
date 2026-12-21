@@ -18,8 +18,8 @@ First version:
    properties), with read-only, cloud and lock state. *(built)*
 2. **Renumber from a rule:** sequential numbers (whole set or per subset, start, step, padding) and pattern-based numbers
    or titles (subset code + index). A preview table first; the change only after the user approves it. *(built)*
-3. **Update fields:** after a renumber, open each affected drawing, update its sheet fields, save, and report drawings
-   that were locked or missing. *(next)*
+3. **Update fields:** *(decided: not needed)* AcSm sheet fields update when each drawing is opened, saved or plotted;
+   the palette doesn't write drawings for this (see "Field updating in closed drawings").
 
 ## Design
 
@@ -134,7 +134,7 @@ covers this; anything found depends on undocumented behaviour.
    sheet differences after database-level events. It also polls the state every 3 s (a UI timer, on the main thread),
    because a cloud save raises no event. `SheetSets.State()` reads the cloud file id, revision, fingerprint, lock
    owner and dirty flag. Skill `watch_sheet_set`.
-2. *(built, untested)* A plain API edit on the shared set: `ApplyRenumber` no longer refuses a read-only `.dst` when
+2. *(built, works on 2027)* A plain API edit on the shared set: `ApplyRenumber` no longer refuses a read-only `.dst` when
    the set is cloud-connected and open in the SSM. It edits the SSM's copy (`LockDb`, `SetNumber`/`SetTitle`,
    `UnlockDb(commit)`) and leaves the cloud save to the SSM. Guards:
    - Only from rest: the lock must be unlocked (not an unsaved local edit, remote changes arriving or a reload).
@@ -159,11 +159,8 @@ covers this; anything found depends on undocumented behaviour.
    1.8 s later), and a 252-edit batch matched by sheet id in one lock cycle of about 1 s (one diff of 252 changes;
    reading the set back confirmed every value). The token matched when the execute script rebuilt the edit list the
    same way as the preview.
-3. If it isn't pushed: `NotifyRegisteredEventHandlers` with a change event, which may be what the user's manual
-   actions did when a renumber was saved late.
-4. Last resort: `AddChange` (arguments guessed from the `.dst` XML).
-
-Fallback: keep an approved renumber and apply it when the set becomes writable (the known working path).
+Experiments 3 (`NotifyRegisteredEventHandlers` to push a change) and 4 (`AddChange`) weren't needed: the plain edit
+is saved and pushed by the SSM itself.
 
 ## Sheet fields (tested 2026-12-21, Civil 3D 2027)
 
@@ -191,10 +188,9 @@ Fallback: keep an approved renumber and apply it when the set becomes writable (
 - Blank sheet numbers show the field's placeholder `----` in the drawing; not stale.
 - Seen once: a `%<\AcSm SheetSet.Total Sheets>%` field read 281 in a set of 284 sheets, unchanged after evaluating.
   Not investigated (it may count only some sheets).
-- Not built yet: saving. Writing closed drawings means `ReadDwgFile` for write, `EvaluateFields`, `SaveAs` to the
-  same path, and on ACC folders Desktop Connector uploading each one. To decide: which drawings (only those a
-  renumber touched, never ones the project marks off-limits), drawings someone else has open, and the version and
-  thumbnail a side-database save writes.
+- **Decision (2026-12-21): the palette doesn't write drawings to update fields.** They update when opened, saved or
+  plotted, and writing closed project drawings (each uploaded by Desktop Connector on ACC) isn't worth the risk. The
+  apply result says so. Phase 3 is closed.
 
 ## Prior art
 
@@ -218,5 +214,4 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
    numbers its titles by discipline, most keep titles as names). Since `{title±k}` shifts the last number, the
    preview warns about shifted values shaped unlike the rest (`OddShapes`: "PLAN STA 10+00" among "C1.04"s).
    Possible later: shifting a sheet's custom property the same way.
-4. Field updating (phase 3): after a renumber, evaluate the AcSm fields in each affected drawing. Untested: whether
-   AcSm fields evaluate in a side database (not open in the editor), or whether drawings must be opened.
+5. *(decided: not built)* Field updating (phase 3): drawings update their sheet fields when opened, saved or plotted.

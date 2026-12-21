@@ -223,7 +223,8 @@ public sealed class SheetSetTools
   }
 
   private const string FieldsNote =
-    "Sheet number and title fields in the drawings show the new values after the drawings are opened and their fields updated (UPDATEFIELD or REGEN).";
+    "Sheet number and title fields update by themselves when each drawing is opened, regenerated, saved or plotted (FIELDEVAL); " +
+    "until then a closed drawing's file (e.g. in the ACC viewer) shows the old values. Nothing else to do.";
 
   /// <summary>Sets the plan's new values inside one LockDb/UnlockDb; returns the sheets changed.</summary>
   private static int Edit(AcSmDatabase db, RenumberPlan plan)
