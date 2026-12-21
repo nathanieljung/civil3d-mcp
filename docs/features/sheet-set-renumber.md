@@ -131,9 +131,18 @@ covers this; anything found depends on undocumented behaviour.
    sheet differences after database-level events. It also polls the state every 3 s (a UI timer, on the main thread),
    because a cloud save raises no event. `SheetSets.State()` reads the cloud file id, revision, fingerprint, lock
    owner and dirty flag. Skill `watch_sheet_set`.
-2. A plain API edit on the shared set (an experimental switch past the read-only refusal): `LockDb`, `SetNumber` on one
-   sheet, `UnlockDb(commit)`. Does the lock go to "locked here" as with a UI edit, does the fingerprint change after the
-   save, and does the second user see it? Test on a scratch cloud set, not a project set.
+2. *(built, untested)* A plain API edit on the shared set: `ApplyRenumber` no longer refuses a read-only `.dst` when
+   the set is cloud-connected and open in the SSM. It edits the SSM's copy (`LockDb`, `SetNumber`/`SetTitle`,
+   `UnlockDb(commit)`) and leaves the cloud save to the SSM. Guards:
+   - Only from rest: the lock must be unlocked (not an unsaved local edit, remote changes arriving or a reload).
+   - Not on a set opened by path (it would be a plain local copy, not the SSM's cloud set).
+   - Civil 3D 2027 only. Earlier versions refuse. Later versions refuse unless `allowUntestedVersion: true` (a soft
+     block: the user agrees to try it).
+   - No waiting afterwards: the call runs on AutoCAD's main thread, where the SSM saves, so the 2 s file check of the
+     file-set path could hold the save up. (That wait may explain the earlier late saves.)
+   - The result carries the state before and after, and warns about sheets whose values didn't take in the SSM's copy.
+   To learn: does the edit fire `MODIFIED_BY_USER`, does the lock go to "locked here" and back to unlocked (the save),
+   and does a second user see it? Run with a watch, on a scratch cloud set first, one sheet first.
 3. If it isn't pushed: `NotifyRegisteredEventHandlers` with a change event, which may be what the user's manual
    actions did when a renumber was saved late.
 4. Last resort: `AddChange` (arguments guessed from the `.dst` XML).
@@ -165,8 +174,9 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
 ## Next steps
 
 1. Try a renumber on a **copy** of a file set and check that `Saved` is true and SSM shows the new numbers.
-2. Cloud sets: experiment 2 on a scratch shared cloud set (polling is confirmed: it catches the lock and the save).
-   This is the highest-value gap: a large fix (about 150 edits in the last test) has to be typed into the SSM by hand.
+2. Cloud sets: run experiment 2 (built) on a scratch shared cloud set with a watch and a second user. This is the
+   highest-value gap: a large fix (about 150 edits in the last test) had to be typed into the SSM by hand. If the
+   edit isn't saved, try experiment 3.
 3. A per-sheet setter: given sheet ids (or layouts) and new numbers/titles, the same preview, token and apply flow as
    the renumber.
 4. Field updating (phase 3): after a renumber, evaluate the AcSm fields in each affected drawing. Untested: whether

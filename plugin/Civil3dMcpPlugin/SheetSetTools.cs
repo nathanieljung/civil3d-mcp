@@ -108,8 +108,10 @@ public sealed class SheetSetTools
     var plan = SheetNumbering.Plan(Rows(open.Db), rule);
     var file = open.Db.GetFileName();
     var extra = new List<string>();
-    if (IsReadOnly(file)) extra.Add("The sheet set file is read-only, so ApplyRenumber will refuse. " + ReadOnlyHint(open.Db));
-    else if (CloudBased(open.Db) == true) extra.Add(CloudSaveWarning);
+    var cloud = CloudBased(open.Db) == true;
+    if (IsReadOnly(file) && cloud && !open.OpenedHere) extra.Add(CloudSharedWarning());
+    else if (IsReadOnly(file)) extra.Add("The sheet set file is read-only, so ApplyRenumber will refuse. " + ReadOnlyHint(open.Db));
+    else if (cloud) extra.Add(CloudSaveWarning);
     // Warnings aren't part of the token, so adding them here doesn't change what ApplyRenumber checks
     return extra.Count == 0 ? plan : plan with { Warnings = plan.Warnings.Concat(extra).ToList() };
   }
@@ -119,12 +121,30 @@ public sealed class SheetSetTools
     "doesn't change, so ApplyRenumber can't confirm the save (Saved = false). Keep Civil 3D open and check the new numbers " +
     "in the Sheet Set Manager.";
 
+  private static string CloudSharedWarning()
+  {
+    var major = App.Version.Major;
+    if (major < CloudTestedMajor) return "Shared cloud set: ApplyRenumber needs Civil 3D 2027 to save it, so it will refuse.";
+    return "Shared cloud set (EXPERIMENTAL): ApplyRenumber makes the changes in the Sheet Set Manager's copy and leaves the cloud " +
+           "save to it; the API can't confirm the save. Start SheetSets.Watch before applying, and have the user check the result. " +
+           (major > CloudTestedMajor
+             ? $"Tested on Civil 3D 2027 only; this is AutoCAD {App.Version}, so ApplyRenumber refuses unless the user agrees to " +
+               "try it (allowUntestedVersion: true)."
+             : "Tested on Civil 3D 2027.");
+  }
+
+  /// <summary>Civil 3D 2027 (AutoCAD major version 26): the only version the cloud path was tested on.</summary>
+  private const int CloudTestedMajor = 26;
+
   /// <summary>
   /// Renumbers the sheets as the preview with this <paramref name="token"/> showed, and saves the .dst.
-  /// Refuses, changing nothing, when the sheet set changed since the preview, the .dst is read-only
-  /// (e.g. a cloud set Desktop Connector hasn't given this machine yet), or someone else has it locked.
+  /// Refuses, changing nothing, when the sheet set changed since the preview, the .dst is read-only, or
+  /// someone else has it locked. Exception, experimental: a shared cloud-connected set that the Sheet Set
+  /// Manager has open (its local .dst is a read-only cache) is edited in the Sheet Set Manager's copy, which
+  /// saves to the cloud itself, as after an edit in its Rename and Renumber dialog. Tested on Civil 3D 2027
+  /// only; on later versions it refuses unless <paramref name="allowUntestedVersion"/> is true (the user agreed).
   /// </summary>
-  public RenumberResult ApplyRenumber(RenumberRule rule, string token, string? dstPath = null)
+  public RenumberResult ApplyRenumber(RenumberRule rule, string token, string? dstPath = null, bool allowUntestedVersion = false)
   {
     using var open = Open(dstPath);
     var db = open.Db;
@@ -136,10 +156,13 @@ public sealed class SheetSetTools
         "The sheet set or the rule changed since the preview (token mismatch). Nothing was changed. Run PreviewRenumber again and show the user the new table.");
     if (plan.Changed == 0) return new RenumberResult(0, false, file, new[] { "Nothing to change." });
 
-    // A read-only .dst takes the edits in memory and drops them on save with no error, so stop here
     if (IsReadOnly(file))
+    {
+      if (CloudBased(db) == true && !open.OpenedHere) return ApplyCloud(db, file, plan, allowUntestedVersion);
+      // A read-only .dst takes the edits in memory and drops them on save with no error, so stop here
       throw new InvalidOperationException(
         $"The sheet set file is read-only, so the Sheet Set Manager can't save it. Nothing was changed. {ReadOnlyHint(db)}");
+    }
     var status = db.GetLockStatus();
     if (status != AcSmLockStatus.AcSmLockStatus_UnLocked && status != AcSmLockStatus.AcSmLockStatus_Locked_Local)
     {
@@ -150,9 +173,33 @@ public sealed class SheetSetTools
     }
 
     var before = Stamp(file);
-    var byId = plan.Sheets.Where(s => s.Changed).ToDictionary(s => s.Id);
     var notes = new List<string>();
-    int changed = 0;
+    var changed = Edit(db, plan);
+
+    // The save happens on unlock; give the file a moment, then check it was rewritten.
+    // Not the fingerprint: on cloud sets it changes when the lock is taken, not on save.
+    var saved = false;
+    for (var i = 0; i < 20 && !(saved = Stamp(file) != before); i++) Thread.Sleep(100);
+    if (!saved)
+      notes.Add("NOT SAVED YET: the .dst file hasn't changed, so the new numbers may only be in the Sheet Set Manager's memory. " +
+                (CloudBased(db) == true
+                  ? "On cloud-connected sets the Sheet Set Manager saves to the cloud later by itself (after minutes, or when the user " +
+                    "clicks off the set, opens a sheet or the set's properties), and the local .dst may never change, so the API " +
+                    "can't confirm it. Ask the user to check the numbers in the Sheet Set Manager. "
+                  : $"Check with SheetSets.Read() that FileWritten is later than {before.Item1:u}. ") +
+                "Tell the user not to close Civil 3D until it's saved.");
+    notes.Add(FieldsNote);
+    return new RenumberResult(changed, saved, file, notes);
+  }
+
+  private const string FieldsNote =
+    "Sheet number and title fields in the drawings show the new values after the drawings are opened and their fields updated (UPDATEFIELD or REGEN).";
+
+  /// <summary>Sets the plan's new values inside one LockDb/UnlockDb; returns the sheets changed.</summary>
+  private static int Edit(AcSmDatabase db, RenumberPlan plan)
+  {
+    var byId = plan.Sheets.Where(s => s.Changed).ToDictionary(s => s.Id);
+    var changed = 0;
     db.LockDb(db);
     var commit = false;
     try
@@ -170,21 +217,59 @@ public sealed class SheetSetTools
     {
       db.UnlockDb(db, commit);
     }
+    return changed;
+  }
 
-    // The save happens on unlock; give the file a moment, then check it was rewritten.
-    // Not the fingerprint: on cloud sets it changes when the lock is taken, not on save.
-    var saved = false;
-    for (var i = 0; i < 20 && !(saved = Stamp(file) != before); i++) Thread.Sleep(100);
-    if (!saved)
-      notes.Add("NOT SAVED YET: the .dst file hasn't changed, so the new numbers may only be in the Sheet Set Manager's memory. " +
-                (CloudBased(db) == true
-                  ? "On cloud-connected sets the Sheet Set Manager saves to the cloud later by itself (after minutes, or when the user " +
-                    "clicks off the set, opens a sheet or the set's properties), and the local .dst may never change, so the API " +
-                    "can't confirm it. Ask the user to check the numbers in the Sheet Set Manager. "
-                  : $"Check with SheetSets.Read() that FileWritten is later than {before.Item1:u}. ") +
-                "Tell the user not to close Civil 3D until it's saved.");
-    notes.Add("Sheet number and title fields in the drawings show the new values after the drawings are opened and their fields updated (UPDATEFIELD or REGEN).");
-    return new RenumberResult(changed, saved, file, notes);
+  /// <summary>
+  /// Experimental: edits a shared cloud set in the Sheet Set Manager's open copy and leaves the save to it.
+  /// Doesn't wait afterwards: this runs on AutoCAD's main thread, where the Sheet Set Manager saves.
+  /// </summary>
+  private RenumberResult ApplyCloud(AcSmDatabase db, string file, RenumberPlan plan, bool allowUntestedVersion)
+  {
+    var major = App.Version.Major;
+    if (major < CloudTestedMajor)
+      throw new InvalidOperationException("Saving to cloud-connected sheet sets needs Civil 3D 2027. Nothing was changed.");
+    if (major > CloudTestedMajor && !allowUntestedVersion)
+      throw new InvalidOperationException(
+        $"Saving to cloud-connected sheet sets was tested on Civil 3D 2027 only, and this is a later version (AutoCAD {App.Version}). " +
+        "Nothing was changed. Tell the user; if they want to try anyway, run it again with allowUntestedVersion: true, and check the " +
+        "result in the Sheet Set Manager.");
+
+    // Only from rest: not while the user has an edit open here, someone else's changes are arriving, or the set is reloading
+    var status = db.GetLockStatus();
+    if (status != AcSmLockStatus.AcSmLockStatus_UnLocked)
+    {
+      var why = status == AcSmLockStatus.AcSmLockStatus_Locked_Local
+        ? "an edit in the Sheet Set Manager on this machine hasn't been saved yet (ask the user to close its dialogs and click off the set, then wait a few seconds)"
+        : $"its state is {LockName(db)}";
+      throw new InvalidOperationException($"The sheet set isn't ready for changes: {why}. Nothing was changed. Try again shortly.");
+    }
+
+    var stateBefore = StateLine(db);
+    var changed = Edit(db, plan);
+
+    // Check the values took in the Sheet Set Manager's copy
+    var now = Rows(db).ToDictionary(r => r.Id);
+    var missed = plan.Sheets.Where(c => c.Changed &&
+      (!now.TryGetValue(c.Id, out var r) || r.Number != c.NewNumber || r.Title != c.NewTitle)).ToList();
+
+    var notes = new List<string>
+    {
+      "EXPERIMENTAL cloud save: the changes were made in the Sheet Set Manager's copy of this shared cloud set, which saves to " +
+      "the cloud by itself, as after an edit in its Rename and Renumber dialog. The local .dst never changes, so Saved is false " +
+      "and the API can't confirm the save." + (major > CloudTestedMajor ? $" Untested version (AutoCAD {App.Version}): the user agreed to try." : ""),
+      "To confirm: with SheetSets.Watch running, expect the lock to be released (\"state changed, no event\") within seconds to " +
+      "minutes; then ask the user to check the numbers in the Sheet Set Manager, and if possible a second user, or reopen the set. " +
+      "If the lock never comes back to unlocked or the second user doesn't see the changes, tell the user the cloud save didn't " +
+      "work and the changes must be made in the Sheet Set Manager.",
+      $"State before: {stateBefore}",
+      $"State after:  {StateLine(db)}",
+    };
+    if (missed.Count > 0)
+      notes.Add($"WARNING: {missed.Count} sheet(s) don't show the new values in the Sheet Set Manager's copy: " +
+                string.Join("; ", missed.Take(10).Select(c => $"{c.Id} ({c.OldNumber})")) + ".");
+    notes.Add(FieldsNote);
+    return new RenumberResult(changed, false, file, notes);
   }
 
   // ---- Diagnostics (experiments with cloud-connected sets) ------------------------
@@ -439,8 +524,8 @@ public sealed class SheetSetTools
 
   private static string ReadOnlyHint(AcSmDatabase db) =>
     CloudBased(db) == true
-      ? "It's a cloud-connected set: the local .dst is a read-only cache and the Sheet Set Manager saves edits to the cloud, " +
-        "which the API can't do yet. Make the change in the Sheet Set Manager (PreviewRenumber's Table lists every sheet to change)."
+      ? "It's a cloud-connected set that the Sheet Set Manager doesn't have open, so its local .dst is only a read-only cache. " +
+        "Ask the user to open the set in the Sheet Set Manager, then preview and apply again."
       : "Check that the file isn't marked read-only and that no one else has it open.";
 
   private static (DateTime, long) Stamp(string file)

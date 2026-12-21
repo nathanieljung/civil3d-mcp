@@ -50,7 +50,24 @@ return SheetSets.ApplyRenumber(rule, "TOKEN_FROM_PREVIEW", null);
   subset name's first word ("C" from "C - Civil"), `{number}` / `{title}` the sheet's current values. `{{` and `}}`
   are literal braces.
 - Sheets are numbered in sheet set order. To change the order, the user reorders sheets in the Sheet Set Manager.
-- It refuses when the `.dst` is read-only (a cloud-connected set Desktop Connector hasn't given this machine) or
-  locked by someone else. Tell the user why; don't try to work around it.
+- It refuses when the `.dst` is read-only or locked by someone else. Tell the user why; don't try to work around it.
 - Result `Saved` false: the edits may only be in memory. Tell the user to check the Sheet Set Manager before closing it.
+
+## Shared cloud sets (experimental, Civil 3D 2027)
+
+A shared cloud-connected set (`CloudBased` true, `ReadOnly` true) open in the Sheet Set Manager is edited in the
+Sheet Set Manager's copy, which saves to the cloud by itself, as after its Rename and Renumber dialog. The preview
+warning says so. Before applying:
+
+1. Tell the user it's experimental and that the API can't confirm the cloud save; suggest a small change first.
+2. Start a watch in a query: `SheetSets.Watch(null)`.
+3. Apply in civil3d_execute as above. It refuses while the set is locked (an unsaved edit in the Sheet Set Manager on
+   this machine, remote changes arriving, a reload); ask the user to close its dialogs and click off the set, wait a
+   few seconds and try again (preview again if the token no longer matches).
+4. Read `SheetSets.WatchEvents()` after a few seconds and again later. Report `MODIFIED_BY_USER`, the lock going
+   back to unlocked (`state changed, no event`) and any `diff`. Then ask the user to check the Sheet Set Manager,
+   and a second user if possible. Report what happened faithfully, including no save.
+
+Later than Civil 3D 2027, `ApplyRenumber` refuses: tell the user it was tested on 2027 only, and pass
+`allowUntestedVersion: true` (the 4th argument) only after they agree to try it.
 - Sheet number and title fields in drawings update when each drawing's fields are updated (UPDATEFIELD or REGEN).
