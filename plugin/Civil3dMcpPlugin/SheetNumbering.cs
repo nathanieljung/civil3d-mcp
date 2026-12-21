@@ -104,9 +104,23 @@ public static class SheetDiff
   }
 }
 
+/// <summary>A sheet number used by more than one sheet.</summary>
+/// <param name="Ids">The sheets, in set order.</param>
+/// <param name="SameTitle">They have the same title too (likely a copied sheet).</param>
+public sealed record DuplicateNumber(string Number, IReadOnlyList<string> Ids, bool SameTitle);
+
 /// <summary>Applies a <see cref="RenumberRule"/> to sheets. No AutoCAD types, so it's unit tested.</summary>
 public static class SheetNumbering
 {
+  /// <summary>Numbers on more than one sheet (case ignored, blanks left out), in set order.</summary>
+  public static List<DuplicateNumber> Duplicates(IEnumerable<SheetRow> rows) =>
+    rows.Where(s => s.Number.Length > 0)
+      .GroupBy(s => s.Number, StringComparer.OrdinalIgnoreCase)
+      .Where(g => g.Count() > 1)
+      .Select(g => new DuplicateNumber(g.Key, g.Select(s => s.Id).ToList(),
+        g.Select(s => s.Title).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1))
+      .ToList();
+
   private static readonly Regex Token = new(@"\{\{|\}\}|\{(?<name>[a-z]+)(:(?<fmt>[^{}]*))?\}|[{}]",
     RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
@@ -207,9 +221,13 @@ public static class SheetNumbering
 
     // Numbers after the change, for the whole set: sheets outside the rule keep theirs
     var newNumber = changes.ToDictionary(c => c.Id, c => c.NewNumber);
-    var after = all.Select(s => (s.Id, Number: newNumber.TryGetValue(s.Id, out var v) ? v : s.Number)).ToList();
-    foreach (var dup in after.Where(s => s.Number.Length > 0).GroupBy(s => s.Number, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
-      warnings.Add($"Number \"{dup.Key}\" would be on {dup.Count()} sheets.");
+    var after = all.Select(s => newNumber.TryGetValue(s.Id, out var v) ? s with { Number = v } : s).ToList();
+    // A duplicate the set already has on the same sheets isn't caused by the rule: say so
+    var already = Duplicates(all).Select(d => Key(d)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    foreach (var dup in Duplicates(after))
+      warnings.Add(already.Contains(Key(dup))
+        ? $"Number \"{dup.Number}\" is already on {dup.Ids.Count} sheets; the rule leaves them as they are."
+        : $"Number \"{dup.Number}\" would be on {dup.Ids.Count} sheets.");
 
     var blankNumbers = changes.Count(c => c.NewNumber.Length == 0 && c.OldNumber.Length > 0);
     if (blankNumbers > 0) warnings.Add($"{blankNumbers} sheet(s) would get an empty number.");
@@ -217,6 +235,8 @@ public static class SheetNumbering
     if (blankTitles > 0) warnings.Add($"{blankTitles} sheet(s) would get an empty title.");
     return warnings;
   }
+
+  private static string Key(DuplicateNumber d) => d.Number + "\n" + string.Join("\n", d.Ids);
 
   /// <summary>Short hash of every sheet's old and new values: changes when the set or the rule does.</summary>
   private static string TokenOf(IEnumerable<RenumberChange> changes)

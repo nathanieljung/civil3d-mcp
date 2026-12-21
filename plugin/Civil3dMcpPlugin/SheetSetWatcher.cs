@@ -13,7 +13,8 @@ public sealed record SheetSetEvent(DateTime Time, string Source, string Event, s
 /// (Connected SSM) sets sync edits between users. On each event it also notes changes in lock, fingerprint,
 /// read-only, file time and revision, and on database-level events compares every sheet's number and title
 /// with the last snapshot (no event names the sheet that changed). The state is also polled every few
-/// seconds, because a cloud save raises no event (only the lock and fingerprint change). Kept for the
+/// seconds, because on cloud sets taking the lock (the fingerprint changes) and saving (the lock is
+/// released) raise no event. Kept for the
 /// Civil 3D session, also appended to ssm-events.log in the palette's work folder.
 /// </summary>
 [ComVisible(true)]
@@ -129,7 +130,7 @@ public sealed class SheetSetWatcher : IAcSmEvents
     }
   }
 
-  // Timer: catches what raises no event (a cloud save releases the lock and changes the fingerprint silently)
+  // Timer: catches what raises no event (on cloud sets, taking the lock and saving)
   private void Poll()
   {
     if (_inHandler) return;

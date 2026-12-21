@@ -43,9 +43,16 @@ return SheetSets.StopWatching();   // returns the events not read yet
   read-only, dirty, revision or file time changed) and `diff` (sheet numbers, titles or subsets that changed since the
   last snapshot). No AcSm event names the edited sheet (local or remote edits only raise
   `ACSM_DATABASE_MODIFIED_BY_USER`), so `diff` is how to tell which sheets changed.
-- The state is also polled every 3 s: a cloud save raises no event, and shows only as `state changed, no event` with
-  the lock going back to unlocked and a new fingerprint. On cloud sets revision, read-only, dirty and the file
-  time/size never change; judge saves and syncs by the lock and the fingerprint.
+- The state is also polled every 3 s, because on cloud sets two steps raise no event and show only as
+  `state changed, no event`. In order, for an edit in the Sheet Set Manager:
+  1. The user opens the Rename and Renumber dialog: the lock goes to "locked here" and the **fingerprint changes**.
+  2. The user closes the dialog: `ACSM_DATABASE_MODIFIED_BY_USER`, and `diff` lists the changed sheets.
+  3. The save, seconds later (for example when the user clicks off the set): the lock goes back to unlocked; the
+     fingerprint stays the same.
+  A cloud refresh shows as `LOAD_BEGIN`/`LOAD_COMPLETE` with the lock "opening from the cloud" for about 2 s, with or
+  without changes. On cloud sets revision, read-only, dirty and the file time/size never change.
+- `WatchEvents()` returns the unread `events` (and `unread`, their count); `recordedSinceStart` counts every event
+  since the watch started.
 - The watch lasts for the Civil 3D session, and every event is also appended to `ssm-events.log` in the palette's work
   folder (`%LOCALAPPDATA%\Civil3dMcp\claude`). The log names sheets, so don't copy it into lessons.
 - Summarize for the user: which events each action caused, whether the lock, revision or file time changed, and how

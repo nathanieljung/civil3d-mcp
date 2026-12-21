@@ -77,7 +77,21 @@ public class SheetNumberingTests
   {
     // Renumber only Civil from 1: sheet g1 outside the rule is already "1"
     var plan = SheetNumbering.Plan(Set, new RenumberRule { Subsets = new[] { "C - Civil" } });
-    Assert.Contains(plan.Warnings, w => w.Contains("\"1\""));
+    Assert.Contains(plan.Warnings, w => w.Contains("\"1\" would be on 2 sheets"));
+  }
+
+  [Fact]
+  public void DuplicateTheSetAlreadyHas_SaysSo()
+  {
+    var set = Set.Append(new SheetRow("g6", "", "5", "Notes")).ToArray(); // a copy of g2
+    var dup = Assert.Single(SheetNumbering.Duplicates(set));
+    Assert.Equal(new[] { "g2", "g6" }, dup.Ids);
+    Assert.True(dup.SameTitle);
+
+    // A title-only rule leaves the numbers alone: the duplicate isn't the rule's doing
+    var plan = SheetNumbering.Plan(set, new RenumberRule { Number = null, Title = "{title}!" });
+    Assert.Contains(plan.Warnings, w => w.Contains("\"5\" is already on 2 sheets"));
+    Assert.DoesNotContain(plan.Warnings, w => w.Contains("would be on"));
   }
 
   [Theory]

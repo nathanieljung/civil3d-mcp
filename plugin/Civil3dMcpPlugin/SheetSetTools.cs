@@ -13,10 +13,12 @@ public sealed record SheetInfo(
   string? Layout, string? Drawing, IReadOnlyDictionary<string, string> Properties);
 
 /// <summary>A sheet set read by <see cref="SheetSetTools.Read"/>: its properties, subsets in order, and every sheet in order.</summary>
-/// <param name="FileWritten">When the .dst was last written (UTC): shows whether a renumber reached the disk.</param>
+/// <param name="FileWritten">When the .dst was last written (UTC): shows whether a renumber reached the disk (not on cloud sets).</param>
+/// <param name="Duplicates">Sheet numbers on more than one sheet, each as "number: sheet; sheet" (with "same title" when the titles match too).</param>
 public sealed record SheetSetInfo(
   string Name, string File, string Description, bool ReadOnly, bool? CloudBased, string Lock, DateTime? FileWritten,
-  IReadOnlyDictionary<string, string> Properties, IReadOnlyList<string> Subsets, IReadOnlyList<SheetInfo> Sheets);
+  IReadOnlyDictionary<string, string> Properties, IReadOnlyList<string> Subsets, IReadOnlyList<SheetInfo> Sheets,
+  IReadOnlyList<string> Duplicates);
 
 /// <summary>A sheet set's save and sync state (<see cref="SheetSetTools.State"/>).</summary>
 public sealed record SheetSetState(
@@ -24,7 +26,7 @@ public sealed record SheetSetState(
   int? Revision, string? Fingerprint, bool? Loaded, DateTime? FileWritten, long FileSize);
 
 /// <summary>What <see cref="SheetSetTools.ApplyRenumber"/> did.</summary>
-/// <param name="Saved">The .dst file was rewritten (its time or size changed), or on a cloud set the fingerprint changed. False means the edits may only be in memory.</param>
+/// <param name="Saved">The .dst file was rewritten (its time or size changed). False means the edits may only be in memory (always false on shared cloud sets, which save to the cloud).</param>
 public sealed record RenumberResult(int Changed, bool Saved, string File, IReadOnlyList<string> Notes);
 
 /// <summary>
@@ -59,10 +61,12 @@ public sealed class SheetSetTools
   }
 
   /// <summary>
-  /// A sheet set's subsets and sheets. <paramref name="dstPath"/>: a .dst path, or null for the set
-  /// this drawing belongs to (or the only set the Sheet Set Manager has open).
+  /// A sheet set's subsets and sheets, and its duplicate sheet numbers. <paramref name="dstPath"/>: a .dst
+  /// path, or null for the set this drawing belongs to (or the only set the Sheet Set Manager has open).
+  /// <paramref name="details"/> false leaves out each sheet's drawing path, description and custom
+  /// properties (keeps the layout name), for large sets whose full result is too big to return.
   /// </summary>
-  public SheetSetInfo Read(string? dstPath = null)
+  public SheetSetInfo Read(string? dstPath = null, bool details = true)
   {
     using var open = Open(dstPath);
     var db = open.Db;
@@ -75,17 +79,22 @@ public sealed class SheetSetTools
       try
       {
         var r = sheet.GetLayout();
-        if (r != null) { layout = r.GetName(); drawing = Resolve(r); }
+        if (r != null) { layout = r.GetName(); if (details) drawing = Resolve(r); }
       }
       catch { /* a sheet with a broken layout reference still lists */ }
       sheets.Add(new SheetInfo(
-        Id(sheet), subset, sheet.GetNumber() ?? "", sheet.GetTitle() ?? "", sheet.GetDesc() ?? "", sheet.GetDoNotPlot(),
-        layout, drawing, Properties(sheet.GetCustomPropertyBag())));
+        Id(sheet), subset, sheet.GetNumber() ?? "", sheet.GetTitle() ?? "", details ? sheet.GetDesc() ?? "" : "", sheet.GetDoNotPlot(),
+        layout, drawing, details ? Properties(sheet.GetCustomPropertyBag()) : new Dictionary<string, string>()));
     });
+    var byId = sheets.ToDictionary(s => s.Id);
+    var duplicates = SheetNumbering.Duplicates(sheets.Select(s => new SheetRow(s.Id, s.Subset, s.Number, s.Title, s.DoNotPlot)))
+      .Select(d => $"{d.Number}{(d.SameTitle ? " (same title)" : "")}: " +
+                   string.Join("; ", d.Ids.Select(id => $"{id} \"{byId[id].Title}\" layout {byId[id].Layout ?? "?"} in \"{byId[id].Subset}\"")))
+      .ToList();
     var file = db.GetFileName();
     var written = Stamp(file).Item1;
     return new SheetSetInfo(set.GetName(), file, set.GetDesc() ?? "", IsReadOnly(file), CloudBased(db), LockName(db),
-      written == default ? null : written, Properties(set.GetCustomPropertyBag()), subsets, sheets);
+      written == default ? null : written, Properties(set.GetCustomPropertyBag()), subsets, sheets, duplicates);
   }
 
   /// <summary>
@@ -106,8 +115,9 @@ public sealed class SheetSetTools
   }
 
   private const string CloudSaveWarning =
-    "Cloud-connected set: the Sheet Set Manager saves it some time after the change (Saved = false at first), " +
-    "so keep Civil 3D open until SheetSets.State() shows the lock released and a new Fingerprint.";
+    "Cloud-connected set: the Sheet Set Manager saves it to the cloud some time after the change, and the local .dst " +
+    "doesn't change, so ApplyRenumber can't confirm the save (Saved = false). Keep Civil 3D open and check the new numbers " +
+    "in the Sheet Set Manager.";
 
   /// <summary>
   /// Renumbers the sheets as the preview with this <paramref name="token"/> showed, and saves the .dst.
@@ -140,7 +150,6 @@ public sealed class SheetSetTools
     }
 
     var before = Stamp(file);
-    var fingerprintBefore = StateOf(db).Fingerprint;   // cloud saves change this, not the local file
     var byId = plan.Sheets.Where(s => s.Changed).ToDictionary(s => s.Id);
     var notes = new List<string>();
     int changed = 0;
@@ -162,16 +171,16 @@ public sealed class SheetSetTools
       db.UnlockDb(db, commit);
     }
 
-    // The save happens on unlock; give it a moment, then check the file was rewritten or (cloud) the fingerprint changed
-    bool Saved() => Stamp(file) != before || (fingerprintBefore != null && StateOf(db).Fingerprint != fingerprintBefore);
+    // The save happens on unlock; give the file a moment, then check it was rewritten.
+    // Not the fingerprint: on cloud sets it changes when the lock is taken, not on save.
     var saved = false;
-    for (var i = 0; i < 20 && !(saved = Saved()); i++) Thread.Sleep(100);
+    for (var i = 0; i < 20 && !(saved = Stamp(file) != before); i++) Thread.Sleep(100);
     if (!saved)
-      notes.Add("NOT SAVED YET: the new numbers are only in the Sheet Set Manager's memory until it saves. " +
+      notes.Add("NOT SAVED YET: the .dst file hasn't changed, so the new numbers may only be in the Sheet Set Manager's memory. " +
                 (CloudBased(db) == true
                   ? "On cloud-connected sets the Sheet Set Manager saves to the cloud later by itself (after minutes, or when the user " +
-                    "clicks off the set, opens a sheet or the set's properties). The local .dst doesn't change; the save shows as the " +
-                    $"lock going back to unlocked and a Fingerprint other than {fingerprintBefore} in SheetSets.State(). "
+                    "clicks off the set, opens a sheet or the set's properties), and the local .dst may never change, so the API " +
+                    "can't confirm it. Ask the user to check the numbers in the Sheet Set Manager. "
                   : $"Check with SheetSets.Read() that FileWritten is later than {before.Item1:u}. ") +
                 "Tell the user not to close Civil 3D until it's saved.");
     notes.Add("Sheet number and title fields in the drawings show the new values after the drawings are opened and their fields updated (UPDATEFIELD or REGEN).");
@@ -216,7 +225,8 @@ public sealed class SheetSetTools
     lock (WatchGate)
     {
       if (_watcher == null) return new { watching = (string?)null, events = new List<SheetSetEvent>() };
-      return new { watching = _watcher.File, since = _watcher.Started, total = _watcher.Total, events = _watcher.Take(clear) };
+      var events = _watcher.Take(clear);
+      return new { watching = _watcher.File, since = _watcher.Started, recordedSinceStart = _watcher.Total, unread = events.Count, events };
     }
   }
 
@@ -273,7 +283,7 @@ public sealed class SheetSetTools
   internal static string StateLine(AcSmDatabase db)
   {
     var s = StateOf(db);
-    // On cloud sets only the lock and the fingerprint change (a save releases the lock and changes the fingerprint)
+    // On cloud sets only the lock and the fingerprint change: taking the lock changes the fingerprint, a save releases the lock
     return $"lock={s.Lock}{(s.LockOwner != null ? $" ({s.LockOwner})" : "")}, fingerprint={s.Fingerprint}, readOnly={s.ReadOnly}, " +
            $"dirty={s.Dirty}, rev={s.Revision}, written={s.FileWritten:HH:mm:ss}, size={s.FileSize}";
   }

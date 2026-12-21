@@ -70,22 +70,37 @@ First version:
 
 - **No event names the edited sheet**, for local or remote edits: only `ACSM_DATABASE_MODIFIED_BY_USER` (on the
   database) fires. The watcher's `diff` is the only way to tell which sheets changed.
-- **Local edit in the SSM:** `MODIFIED_BY_USER`, and the lock goes from unlocked to locked here within about 5 ms.
-  Dirty stays false, read-only stays true.
-- **Local save (the user clicks off the set): no event.** The lock goes back to unlocked and the fingerprint changes.
-  Revision, file time and file size don't change: the save goes to the cloud, not the local `.dst`. The first
-  watcher only rechecked state on events and missed it; it now polls every 3 s. About 4 minutes after the save the set
-  reloaded from the cloud (`LOAD_BEGIN`/`LOAD_COMPLETE`, lock "opening from the cloud").
+- **A local edit in the SSM has three steps** (confirmed with the 3 s poll over several edits):
+  1. *Lock, no event:* opening the Rename and Renumber dialog takes the lock ("locked here") and the **fingerprint
+     changes** at once.
+  2. *Edit:* closing the dialog fires `MODIFIED_BY_USER`, and the diff shows the changed sheets (about 20 s after the
+     lock in the test: the time the dialog was open).
+  3. *Save, no event:* a few seconds to minutes later (for example when the user clicks off the set) the lock goes
+     back to unlocked. The fingerprint doesn't change. Revision, dirty, file time and size don't change either: the save
+     goes to the cloud, not the local `.dst`.
+  The first watcher only rechecked state on events and missed steps 1 and 3; it now polls every 3 s. An earlier
+  reading that the fingerprint changes on save was wrong (the lock and the save happened between two reads).
+- **Cloud refreshes:** `LOAD_BEGIN`/`LOAD_COMPLETE` with the lock "opening from the cloud" for about 2 s, with or
+  without an edit (once a few seconds after a save, once about 4 minutes after).
 - **Remote edit (a coworker's save):** `MODIFIED_BY_USER`, the lock "syncing remote changes" with the sheet changes,
   `RELOAD_COMPLETE` about 2.5 s later, then unlocked. Each remote save arrived as its own batch, within a minute of the
   save (maybe seconds; not timed).
-- **Revision, read-only, dirty and the local file time and size are useless on cloud sets.** Use the fingerprint and
-  the lock. `ApplyRenumber` counts a changed fingerprint as saved.
+- **Revision, read-only, dirty and the local file time and size are useless on cloud sets.** The lock shows an edit
+  in progress and its release the save; the fingerprint marks the lock being taken. So the API has no direct sign
+  that a cloud save finished, and `ApplyRenumber`'s `Saved` only means the local `.dst` was rewritten.
 - **Read-only is always true on a shared cloud set**, yet the SSM on the same machine edits and saves it, taking the
   lock first. So the read-only refusal is the wrong test for cloud sets; whether the API can take the cloud lock the
   way the UI does is untested (experiment 2).
 - Rule-based renumbering can't set arbitrary values on named sheets. A restore worked out with two rules on one subset
   (each previewed as changing exactly the intended sheets), but a per-sheet setter would be safer.
+- One rule has one scope for number and title, so "numbers across the whole set, titles within one subset" takes two
+  rules (two previews and tokens; the second goes stale once the first is applied).
+- **A second scan (about 280 sheets):** a copied sheet with the same number and title shifted every later sheet's
+  number by one, and `Read` with every field went over the MCP result limit (about 50 KB). Added: `Read(dst,
+  details: false)` (no drawing paths, descriptions or custom properties) and `Read().Duplicates` (each number on more
+  than one sheet, flagged "same title" when the titles match). Preview warnings now say when a duplicate is already
+  in the set ("already on N sheets; the rule leaves them") rather than caused by the rule. `WatchEvents` returns
+  `unread` and `recordedSinceStart` instead of the unclear `total`.
 
 ## Shared cloud sets (Connected SSM)
 
@@ -150,8 +165,8 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
 ## Next steps
 
 1. Try a renumber on a **copy** of a file set and check that `Saved` is true and SSM shows the new numbers.
-2. Cloud sets: check the watch's polling catches a local save (lock released, new fingerprint). Then experiment 2 on a
-   scratch shared cloud set.
+2. Cloud sets: experiment 2 on a scratch shared cloud set (polling is confirmed: it catches the lock and the save).
+   This is the highest-value gap: a large fix (about 150 edits in the last test) has to be typed into the SSM by hand.
 3. A per-sheet setter: given sheet ids (or layouts) and new numbers/titles, the same preview, token and apply flow as
    the renumber.
 4. Field updating (phase 3): after a renumber, evaluate the AcSm fields in each affected drawing. Untested: whether
