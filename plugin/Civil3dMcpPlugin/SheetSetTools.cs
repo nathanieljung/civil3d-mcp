@@ -24,7 +24,7 @@ public sealed record SheetSetState(
   int? Revision, string? Fingerprint, bool? Loaded, DateTime? FileWritten, long FileSize);
 
 /// <summary>What <see cref="SheetSetTools.ApplyRenumber"/> did.</summary>
-/// <param name="Saved">The .dst file was rewritten (its time or size changed). False means the edits may only be in memory.</param>
+/// <param name="Saved">The .dst file was rewritten (its time or size changed), or on a cloud set the fingerprint changed. False means the edits may only be in memory.</param>
 public sealed record RenumberResult(int Changed, bool Saved, string File, IReadOnlyList<string> Notes);
 
 /// <summary>
@@ -106,8 +106,8 @@ public sealed class SheetSetTools
   }
 
   private const string CloudSaveWarning =
-    "Cloud-connected set: the Sheet Set Manager writes the .dst some time after the change (Saved = false at first), " +
-    "so keep Civil 3D open until SheetSets.Read() shows a newer FileWritten.";
+    "Cloud-connected set: the Sheet Set Manager saves it some time after the change (Saved = false at first), " +
+    "so keep Civil 3D open until SheetSets.State() shows the lock released and a new Fingerprint.";
 
   /// <summary>
   /// Renumbers the sheets as the preview with this <paramref name="token"/> showed, and saves the .dst.
@@ -140,6 +140,7 @@ public sealed class SheetSetTools
     }
 
     var before = Stamp(file);
+    var fingerprintBefore = StateOf(db).Fingerprint;   // cloud saves change this, not the local file
     var byId = plan.Sheets.Where(s => s.Changed).ToDictionary(s => s.Id);
     var notes = new List<string>();
     int changed = 0;
@@ -161,18 +162,18 @@ public sealed class SheetSetTools
       db.UnlockDb(db, commit);
     }
 
-    // The save happens on unlock; give the file a moment, then check it was rewritten
+    // The save happens on unlock; give it a moment, then check the file was rewritten or (cloud) the fingerprint changed
+    bool Saved() => Stamp(file) != before || (fingerprintBefore != null && StateOf(db).Fingerprint != fingerprintBefore);
     var saved = false;
-    for (var i = 0; i < 20 && !(saved = Stamp(file) != before); i++) Thread.Sleep(100);
+    for (var i = 0; i < 20 && !(saved = Saved()); i++) Thread.Sleep(100);
     if (!saved)
-      notes.Add("NOT SAVED YET: the .dst file on disk hasn't changed, so the new numbers are only in the Sheet Set Manager's memory " +
-                "until it is written. " +
+      notes.Add("NOT SAVED YET: the new numbers are only in the Sheet Set Manager's memory until it saves. " +
                 (CloudBased(db) == true
-                  ? "On cloud-connected sets the Sheet Set Manager has written it later by itself (after minutes, or after the user " +
-                    "opened a sheet or the set's properties); Desktop Connector uploads it after that. "
-                  : "") +
-                "Tell the user not to close Civil 3D until it's saved, and check with SheetSets.Read() that FileWritten is later than " +
-                before.Item1.ToString("u") + ".");
+                  ? "On cloud-connected sets the Sheet Set Manager saves to the cloud later by itself (after minutes, or when the user " +
+                    "clicks off the set, opens a sheet or the set's properties). The local .dst doesn't change; the save shows as the " +
+                    $"lock going back to unlocked and a Fingerprint other than {fingerprintBefore} in SheetSets.State(). "
+                  : $"Check with SheetSets.Read() that FileWritten is later than {before.Item1:u}. ") +
+                "Tell the user not to close Civil 3D until it's saved.");
     notes.Add("Sheet number and title fields in the drawings show the new values after the drawings are opened and their fields updated (UPDATEFIELD or REGEN).");
     return new RenumberResult(changed, saved, file, notes);
   }
@@ -272,8 +273,9 @@ public sealed class SheetSetTools
   internal static string StateLine(AcSmDatabase db)
   {
     var s = StateOf(db);
-    return $"lock={s.Lock}{(s.LockOwner != null ? $" ({s.LockOwner})" : "")}, readOnly={s.ReadOnly}, dirty={s.Dirty}, " +
-           $"rev={s.Revision}, written={s.FileWritten:HH:mm:ss}, size={s.FileSize}";
+    // On cloud sets only the lock and the fingerprint change (a save releases the lock and changes the fingerprint)
+    return $"lock={s.Lock}{(s.LockOwner != null ? $" ({s.LockOwner})" : "")}, fingerprint={s.Fingerprint}, readOnly={s.ReadOnly}, " +
+           $"dirty={s.Dirty}, rev={s.Revision}, written={s.FileWritten:HH:mm:ss}, size={s.FileSize}";
   }
 
   // ---- AcSm access ---------------------------------------------------------------
@@ -427,7 +429,8 @@ public sealed class SheetSetTools
 
   private static string ReadOnlyHint(AcSmDatabase db) =>
     CloudBased(db) == true
-      ? "It's a cloud-connected set: the file becomes writable when Desktop Connector gives this machine the set (for example when no one else has it open)."
+      ? "It's a cloud-connected set: the local .dst is a read-only cache and the Sheet Set Manager saves edits to the cloud, " +
+        "which the API can't do yet. Make the change in the Sheet Set Manager (PreviewRenumber's Table lists every sheet to change)."
       : "Check that the file isn't marked read-only and that no one else has it open.";
 
   private static (DateTime, long) Stamp(string file)

@@ -8,9 +8,9 @@ the fields that show the numbers is one approved step.
 Sheet sets are kept both ways, and both must work:
 
 - **File sets:** a classic `.dst` in a project or network folder. The documented AcSm API reads and saves them.
-- **Cloud-connected sets** (Connected SSM, `.dst` on ACC through Desktop Connector). The local `.dst` is a read-only
-  cache until Desktop Connector gives this machine the set. While it's read-only, edits stay in memory and the save
-  fails **silently**.
+- **Cloud-connected sets** (Connected SSM, `.dst` on ACC through Desktop Connector). A shared set's local `.dst` is a
+  read-only cache: the SSM saves edits to the cloud, not to that file. An API edit on a read-only `.dst` stays in
+  memory and its save fails **silently**.
 
 First version:
 
@@ -66,6 +66,27 @@ First version:
 - The test log is at `%LOCALAPPDATA%\Civil3dMcp\claude\ssm-web-test-results.md` (not in the repo: it names a
   production project).
 
+## Watch results on a shared cloud set (2026-12-21, Civil 3D 2027, about 280 sheets)
+
+- **No event names the edited sheet**, for local or remote edits: only `ACSM_DATABASE_MODIFIED_BY_USER` (on the
+  database) fires. The watcher's `diff` is the only way to tell which sheets changed.
+- **Local edit in the SSM:** `MODIFIED_BY_USER`, and the lock goes from unlocked to locked here within about 5 ms.
+  Dirty stays false, read-only stays true.
+- **Local save (the user clicks off the set): no event.** The lock goes back to unlocked and the fingerprint changes.
+  Revision, file time and file size don't change: the save goes to the cloud, not the local `.dst`. The first
+  watcher only rechecked state on events and missed it; it now polls every 3 s. About 4 minutes after the save the set
+  reloaded from the cloud (`LOAD_BEGIN`/`LOAD_COMPLETE`, lock "opening from the cloud").
+- **Remote edit (a coworker's save):** `MODIFIED_BY_USER`, the lock "syncing remote changes" with the sheet changes,
+  `RELOAD_COMPLETE` about 2.5 s later, then unlocked. Each remote save arrived as its own batch, within a minute of the
+  save (maybe seconds; not timed).
+- **Revision, read-only, dirty and the local file time and size are useless on cloud sets.** Use the fingerprint and
+  the lock. `ApplyRenumber` counts a changed fingerprint as saved.
+- **Read-only is always true on a shared cloud set**, yet the SSM on the same machine edits and saves it, taking the
+  lock first. So the read-only refusal is the wrong test for cloud sets; whether the API can take the cloud lock the
+  way the UI does is untested (experiment 2).
+- Rule-based renumbering can't set arbitrary values on named sheets. A restore worked out with two rules on one subset
+  (each previewed as changing exactly the intended sheets), but a per-sheet setter would be safer.
+
 ## Shared cloud sets (Connected SSM)
 
 A cloud set that several users have open reports read-only and cloud-based, and `ApplyRenumber` refuses it. The
@@ -90,12 +111,14 @@ covers this; anything found depends on undocumented behaviour.
 
 **Experiments, least invasive first:**
 
-1. *(built)* Watch: `SheetSets.Watch()` registers an `IAcSmEvents` listener on the set and the manager, and records
-   every event, changes in lock/read-only/dirty/revision/file time, and sheet differences after database-level
-   events. `SheetSets.State()` reads the cloud file id, revision, fingerprint, lock owner and dirty flag. Skill
-   `watch_sheet_set`. Watch while a user renumbers one sheet in the Connected SSM, and while a second user edits.
+1. *(built, run 2026-12-21: results above)* Watch: `SheetSets.Watch()` registers an `IAcSmEvents` listener on the
+   set and the manager, and records every event, changes in lock/fingerprint/read-only/dirty/revision/file time, and
+   sheet differences after database-level events. It also polls the state every 3 s (a UI timer, on the main thread),
+   because a cloud save raises no event. `SheetSets.State()` reads the cloud file id, revision, fingerprint, lock
+   owner and dirty flag. Skill `watch_sheet_set`.
 2. A plain API edit on the shared set (an experimental switch past the read-only refusal): `LockDb`, `SetNumber` on one
-   sheet, `UnlockDb(commit)`. Does the second user see it, and when?
+   sheet, `UnlockDb(commit)`. Does the lock go to "locked here" as with a UI edit, does the fingerprint change after the
+   save, and does the second user see it? Test on a scratch cloud set, not a project set.
 3. If it isn't pushed: `NotifyRegisteredEventHandlers` with a change event, which may be what the user's manual
    actions did when a renumber was saved late.
 4. Last resort: `AddChange` (arguments guessed from the `.dst` XML).
@@ -127,7 +150,9 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
 ## Next steps
 
 1. Try a renumber on a **copy** of a file set and check that `Saved` is true and SSM shows the new numbers.
-2. Cloud sets: run the watch (experiment 1 above) on a throwaway shared cloud set with a second user. Learn which
-   events a UI renumber and a remote edit cause, and what triggers the delayed write. Then try experiment 2.
-3. Field updating (phase 3): after a renumber, evaluate the AcSm fields in each affected drawing. Untested: whether
+2. Cloud sets: check the watch's polling catches a local save (lock released, new fingerprint). Then experiment 2 on a
+   scratch shared cloud set.
+3. A per-sheet setter: given sheet ids (or layouts) and new numbers/titles, the same preview, token and apply flow as
+   the renumber.
+4. Field updating (phase 3): after a renumber, evaluate the AcSm fields in each affected drawing. Untested: whether
    AcSm fields evaluate in a side database (not open in the editor), or whether drawings must be opened.

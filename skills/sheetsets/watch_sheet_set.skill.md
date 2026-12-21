@@ -39,9 +39,13 @@ return SheetSets.StopWatching();   // returns the events not read yet
 - An experiment for cloud-connected (Connected SSM) sets; it changes nothing. Start it, then ask the user to do one
   action at a time (renumber a sheet in the Sheet Set Manager, open the set's properties, open a sheet, or have a
   second user edit), and read the events after each, so every event can be tied to an action.
-- Each event has `Source`: `db` (the set's own events), `mgr` (the Sheet Set Manager's), `state` (lock, read-only,
-  dirty, revision or file time changed) and `diff` (sheet numbers, titles or subsets that changed since the last
-  snapshot: how a remote user's edit shows up even when the event doesn't name the sheet).
+- Each event has `Source`: `db` (the set's own events), `mgr` (the Sheet Set Manager's), `state` (lock, fingerprint,
+  read-only, dirty, revision or file time changed) and `diff` (sheet numbers, titles or subsets that changed since the
+  last snapshot). No AcSm event names the edited sheet (local or remote edits only raise
+  `ACSM_DATABASE_MODIFIED_BY_USER`), so `diff` is how to tell which sheets changed.
+- The state is also polled every 3 s: a cloud save raises no event, and shows only as `state changed, no event` with
+  the lock going back to unlocked and a new fingerprint. On cloud sets revision, read-only, dirty and the file
+  time/size never change; judge saves and syncs by the lock and the fingerprint.
 - The watch lasts for the Civil 3D session, and every event is also appended to `ssm-events.log` in the palette's work
   folder (`%LOCALAPPDATA%\Civil3dMcp\claude`). The log names sheets, so don't copy it into lessons.
 - Summarize for the user: which events each action caused, whether the lock, revision or file time changed, and how
