@@ -129,7 +129,55 @@ public class SheetNumberingTests
   }
 
   [Theory]
+  [InlineData("C1.04", 1, "C1.05")]
+  [InlineData("145", 1, "146")]
+  [InlineData("09", 1, "10")]
+  [InlineData("C-099", 1, "C-100")]
+  [InlineData("C1.05", -1, "C1.04")]
+  [InlineData("Notes", 1, null)]
+  [InlineData("0", -1, null)]
+  public void Shift_TheLastWholeNumber_KeepingPadding(string value, int by, string? expected) =>
+    Assert.Equal(expected, SheetNumbering.Shift(value, by));
+
+  [Fact]
+  public void InsertingASheet_FromSheetAndShiftTokens()
+  {
+    var set = new[]
+    {
+      new SheetRow("a", "C1", "10", "C1.03"),
+      new SheetRow("new", "C1", "", "New sheet"),
+      new SheetRow("b", "C1", "11", "C1.04"),
+      new SheetRow("c", "C2", "12", "C2.01"),
+    };
+    // Make room: every sheet from "b" on gets number + 1; titles shift only inside C1
+    var numbers = SheetNumbering.Plan(set, new RenumberRule { Number = "{number+1}", FromSheet = "b" });
+    Assert.Equal(new[] { "11 -> 12", "12 -> 13" }, numbers.Sheets.Select(s => $"{s.OldNumber} -> {s.NewNumber}"));
+    var titles = SheetNumbering.Plan(set, new RenumberRule { Number = null, Title = "{title+1}", FromSheet = "b", Subsets = new[] { "C1" } });
+    Assert.Equal("C1.05", Assert.Single(titles.Sheets).NewTitle);
+  }
+
+  [Fact]
+  public void ExcludeSheets_AndSkipUnnumbered_TakeNoNumber()
+  {
+    var set = new[] { new SheetRow("a", "", "1", "Cover"), new SheetRow("n", "", "", "Notes"), new SheetRow("b", "", "3", "Plan"), new SheetRow("c", "", "4", "Detail") };
+    var skip = SheetNumbering.Plan(set, new RenumberRule { SkipUnnumbered = true });
+    Assert.Equal(new[] { "1", "2", "3" }, Numbers(skip));
+    var exclude = SheetNumbering.Plan(set, new RenumberRule { SkipUnnumbered = true, ExcludeSheets = new[] { "3" } }); // by number
+    Assert.Equal(new[] { "a", "c" }, exclude.Sheets.Select(s => s.Id));
+    Assert.Equal(new[] { "1", "2" }, Numbers(exclude));
+  }
+
+  [Fact]
+  public void ShiftWithNothingToShift_Warns()
+  {
+    var plan = SheetNumbering.Plan(Set, new RenumberRule { Number = null, Title = "{title+1}" });
+    Assert.Contains(plan.Warnings, w => w.Contains("no whole number to shift"));
+    Assert.Equal(0, plan.Changed);
+  }
+
+  [Theory]
   [InlineData("{x}", "unknown token")]
+  [InlineData("{n+1}", "take a shift")]
   [InlineData("C-{n", "lone brace")]
   [InlineData("{title:00}", "only {n}")]
   public void BadPatterns_Throw(string pattern, string why)

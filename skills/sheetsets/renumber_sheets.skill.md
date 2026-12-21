@@ -1,17 +1,17 @@
 ---
 name: renumber_sheets
 category: sheetsets
-description: Renumber sheets (or rebuild titles) in a sheet set from a rule, with a preview table the user approves first
+description: Renumber sheets (or rebuild titles) in a sheet set from a rule, including shifting numbers to make room for an inserted sheet, with a preview table the user approves first
 requires_write: true
 parameters:
   - name: number
     type: string
     required: false
-    description: New number pattern, e.g. "{n}", "C-{n:00}", "{code}{n:000}"; null keeps numbers
+    description: New number pattern, e.g. "{n}", "C-{n:00}", "{code}{n:000}", "{number+1}"; null keeps numbers
   - name: title
     type: string
     required: false
-    description: New title pattern, e.g. "{code}-{n} {title}"; null keeps titles
+    description: New title pattern, e.g. "{code}-{n} {title}", "{title+1}"; null keeps titles
   - name: subsets
     type: string[]
     required: false
@@ -23,11 +23,14 @@ parameters:
 ```csharp
 var rule = new RenumberRule
 {
-    Number = "{n}",            // tokens: {n} {n:000} {subset} {code} {number} {title}; null = keep numbers
+    Number = "{n}",            // tokens: {n} {n:000} {subset} {code} {number} {title} {number+1} {title-1}; null = keep numbers
     Title = null,              // null = keep titles
     Start = 1, Step = 1,
     RestartPerSubset = false,  // true: {n} starts again in each subset
     Subsets = null,            // e.g. new[] { "C - Civil" }
+    FromSheet = null,          // start at this sheet (id, layout or number); sheets before it are left alone
+    ExcludeSheets = null,      // e.g. new[] { "G-002" }: sheets left alone (id, layout or number)
+    SkipUnnumbered = false,    // true: sheets with no number are left alone
     SkipDoNotPlot = false,
 };
 var plan = SheetSets.PreviewRenumber(rule, null);   // null = this drawing's set; or the .dst path
@@ -43,40 +46,50 @@ var rule = new RenumberRule { /* exactly the rule from the preview */ };
 return SheetSets.ApplyRenumber(rule, "TOKEN_FROM_PREVIEW", null);
 ```
 
+## Inserting a sheet (make room, then number it)
+
+The user adds the sheet in the Sheet Set Manager where it belongs. Then, each previewed and applied in turn (preview
+the next one only after the previous apply, since its token depends on the set):
+
+1. Numbers: `Number = "{number+1}", FromSheet = "<the sheet after the new one>"` (add `SkipUnnumbered = true` if
+   some sheets have no number).
+2. Titles with a discipline sequence (e.g. "C1.04"): `Number = null, Title = "{title+1}", FromSheet = "<same>",
+   Subsets = new[] { "<the discipline's subset>" }`.
+3. The new sheet itself: `set_sheets` with its number and title.
+
+Removing a sheet is the same with `-1`.
+
 ## Usage Notes
 - `ApplyRenumber` is blocked in civil3d_query. It recomputes the plan and refuses (changing nothing) unless the
   token matches the preview, so the user gets exactly what they saw. If it refuses, preview again.
 - Tokens: `{n}` the sequence number (`{n:00}` pads to 2 digits), `{subset}` the sheet's subset name, `{code}` the
-  subset name's first word ("C" from "C - Civil"), `{number}` / `{title}` the sheet's current values. `{{` and `}}`
-  are literal braces.
+  subset name's first word ("C" from "C - Civil"), `{number}` / `{title}` the sheet's current values.
+  `{number+1}` / `{title-1}` shift the value's **last** whole number, keeping its padding ("C1.04" → "C1.05",
+  "C-099" → "C-100"); a value with no number is left as it was and the preview warns. `{{` and `}}` are literal braces.
+- One rule has one scope for both number and title; for different scopes use two rules, one after the other.
 - Sheets are numbered in sheet set order. To change the order, the user reorders sheets in the Sheet Set Manager.
+- Duplicate warnings say whether the rule causes the duplicate ("would be on") or the set already has it ("already on").
 - It refuses when the `.dst` is read-only or locked by someone else. Tell the user why; don't try to work around it.
 - Result `Saved` false: the edits may only be in memory. Tell the user to check the Sheet Set Manager before closing it.
+- To change one or a few named sheets, use `set_sheets` (`PreviewSheetEdits`/`ApplySheetEdits`).
+- Sheet number and title fields in drawings update when each drawing's fields are updated (UPDATEFIELD or REGEN).
 
-- To change one or a few named sheets, use `set_sheets` (`PreviewSheetEdits`/`ApplySheetEdits`), not a rule over
-  a whole subset.
-
-## Shared cloud sets (experimental, Civil 3D 2027)
+## Shared cloud sets (Civil 3D 2027)
 
 A shared cloud-connected set (`CloudBased` true, `ReadOnly` true) open in the Sheet Set Manager is edited in the
-Sheet Set Manager's copy, which saves to the cloud by itself, as after its Rename and Renumber dialog. The preview
-warning says so. Before applying:
+Sheet Set Manager's copy, which saves to the cloud by itself, as after its Rename and Renumber dialog. Tested
+2026-12-21 on Civil 3D 2027: saved within about 2 s (252 edits in one apply too), other users saw the changes,
+fields updated, and cloud refreshes kept them. The apply then refreshes the Sheet Set Manager palette itself (its
+notes say "palette refreshed").
 
-1. Tell the user it's experimental and that the API can't confirm the cloud save; suggest a small change first.
-2. Start a watch in a query: `SheetSets.Watch(null)`.
-3. Apply in civil3d_execute as above. It refuses while the set is locked (an unsaved edit in the Sheet Set Manager on
+1. Start a watch in a query: `SheetSets.Watch(null)`.
+2. Apply in civil3d_execute as above. It refuses while the set is locked (an unsaved edit in the Sheet Set Manager on
    this machine, remote changes arriving, a reload); ask the user to close its dialogs and click off the set, wait a
    few seconds and try again (preview again if the token no longer matches).
-4. Read `SheetSets.WatchEvents()` after a few seconds and again later. Report `MODIFIED_BY_USER`, the lock going
-   back to unlocked (`state changed, no event`) and any `diff`. Then ask the user to check the Sheet Set Manager,
-   and a second user if possible. Report what happened faithfully, including no save.
+3. Read `SheetSets.WatchEvents()` after a few seconds: the lock back to unlocked (`state changed, no event`) means it
+   saved. If it isn't within a minute, tell the user the cloud save may not have worked.
 
-Tested 2026-12-21 on Civil 3D 2027: the lock was released (the cloud save) within a second, a second user saw the
-change, title fields updated, and later cloud refreshes kept it. But the Sheet Set Manager palette on this machine
-kept showing the old values: tell the user. Closing and reopening the set should show the new ones (not confirmed).
-`SheetSets.RefreshPalette()` (civil3d_execute; event 14 by default, or 21 or 28) is an experiment to redraw it:
-ask the user whether the palette changed after each try.
+If the palette still shows old values, `SheetSets.RefreshPalette()` (civil3d_execute) redraws it.
 
-Later than Civil 3D 2027, `ApplyRenumber` refuses: tell the user it was tested on 2027 only, and pass
+Later than Civil 3D 2027, the apply refuses: tell the user it was tested on 2027 only, and pass
 `allowUntestedVersion: true` (the 4th argument) only after they agree to try it.
-- Sheet number and title fields in drawings update when each drawing's fields are updated (UPDATEFIELD or REGEN).

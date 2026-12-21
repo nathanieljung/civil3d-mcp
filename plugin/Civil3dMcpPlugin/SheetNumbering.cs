@@ -23,7 +23,8 @@ public sealed record SheetEdit(string Sheet, string? Number = null, string? Titl
 /// How to renumber sheets. Patterns take tokens: <c>{n}</c> (the sequence number, or <c>{n:000}</c>
 /// zero-padded), <c>{subset}</c> (the sheet's subset name), <c>{code}</c> (the subset name's first word,
 /// e.g. "C" from "C - Civil"), and <c>{number}</c> / <c>{title}</c> (the sheet's current values).
-/// <c>{{</c> and <c>}}</c> write literal braces.
+/// <c>{number+1}</c> / <c>{title-1}</c> are the current value with its last whole number shifted, padding
+/// kept ("C1.04" → "C1.05", "145" → "146"). <c>{{</c> and <c>}}</c> write literal braces.
 /// </summary>
 public sealed class RenumberRule
 {
@@ -47,6 +48,18 @@ public sealed class RenumberRule
 
   /// <summary>Leave sheets marked "Do not plot" alone (they don't take a number in the sequence).</summary>
   public bool SkipDoNotPlot { get; set; }
+
+  /// <summary>Leave sheets with no number alone (e.g. an unnumbered notes sheet).</summary>
+  public bool SkipUnnumbered { get; set; }
+
+  /// <summary>Leave these sheets alone: each by sheet id, layout name or current number (one sheet each).</summary>
+  public string[]? ExcludeSheets { get; set; }
+
+  /// <summary>
+  /// Start at this sheet (by id, layout name or current number), in set order: sheets before it are left
+  /// alone. With <c>{number+1}</c> this makes room for a sheet inserted before it.
+  /// </summary>
+  public string? FromSheet { get; set; }
 }
 
 /// <summary>One sheet's old and new values.</summary>
@@ -129,8 +142,10 @@ public static class SheetNumbering
         g.Select(s => s.Title).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1))
       .ToList();
 
-  private static readonly Regex Token = new(@"\{\{|\}\}|\{(?<name>[a-z]+)(:(?<fmt>[^{}]*))?\}|[{}]",
+  private static readonly Regex Token = new(@"\{\{|\}\}|\{(?<name>[a-z]+)(?<shift>[+-]\d+)?(:(?<fmt>[^{}]*))?\}|[{}]",
     RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+  private static readonly Regex LastWholeNumber = new(@"\d+(?!.*\d)", RegexOptions.CultureInvariant | RegexOptions.Singleline);
 
   private static readonly HashSet<string> Tokens = new(StringComparer.OrdinalIgnoreCase) { "n", "subset", "code", "number", "title" };
 
@@ -143,22 +158,45 @@ public static class SheetNumbering
     Validate(rule.Number, nameof(rule.Number));
     Validate(rule.Title, nameof(rule.Title));
 
+    var excluded = (rule.ExcludeSheets ?? Array.Empty<string>())
+      .Where(k => !string.IsNullOrWhiteSpace(k)).Select(k => Find(sheets, k.Trim()).Id).ToHashSet(StringComparer.Ordinal);
+    var from = 0;
+    if (!string.IsNullOrWhiteSpace(rule.FromSheet))
+    {
+      var first = Find(sheets, rule.FromSheet.Trim());
+      from = sheets.ToList().FindIndex(s => s.Id == first.Id);
+    }
+
     var changes = new List<RenumberChange>();
+    var unshifted = 0;
     // One counter for the set, or one per subset (a nested subset between a subset's sheets has its own)
     var next = new Dictionary<string, int>(StringComparer.Ordinal);
-    foreach (var sheet in sheets)
+    for (var i = from; i < sheets.Count; i++)
     {
-      if (!InScope(sheet, rule)) continue;
+      var sheet = sheets[i];
+      if (excluded.Contains(sheet.Id) || (rule.SkipUnnumbered && sheet.Number.Trim().Length == 0) || !InScope(sheet, rule)) continue;
       var key = rule.RestartPerSubset ? sheet.Subset : "";
       var n = next.TryGetValue(key, out var v) ? v : rule.Start;
       next[key] = n + rule.Step;
 
-      var number = rule.Number == null ? sheet.Number : Expand(rule.Number, sheet, n);
-      var title = rule.Title == null ? sheet.Title : Expand(rule.Title, sheet, n);
+      var number = rule.Number == null ? sheet.Number : Expand(rule.Number, sheet, n, ref unshifted);
+      var title = rule.Title == null ? sheet.Title : Expand(rule.Title, sheet, n, ref unshifted);
       changes.Add(new RenumberChange(sheet.Id, sheet.Subset, sheet.Number, number, sheet.Title, title));
     }
 
-    return new RenumberPlan(changes, Warnings(sheets, changes), TokenOf(changes));
+    var warnings = Warnings(sheets, changes);
+    if (unshifted > 0)
+      warnings.Add($"{unshifted} value(s) had no whole number to shift (or would go below 0), so {{number±k}}/{{title±k}} left them as they were.");
+    return new RenumberPlan(changes, warnings, TokenOf(changes));
+  }
+
+  /// <summary>The value with its last whole number shifted by <paramref name="by"/>, padding kept; null when it has none or it would go below 0.</summary>
+  public static string? Shift(string value, int by)
+  {
+    var m = LastWholeNumber.Match(value);
+    if (!m.Success || !long.TryParse(m.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var x) || x + by < 0) return null;
+    var shifted = (x + by).ToString(CultureInfo.InvariantCulture).PadLeft(m.Value.Length, '0');
+    return value[..m.Index] + shifted + value[(m.Index + m.Length)..];
   }
 
   /// <summary>Set values on named sheets: the plan lists those sheets in set order, with the same warnings and token as a rule.</summary>
@@ -229,15 +267,16 @@ public static class SheetNumbering
     return m.Success ? m.Value : subsetName.Trim();
   }
 
-  private static string Expand(string pattern, SheetRow sheet, int n)
+  private static string Expand(string pattern, SheetRow sheet, int n, ref int unshifted)
   {
     var subset = sheet.Subset.Split('/').LastOrDefault() ?? "";
-    return Token.Replace(pattern, m =>
+    var missed = 0;
+    var result = Token.Replace(pattern, m =>
     {
       if (m.Value == "{{") return "{";
       if (m.Value == "}}") return "}";
       var fmt = m.Groups["fmt"].Success ? m.Groups["fmt"].Value : null;
-      return m.Groups["name"].Value.ToLowerInvariant() switch
+      var value = m.Groups["name"].Value.ToLowerInvariant() switch
       {
         "n" => n.ToString(fmt, CultureInfo.InvariantCulture),
         "subset" => subset,
@@ -246,7 +285,13 @@ public static class SheetNumbering
         "title" => sheet.Title,
         _ => m.Value,
       };
+      if (!m.Groups["shift"].Success) return value;
+      var shifted = Shift(value, int.Parse(m.Groups["shift"].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture));
+      if (shifted == null) missed++;
+      return shifted ?? value;
     }).Trim();
+    unshifted += missed;
+    return result;
   }
 
   private static void Validate(string? pattern, string what)
@@ -260,13 +305,15 @@ public static class SheetNumbering
         throw new ArgumentException($"{what} pattern \"{pattern}\": unknown token {m.Value}. Tokens: {{n}}, {{n:000}}, {{subset}}, {{code}}, {{number}}, {{title}}.");
       if (m.Groups["fmt"].Success && !m.Groups["name"].Value.Equals("n", StringComparison.OrdinalIgnoreCase))
         throw new ArgumentException($"{what} pattern \"{pattern}\": only {{n}} takes a format ({m.Value}).");
+      if (m.Groups["shift"].Success && m.Groups["name"].Value.ToLowerInvariant() is not ("number" or "title"))
+        throw new ArgumentException($"{what} pattern \"{pattern}\": only {{number}} and {{title}} take a shift ({m.Value}); use Start and Step for {{n}}.");
     }
   }
 
   private static List<string> Warnings(IReadOnlyList<SheetRow> all, List<RenumberChange> changes)
   {
     var warnings = new List<string>();
-    if (changes.Count == 0) warnings.Add("No sheets match the rule's subsets.");
+    if (changes.Count == 0) warnings.Add("No sheets match the rule (its subsets, FromSheet and skips).");
 
     // Numbers after the change, for the whole set: sheets outside the rule keep theirs
     var newNumber = changes.ToDictionary(c => c.Id, c => c.NewNumber);

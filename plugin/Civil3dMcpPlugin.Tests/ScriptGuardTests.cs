@@ -42,7 +42,7 @@ namespace Civil3dMcpPlugin.Tests
         {
           public object PreviewRenumber(object rule) => null; public object ApplyRenumber(object rule, string token) => null;
           public object PreviewSheetEdits(object edits) => null; public object ApplySheetEdits(object edits, string token) => null;
-          public object RefreshPalette(int eventCode = 14) => null;
+          public object RefreshPalette(int eventCode = 21) => null;
         }
       }
       """;

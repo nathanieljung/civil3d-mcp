@@ -41,9 +41,10 @@ First version:
   this drawing's current layout belongs to (`GetParentSheetSet`), else the only set the SSM has open. A set that was
   opened by path is closed again afterwards.
 - **Rules** (`SheetNumbering`, no AutoCAD types, unit tested): patterns with `{n}`, `{n:000}`, `{subset}`, `{code}`
-  (subset name's first word: "C" from "C - Civil"), `{number}`, `{title}`. Options: `Start`, `Step`,
-  `RestartPerSubset` (one counter per subset, so a nested subset between a subset's sheets doesn't reset it),
-  `Subsets` (by name or path, nested included), `SkipDoNotPlot`. Sheets are numbered in sheet set order.
+  (subset name's first word: "C" from "C - Civil"), `{number}`, `{title}`, and the shifts `{number+k}` /
+  `{title-k}`. Options: `Start`, `Step`, `RestartPerSubset` (one counter per subset, so a nested subset between a
+  subset's sheets doesn't reset it), `Subsets` (by name or path, nested included), `FromSheet`, `ExcludeSheets`,
+  `SkipUnnumbered`, `SkipDoNotPlot`. Sheets are numbered in sheet set order.
 - **Interop:** `AcSmComponents.Interop.dll` is referenced with `EmbedInteropTypes`. The interop references
   `AXDBLib`, which AutoCAD doesn't ship as a file, and AutoCAD only loads the interop when the SSM palette needs it.
   The manager comes from ProgID `AcSmComponents.AcSmSheetSetMgr.<AutoCAD major version>` (25 for 2025/2026, 26 for
@@ -148,12 +149,16 @@ covers this; anything found depends on undocumented behaviour.
    the diff listed all 13 changes, and the lock came back to unlocked (the cloud save) 0.4 to 0.65 s after the edit,
    with no event. A coworker's SSM showed the edit, the AcSm title fields in the drawings updated, and two later cloud
    refreshes kept the values. Revision, read-only, dirty and the local `.dst` never changed.
-   **Open problem:** the SSM palette on this machine kept showing the old values, even after cloud refreshes, while
-   the database, the cloud and the fields had the new ones. The palette is the Connected SSM web app, which learns of
-   changes from the web side; an API edit doesn't go through it. Experiment: `SheetSets.RefreshPalette(eventCode)`
-   raises `SHEETS_RENUMBERED` (14) on the sheet set, or `ACSM_DATABASE_CHANGED` (21) / `RELOAD_COMPLETE` (28) on
-   the database, through `NotifyRegisteredEventHandlers` (no data change; execute only). Untested: which, if any,
-   redraws the palette, and whether closing and reopening the set does. Apply's notes tell the user meanwhile.
+   **Palette (solved):** the SSM palette on this machine kept showing the old values, even after cloud refreshes,
+   while the database, the cloud and the fields had the new ones. `NotifyRegisteredEventHandlers` with
+   `ACSM_DATABASE_CHANGED` (21) on the database redraws it, and changes no data, lock, fingerprint or revision.
+   `SHEETS_RENUMBERED` (14) on the sheet set didn't; `RELOAD_COMPLETE` (28) wasn't tried. The cloud apply now raises
+   21 itself ("palette refreshed" in its notes); `SheetSets.RefreshPalette()` (default 21, execute only) remains for
+   a manual redraw.
+   **Per-sheet edits (2026-12-21):** `ApplySheetEdits` saved one title edit and its revert (lock released 0.8 and
+   1.8 s later), and a 252-edit batch matched by sheet id in one lock cycle of about 1 s (one diff of 252 changes;
+   reading the set back confirmed every value). The token matched when the execute script rebuilt the edit list the
+   same way as the preview.
 3. If it isn't pushed: `NotifyRegisteredEventHandlers` with a change event, which may be what the user's manual
    actions did when a renumber was saved late.
 4. Last resort: `AddChange` (arguments guessed from the `.dst` XML).
@@ -185,11 +190,14 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
 ## Next steps
 
 1. Try a renumber on a **copy** of a file set and check that `Saved` is true and SSM shows the new numbers.
-2. Cloud sets: the save works on 2027. Find what redraws the local SSM palette after an API edit: try
-   `RefreshPalette` with 14, 21 and 28, then closing and reopening the set. If one works, call it from apply.
+2. *(done)* Cloud sets on 2027: saving, the palette refresh and per-sheet edits work.
 3. *(built)* A per-sheet setter: `PreviewSheetEdits(edits)` / `ApplySheetEdits(edits, token)` with
    `SheetEdit(Sheet, Number, Title)`, the sheet found by id, layout name or current number (exactly one match).
-   Same warnings, token, guards and cloud path as the renumber (shared apply code). Skill `set_sheets`. Untested in
-   Civil 3D.
+   Same warnings, token, guards and cloud path as the renumber (shared apply code). Skill `set_sheets`. Tested.
+4. *(built, untested in Civil 3D)* From the per-sheet test, where inserting one sheet took a hand-built list of 252
+   edits: rule options `FromSheet` (start at a sheet, in set order), `ExcludeSheets` and `SkipUnnumbered`, and the
+   shift tokens `{number+1}` / `{title-1}` (the value's last whole number, padding kept). An insert is two rules
+   (numbers from the next sheet, titles within the discipline's subset) plus a `set_sheets` edit for the new sheet;
+   the `renumber_sheets` skill shows it.
 4. Field updating (phase 3): after a renumber, evaluate the AcSm fields in each affected drawing. Untested: whether
    AcSm fields evaluate in a side database (not open in the editor), or whether drawings must be opened.

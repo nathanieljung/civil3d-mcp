@@ -112,31 +112,32 @@ public sealed class SheetSetTools
   /// ApplyRenumber needs.
   /// </summary>
   public RenumberPlan PreviewRenumber(RenumberRule rule, string? dstPath = null) =>
-    Preview(rows => SheetNumbering.Plan(rows, rule), dstPath);
+    Preview(rows => SheetNumbering.Plan(rows, rule), dstPath, nameof(ApplyRenumber));
 
   /// <summary>
   /// What setting these values on these sheets would change (see <see cref="SheetEdit"/>: a sheet by id,
   /// layout or current number), with warnings, a <c>Table</c> and the <c>Token</c> ApplySheetEdits needs.
   /// </summary>
   public RenumberPlan PreviewSheetEdits(IEnumerable<SheetEdit> edits, string? dstPath = null) =>
-    Preview(rows => SheetNumbering.PlanEdits(rows, edits.ToList()), dstPath);
+    Preview(rows => SheetNumbering.PlanEdits(rows, edits.ToList()), dstPath, nameof(ApplySheetEdits));
 
   /// <summary>Sets the values the preview with this <paramref name="token"/> showed; otherwise as ApplyRenumber.</summary>
   public RenumberResult ApplySheetEdits(IEnumerable<SheetEdit> edits, string token, string? dstPath = null, bool allowUntestedVersion = false)
   {
     var list = edits.ToList();
-    return Apply(rows => SheetNumbering.PlanEdits(rows, list), token, dstPath, allowUntestedVersion);
+    return Apply(rows => SheetNumbering.PlanEdits(rows, list), token, dstPath, allowUntestedVersion, nameof(ApplySheetEdits));
   }
 
-  private RenumberPlan Preview(Func<List<SheetRow>, RenumberPlan> planner, string? dstPath)
+  /// <param name="apply">The apply method's name, for the messages.</param>
+  private RenumberPlan Preview(Func<List<SheetRow>, RenumberPlan> planner, string? dstPath, string apply)
   {
     using var open = Open(dstPath);
     var plan = planner(Rows(open.Db));
     var file = open.Db.GetFileName();
     var extra = new List<string>();
     var cloud = CloudBased(open.Db) == true;
-    if (IsReadOnly(file) && cloud && !open.OpenedHere) extra.Add(CloudSharedWarning());
-    else if (IsReadOnly(file)) extra.Add("The sheet set file is read-only, so ApplyRenumber will refuse. " + ReadOnlyHint(open.Db));
+    if (IsReadOnly(file) && cloud && !open.OpenedHere) extra.Add(CloudSharedWarning(apply));
+    else if (IsReadOnly(file)) extra.Add($"The sheet set file is read-only, so {apply} will refuse. " + ReadOnlyHint(open.Db));
     else if (cloud) extra.Add(CloudSaveWarning);
     // Warnings aren't part of the token, so adding them here doesn't change what ApplyRenumber checks
     return extra.Count == 0 ? plan : plan with { Warnings = plan.Warnings.Concat(extra).ToList() };
@@ -147,14 +148,14 @@ public sealed class SheetSetTools
     "doesn't change, so ApplyRenumber can't confirm the save (Saved = false). Keep Civil 3D open and check the new numbers " +
     "in the Sheet Set Manager.";
 
-  private static string CloudSharedWarning()
+  private static string CloudSharedWarning(string apply)
   {
     var major = App.Version.Major;
-    if (major < CloudTestedMajor) return "Shared cloud set: ApplyRenumber needs Civil 3D 2027 to save it, so it will refuse.";
-    return "Shared cloud set (EXPERIMENTAL): ApplyRenumber makes the changes in the Sheet Set Manager's copy and leaves the cloud " +
+    if (major < CloudTestedMajor) return $"Shared cloud set: {apply} needs Civil 3D 2027 to save it, so it will refuse.";
+    return $"Shared cloud set (EXPERIMENTAL): {apply} makes the changes in the Sheet Set Manager's copy and leaves the cloud " +
            "save to it; the API can't confirm the save. Start SheetSets.Watch before applying, and have the user check the result. " +
            (major > CloudTestedMajor
-             ? $"Tested on Civil 3D 2027 only; this is AutoCAD {App.Version}, so ApplyRenumber refuses unless the user agrees to " +
+             ? $"Tested on Civil 3D 2027 only; this is AutoCAD {App.Version}, so {apply} refuses unless the user agrees to " +
                "try it (allowUntestedVersion: true)."
              : "Tested on Civil 3D 2027.");
   }
@@ -171,9 +172,9 @@ public sealed class SheetSetTools
   /// only; on later versions it refuses unless <paramref name="allowUntestedVersion"/> is true (the user agreed).
   /// </summary>
   public RenumberResult ApplyRenumber(RenumberRule rule, string token, string? dstPath = null, bool allowUntestedVersion = false) =>
-    Apply(rows => SheetNumbering.Plan(rows, rule), token, dstPath, allowUntestedVersion);
+    Apply(rows => SheetNumbering.Plan(rows, rule), token, dstPath, allowUntestedVersion, nameof(ApplyRenumber));
 
-  private RenumberResult Apply(Func<List<SheetRow>, RenumberPlan> planner, string token, string? dstPath, bool allowUntestedVersion)
+  private RenumberResult Apply(Func<List<SheetRow>, RenumberPlan> planner, string token, string? dstPath, bool allowUntestedVersion, string apply)
   {
     using var open = Open(dstPath);
     var db = open.Db;
@@ -187,7 +188,7 @@ public sealed class SheetSetTools
 
     if (IsReadOnly(file))
     {
-      if (CloudBased(db) == true && !open.OpenedHere) return ApplyCloud(db, file, plan, allowUntestedVersion);
+      if (CloudBased(db) == true && !open.OpenedHere) return ApplyCloud(db, file, plan, allowUntestedVersion, apply);
       // A read-only .dst takes the edits in memory and drops them on save with no error, so stop here
       throw new InvalidOperationException(
         $"The sheet set file is read-only, so the Sheet Set Manager can't save it. Nothing was changed. {ReadOnlyHint(db)}");
@@ -253,7 +254,7 @@ public sealed class SheetSetTools
   /// Experimental: edits a shared cloud set in the Sheet Set Manager's open copy and leaves the save to it.
   /// Doesn't wait afterwards: this runs on AutoCAD's main thread, where the Sheet Set Manager saves.
   /// </summary>
-  private RenumberResult ApplyCloud(AcSmDatabase db, string file, RenumberPlan plan, bool allowUntestedVersion)
+  private RenumberResult ApplyCloud(AcSmDatabase db, string file, RenumberPlan plan, bool allowUntestedVersion, string apply)
   {
     var major = App.Version.Major;
     if (major < CloudTestedMajor)
@@ -284,19 +285,26 @@ public sealed class SheetSetTools
 
     var notes = new List<string>
     {
-      "EXPERIMENTAL cloud save: the changes were made in the Sheet Set Manager's copy of this shared cloud set, which saves to " +
-      "the cloud by itself, as after an edit in its Rename and Renumber dialog (on Civil 3D 2027 it saved within a second and a " +
-      "second user saw it). The local .dst never changes, so Saved is false and the API can't confirm the save." + (major > CloudTestedMajor ? $" Untested version (AutoCAD {App.Version}): the user agreed to try." : ""),
-      "To confirm: with SheetSets.Watch running, expect the lock to be released (\"state changed, no event\") within seconds to " +
-      "minutes; then ask the user to check the numbers in the Sheet Set Manager, and if possible a second user, or reopen the set. " +
-      "If the lock never comes back to unlocked or the second user doesn't see the changes, tell the user the cloud save didn't " +
-      "work and the changes must be made in the Sheet Set Manager.",
+      $"Cloud save ({apply}): the changes were made in the Sheet Set Manager's copy of this shared cloud set, which saves to " +
+      "the cloud by itself, as after an edit in its Rename and Renumber dialog (on Civil 3D 2027 it saved within about 2 s and " +
+      "other users saw it). The local .dst never changes, so Saved is false and the API can't confirm the save." +
+      (major > CloudTestedMajor ? $" Untested version (AutoCAD {App.Version}): the user agreed to try." : ""),
+      "To confirm: with SheetSets.Watch running, the lock comes back to unlocked (\"state changed, no event\") when it's saved. " +
+      "If it doesn't within a minute, or another user doesn't see the changes, tell the user the cloud save didn't work.",
       $"State before: {stateBefore}",
       $"State after:  {StateLine(db)}",
     };
-    notes.Add("The Sheet Set Manager palette on this machine may keep showing the old values (tested 2026-12-21), although the " +
-              "set, the cloud copy and the fields have the new ones. Tell the user; closing and reopening the set in the Sheet Set " +
-              "Manager should show them (not confirmed yet), and SheetSets.RefreshPalette() is an experiment to redraw it.");
+
+    // The local palette doesn't redraw after an API edit; ACSM_DATABASE_CHANGED makes it (tested on 2027, changes no data)
+    try
+    {
+      db.NotifyRegisteredEventHandlers(AcSmEvent.ACSM_DATABASE_CHANGED, db);
+      notes.Add("Sheet Set Manager palette refreshed.");
+    }
+    catch (Exception ex)
+    {
+      notes.Add($"The Sheet Set Manager palette may show the old values ({ex.Message}); SheetSets.RefreshPalette() redraws it.");
+    }
     if (missed.Count > 0)
       notes.Add($"WARNING: {missed.Count} sheet(s) don't show the new values in the Sheet Set Manager's copy: " +
                 string.Join("; ", missed.Take(10).Select(c => $"{c.Id} ({c.OldNumber})")) + ".");
@@ -349,15 +357,15 @@ public sealed class SheetSetTools
   }
 
   /// <summary>
-  /// Experiment: asks the Sheet Set Manager's listeners to redraw, by raising an AcSm event on the set
-  /// (after an API edit the local palette can keep showing old values). <paramref name="eventCode"/>:
-  /// 14 SHEETS_RENUMBERED (default, on the sheet set), 21 ACSM_DATABASE_CHANGED or 28 RELOAD_COMPLETE
-  /// (on the database). Changes no data. Returns the state before and after.
+  /// Redraws the Sheet Set Manager palette by raising an AcSm event on the set (after an API edit the local
+  /// palette keeps showing old values). <paramref name="eventCode"/>: 21 ACSM_DATABASE_CHANGED (default, on
+  /// the database: redraws it on 2027, and the cloud applies raise it themselves), 14 SHEETS_RENUMBERED (on
+  /// the sheet set: didn't redraw it) or 28 RELOAD_COMPLETE (untested). Changes no data.
   /// </summary>
-  public List<string> RefreshPalette(int eventCode = 14, string? dstPath = null)
+  public List<string> RefreshPalette(int eventCode = 21, string? dstPath = null)
   {
     if (eventCode is not (14 or 21 or 28))
-      throw new ArgumentException("eventCode must be 14 (SHEETS_RENUMBERED), 21 (ACSM_DATABASE_CHANGED) or 28 (RELOAD_COMPLETE).");
+      throw new ArgumentException("eventCode must be 21 (ACSM_DATABASE_CHANGED), 14 (SHEETS_RENUMBERED) or 28 (RELOAD_COMPLETE).");
     using var open = Open(dstPath);
     var db = open.Db;
     if (open.OpenedHere) throw new InvalidOperationException("The Sheet Set Manager doesn't have this set open, so there's no palette to refresh.");

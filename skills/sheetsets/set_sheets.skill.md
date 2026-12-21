@@ -38,5 +38,9 @@ return SheetSets.ApplySheetEdits(edits, "TOKEN_FROM_PREVIEW", null);
   ignored) and must match exactly one sheet; a number used by two sheets throws, listing their ids: use the id.
   `null` keeps a value. Values are literal (no `{n}` tokens).
 - `ApplySheetEdits` is blocked in civil3d_query and refuses (changing nothing) unless the token matches the preview.
-- Shared cloud sets, version limits, refusals, `Saved` and the palette not redrawing: as in `renumber_sheets`
-  (the same apply code). Start `SheetSets.Watch(null)` before applying to a cloud set.
+- Large batches work: 252 edits (matched by sheet id) saved to a shared cloud set in one apply. Build the edit list
+  the same way in the preview and the apply script, so the token matches.
+- Shared cloud sets, version limits, refusals and `Saved`: as in `renumber_sheets` (the same apply code, which also
+  refreshes the Sheet Set Manager palette). Start `SheetSets.Watch(null)` before applying to a cloud set.
+- To shift numbers to make room for an inserted sheet, use `renumber_sheets` (`{number+1}` with `FromSheet`), not
+  a hand-built list.
