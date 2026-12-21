@@ -57,10 +57,12 @@ First version:
   Once the file became writable, SSM flushed the pending changes by itself.
 - Undocumented `IAcSmDatabase_Internal3` / `IAcSmSheetSetMgr_Internal2` have change-queue methods (`AddChange`,
   `MergeChangesFromWebSSM`, `SaveToFileForced`). Changes seem to flow web → desktop. Not used.
-- **Cloud renumber not saved (2026-12-21):** on a cloud-connected set whose `.dst` was writable, `ApplyRenumber`
-  returned `Saved = false`. The numbers changed in memory only, and whether they were saved later is unconfirmed. So
-  the read-only check alone doesn't catch it. Now the preview warns on cloud sets, the result says NOT SAVED and tells
-  the user to save the set from the Sheet Set Manager, and `Read()` returns `FileWritten` to check later.
+- **Cloud renumber saved late (2026-12-21):** on a cloud-connected set whose `.dst` was writable, `ApplyRenumber`
+  returned `Saved = false` (nothing written within 2 s). The renumber was saved and synced later. Unknown whether
+  that was only time, or the user opening and closing the set's properties or opening a sheet. It matches
+  2026-12-07, when SSM wrote the pending changes by itself minutes later. So on cloud sets the write is delayed, not
+  lost. The preview warns about it, the result says NOT SAVED YET with a timestamp, and `Read().FileWritten` shows when
+  it's written.
 - The test log is at `%LOCALAPPDATA%\Civil3dMcp\claude\ssm-web-test-results.md` (not in the repo: it names a
   production project).
 
@@ -89,9 +91,7 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
 ## Next steps
 
 1. Try a renumber on a **copy** of a file set and check that `Saved` is true and SSM shows the new numbers.
-2. Cloud sets: confirm whether the earlier `Saved = false` renumber was saved from SSM (`Read().FileWritten`, ACC
-   version history). Test a cloud set locked by someone else (should be refused). If cloud saves never reach the disk
-   through the API, decide whether to refuse cloud sets in `ApplyRenumber` or look at
-   `IAcSmDatabase_Internal3.SaveToFileForced` on a throwaway set.
+2. Cloud sets: find what triggers the delayed write (time alone, or a user action), so the result can tell the user
+   what to do. Test a cloud set locked by someone else (should be refused).
 3. Field updating (phase 3): after a renumber, evaluate the AcSm fields in each affected drawing. Untested: whether
    AcSm fields evaluate in a side database (not open in the editor), or whether drawings must be opened.

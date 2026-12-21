@@ -101,8 +101,8 @@ public sealed class SheetSetTools
   }
 
   private const string CloudSaveWarning =
-    "Cloud-connected set: a renumber has changed the numbers in the Sheet Set Manager without writing the .dst (Saved = false). " +
-    "After applying, the user may need to save the set from the Sheet Set Manager.";
+    "Cloud-connected set: the Sheet Set Manager writes the .dst some time after the change (Saved = false at first), " +
+    "so keep Civil 3D open until SheetSets.Read() shows a newer FileWritten.";
 
   /// <summary>
   /// Renumbers the sheets as the preview with this <paramref name="token"/> showed, and saves the .dst.
@@ -160,10 +160,14 @@ public sealed class SheetSetTools
     var saved = false;
     for (var i = 0; i < 20 && !(saved = Stamp(file) != before); i++) Thread.Sleep(100);
     if (!saved)
-      notes.Add("NOT SAVED: the .dst file on disk didn't change, so the new numbers are only in the Sheet Set Manager's memory and " +
-                "are lost if Civil 3D closes first. Tell the user to save the set from the Sheet Set Manager, then check with " +
-                "SheetSets.Read() that FileWritten is later than " + before.Item1.ToString("u") + "." +
-                (CloudBased(db) == true ? " This is a cloud-connected set: Desktop Connector uploads it only after the .dst is written." : ""));
+      notes.Add("NOT SAVED YET: the .dst file on disk hasn't changed, so the new numbers are only in the Sheet Set Manager's memory " +
+                "until it is written. " +
+                (CloudBased(db) == true
+                  ? "On cloud-connected sets the Sheet Set Manager has written it later by itself (after minutes, or after the user " +
+                    "opened a sheet or the set's properties); Desktop Connector uploads it after that. "
+                  : "") +
+                "Tell the user not to close Civil 3D until it's saved, and check with SheetSets.Read() that FileWritten is later than " +
+                before.Item1.ToString("u") + ".");
     notes.Add("Sheet number and title fields in the drawings show the new values after the drawings are opened and their fields updated (UPDATEFIELD or REGEN).");
     return new RenumberResult(changed, saved, file, notes);
   }
