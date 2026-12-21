@@ -106,6 +106,9 @@ internal sealed class PlanFirstFeature : IPaletteFeature
     launch.PlanApproved = allow;
     _pendingPlan = _enabled && !allow;
     if (launch.SessionId == null) _planningInConversation = false;
+    // A marker with no effect on the drawing: no approval dialog. Also in the turn Go starts, where
+    // Claude may finish the plan and propose the next one
+    if (_enabled) launch.AllowedTools.Add(ProposePlanTool);
 
     if (!_enabled && _planningInConversation)
     {
@@ -128,7 +131,6 @@ internal sealed class PlanFirstFeature : IPaletteFeature
     // So the request itself says this is a review step, and the system prompt explains why
     // civil3d_execute is missing and that it comes back once the user approves.
     launch.DisallowedTools.Add(ExecuteTool);
-    launch.AllowedTools.Add(ProposePlanTool);   // a marker with no effect on the drawing: no approval dialog
     launch.SystemPrompt.Add(
       "PLAN FIRST MODE: the user reviews changes before they are made. In this turn, civil3d_execute is " +
       "intentionally left out until the user approves your plan; this is a review step, not a permission problem " +
@@ -136,7 +138,8 @@ internal sealed class PlanFirstFeature : IPaletteFeature
       "If the request needs no civil3d_execute (questions, lessons, notes, read-only results), answer directly and do " +
       "not ask the user to click Go. civil3d_lessons (add, search, read) is not a drawing change and needs no plan approval. " +
       "Otherwise, in this order: (1) run any civil3d_query calls you need; (2) call civil3d_propose_plan once with the " +
-      "steps (it shows the Go and Adjust plan buttons; never call it when there is no drawing change); (3) write the full " +
+      "steps (it shows the Go and Adjust plan buttons; call it for every new plan, even if you proposed one earlier in " +
+      "the conversation; never call it when there is no drawing change); (3) write the full " +
       "numbered plan as your FINAL message and ask the user to click Go or adjust the plan. The user must be able to read " +
       "the whole plan in the chat before approving, and the buttons are not a substitute for it: the final message " +
       "repeats every step with the exact objects, layers, coordinates and values. Text written before a tool call may " +
@@ -163,7 +166,9 @@ internal sealed class PlanFirstFeature : IPaletteFeature
 
   private void OnTurnEnded(Turn turn)
   {
-    if (_palette == null || !turn.Data.ContainsKey(PlanKey)) return;
+    // A turn Go started isn't a plan turn, but Claude may carry out the plan and then propose the next
+    // one in it: that plan needs buttons too
+    if (_palette == null || !(turn.Data.ContainsKey(PlanKey) || _enabled)) return;
     // Go only when Claude marked the reply as a plan with a drawing change (civil3d_propose_plan);
     // answers, lessons and read-only results have nothing to approve
     if (!turn.ToolSteps.Any(s => s.ShortName == "civil3d_propose_plan")) return;
