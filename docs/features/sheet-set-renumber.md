@@ -66,6 +66,42 @@ First version:
 - The test log is at `%LOCALAPPDATA%\Civil3dMcp\claude\ssm-web-test-results.md` (not in the repo: it names a
   production project).
 
+## Shared cloud sets (Connected SSM)
+
+A cloud set that several users have open reports read-only and cloud-based, and `ApplyRenumber` refuses it. The
+local `.dst` is only a cache: the 2027 Connected SSM opens sets from Forma Data Management directly (not through
+Desktop Connector) and syncs co-edits in real time.
+
+**How it syncs (from the install, 2026-12-21):** the Connected SSM is a web app hosted in AutoCAD
+(`Support\ApplicationHome\index.js`). It talks to native AcSm code over AutoCAD's JavaScript bridge
+(`AcJsCoreStub.crx`), using JSON messages named `AutoCAD_SheetSetManager.*`:
+
+- Native → web (handlers the web app registers): `ApplySheetSetChanges(fileId, changeSet)`, `SaveSheetSet(fileId)`,
+  `GetSheetSetContainer(fileId)`, `CloseSheetSet`, `SetActiveSheetSet`, `CreateSheetSet`.
+- Web → native: `SheetSetModifiedByRemoteClient(fileId, changeSet)` and `SheetSetChangedByRemoteClient` (another
+  user's edits: where `IAcSmDatabase_Internal3.MergeChangesFromWebSSM` fits), `SheetSetOpenedInWebSSM`,
+  `SheetSetOpeningInWebSSM`, `SheetSetActivatedInWebSSM`, `SheetSetClosedInWebSSM`, `ReloadSheetSet`, `getDstFileInfo`,
+  `openDwg`, `showRenameSheetDialog`.
+
+So edits to a shared set travel as change sets (AcSm change tracking: `AddChange`, `Suspend/ResumeChangeTracking`)
+that the web app pushes to the cloud, not as `.dst` writes. Hypothesis: an API edit on the set the Connected SSM has
+open is tracked and pushed like a UI edit, and the read-only refusal blocks a path that would work. No public API
+covers this; anything found depends on undocumented behaviour.
+
+**Experiments, least invasive first:**
+
+1. *(built)* Watch: `SheetSets.Watch()` registers an `IAcSmEvents` listener on the set and the manager, and records
+   every event, changes in lock/read-only/dirty/revision/file time, and sheet differences after database-level
+   events. `SheetSets.State()` reads the cloud file id, revision, fingerprint, lock owner and dirty flag. Skill
+   `watch_sheet_set`. Watch while a user renumbers one sheet in the Connected SSM, and while a second user edits.
+2. A plain API edit on the shared set (an experimental switch past the read-only refusal): `LockDb`, `SetNumber` on one
+   sheet, `UnlockDb(commit)`. Does the second user see it, and when?
+3. If it isn't pushed: `NotifyRegisteredEventHandlers` with a change event, which may be what the user's manual
+   actions did when a renumber was saved late.
+4. Last resort: `AddChange` (arguments guessed from the `.dst` XML).
+
+Fallback: keep an approved renumber and apply it when the set becomes writable (the known working path).
+
 ## Sheet fields (tested 2026-12-21, Civil 3D 2027)
 
 - Use `AcSm` fields: `%<\AcSm Sheet.Number>%` and `%<\AcSm Sheet.Title>%` (add `\f "%tc1"` for uppercase), set with
@@ -91,7 +127,7 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
 ## Next steps
 
 1. Try a renumber on a **copy** of a file set and check that `Saved` is true and SSM shows the new numbers.
-2. Cloud sets: find what triggers the delayed write (time alone, or a user action), so the result can tell the user
-   what to do. Test a cloud set locked by someone else (should be refused).
+2. Cloud sets: run the watch (experiment 1 above) on a throwaway shared cloud set with a second user. Learn which
+   events a UI renumber and a remote edit cause, and what triggers the delayed write. Then try experiment 2.
 3. Field updating (phase 3): after a renumber, evaluate the AcSm fields in each affected drawing. Untested: whether
    AcSm fields evaluate in a side database (not open in the editor), or whether drawings must be opened.

@@ -1,0 +1,48 @@
+---
+name: watch_sheet_set
+category: sheetsets
+description: Experiment - record the Sheet Set Manager's events and save/sync state for a sheet set (lock, read-only, revision, sheet changes), to learn how cloud-connected sets sync edits between users
+requires_write: false
+parameters:
+  - name: dstPath
+    type: string
+    required: false
+    description: Path to the .dst; leave out for the set this drawing belongs to (or the only open set)
+---
+
+## Start (civil3d_query)
+
+```csharp
+return SheetSets.Watch(null);   // replaces any earlier watch; returns the starting state
+```
+
+## Read what happened since the last read (civil3d_query)
+
+```csharp
+var r = SheetSets.WatchEvents();      // WatchEvents(false) keeps them for the next read
+return r;
+```
+
+## State only, any time (civil3d_query)
+
+```csharp
+return SheetSets.State(null);  // read-only, cloud, cloud file id, lock + owner, dirty, revision, fingerprint, file time/size
+```
+
+## Stop (civil3d_query)
+
+```csharp
+return SheetSets.StopWatching();   // returns the events not read yet
+```
+
+## Usage Notes
+- An experiment for cloud-connected (Connected SSM) sets; it changes nothing. Start it, then ask the user to do one
+  action at a time (renumber a sheet in the Sheet Set Manager, open the set's properties, open a sheet, or have a
+  second user edit), and read the events after each, so every event can be tied to an action.
+- Each event has `Source`: `db` (the set's own events), `mgr` (the Sheet Set Manager's), `state` (lock, read-only,
+  dirty, revision or file time changed) and `diff` (sheet numbers, titles or subsets that changed since the last
+  snapshot: how a remote user's edit shows up even when the event doesn't name the sheet).
+- The watch lasts for the Civil 3D session, and every event is also appended to `ssm-events.log` in the palette's work
+  folder (`%LOCALAPPDATA%\Civil3dMcp\claude`). The log names sheets, so don't copy it into lessons.
+- Summarize for the user: which events each action caused, whether the lock, revision or file time changed, and how
+  long a remote change took to arrive.

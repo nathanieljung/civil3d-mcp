@@ -77,6 +77,33 @@ public sealed record RenumberPlan(IReadOnlyList<RenumberChange> Sheets, IReadOnl
   private static string Cell(string s) => s.Replace("|", "\\|").Replace("\r", " ").Replace("\n", " ");
 }
 
+/// <summary>Differences between two snapshots of a sheet set's sheets (for the event watcher).</summary>
+public static class SheetDiff
+{
+  /// <summary>One line per added, removed, renumbered, retitled or moved sheet, in the new set's order.</summary>
+  public static List<string> Compare(IReadOnlyList<SheetRow> before, IReadOnlyList<SheetRow> after)
+  {
+    var lines = new List<string>();
+    var old = new Dictionary<string, SheetRow>(StringComparer.Ordinal);
+    foreach (var r in before) old[r.Id] = r;
+    var seen = new HashSet<string>(StringComparer.Ordinal);
+    foreach (var r in after)
+    {
+      seen.Add(r.Id);
+      if (!old.TryGetValue(r.Id, out var o)) { lines.Add($"added {r.Id}: {r.Number} {r.Title} (in \"{r.Subset}\")"); continue; }
+      var parts = new List<string>();
+      if (o.Number != r.Number) parts.Add($"number \"{o.Number}\" -> \"{r.Number}\"");
+      if (o.Title != r.Title) parts.Add($"title \"{o.Title}\" -> \"{r.Title}\"");
+      if (o.Subset != r.Subset) parts.Add($"subset \"{o.Subset}\" -> \"{r.Subset}\"");
+      if (o.DoNotPlot != r.DoNotPlot) parts.Add($"do not plot {o.DoNotPlot} -> {r.DoNotPlot}");
+      if (parts.Count > 0) lines.Add($"{r.Id} ({r.Number}): {string.Join(", ", parts)}");
+    }
+    foreach (var r in before)
+      if (!seen.Contains(r.Id)) lines.Add($"removed {r.Id}: {r.Number} {r.Title}");
+    return lines;
+  }
+}
+
 /// <summary>Applies a <see cref="RenumberRule"/> to sheets. No AutoCAD types, so it's unit tested.</summary>
 public static class SheetNumbering
 {

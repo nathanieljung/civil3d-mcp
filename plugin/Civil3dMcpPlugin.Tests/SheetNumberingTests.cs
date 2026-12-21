@@ -115,6 +115,29 @@ public class SheetNumberingTests
     Assert.Contains("| C - Civil | 9 → 3 | Site Plan |", table);
   }
 
+  [Fact]
+  public void SheetDiff_ReportsEachKindOfChange()
+  {
+    var after = new[]
+    {
+      new SheetRow("g1", "", "1", "Cover"),                       // unchanged
+      new SheetRow("g3", "C - Civil", "C1", "Site Plan"),         // renumbered
+      new SheetRow("g4", "C - Civil", "7", "Details"),            // moved out of Details
+      new SheetRow("g5", "C - Civil", "8", "Grading Plan", true), // retitled
+      new SheetRow("g6", "", "10", "New"),                        // added
+    };                                                             // g2 removed
+    var lines = SheetDiff.Compare(Set, after);
+    Assert.Equal(new[]
+    {
+      "g3 (C1): number \"9\" -> \"C1\"",
+      "g4 (7): subset \"C - Civil/Details\" -> \"C - Civil\"",
+      "g5 (8): title \"Grading\" -> \"Grading Plan\"",
+      "added g6: 10 New (in \"\")",
+      "removed g2: 5 Notes",
+    }, lines);
+    Assert.Empty(SheetDiff.Compare(Set, Set));
+  }
+
   [Theory]
   [InlineData("C - Civil", "C")]
   [InlineData("G0 General", "G0")]

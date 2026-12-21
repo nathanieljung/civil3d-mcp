@@ -18,6 +18,11 @@ public sealed record SheetSetInfo(
   string Name, string File, string Description, bool ReadOnly, bool? CloudBased, string Lock, DateTime? FileWritten,
   IReadOnlyDictionary<string, string> Properties, IReadOnlyList<string> Subsets, IReadOnlyList<SheetInfo> Sheets);
 
+/// <summary>A sheet set's save and sync state (<see cref="SheetSetTools.State"/>).</summary>
+public sealed record SheetSetState(
+  string File, bool ReadOnly, bool? CloudBased, string? CloudFileId, string Lock, string? LockOwner, bool? Dirty,
+  int? Revision, string? Fingerprint, bool? Loaded, DateTime? FileWritten, long FileSize);
+
 /// <summary>What <see cref="SheetSetTools.ApplyRenumber"/> did.</summary>
 /// <param name="Saved">The .dst file was rewritten (its time or size changed). False means the edits may only be in memory.</param>
 public sealed record RenumberResult(int Changed, bool Saved, string File, IReadOnlyList<string> Notes);
@@ -172,6 +177,105 @@ public sealed class SheetSetTools
     return new RenumberResult(changed, saved, file, notes);
   }
 
+  // ---- Diagnostics (experiments with cloud-connected sets) ------------------------
+
+  /// <summary>
+  /// A sheet set's save and sync state: file attributes and time, lock and owner, dirty flag, and on
+  /// 2027 the cloud id, revision and fingerprint (from undocumented interfaces; null when unavailable).
+  /// </summary>
+  public SheetSetState State(string? dstPath = null)
+  {
+    using var open = Open(dstPath);
+    return StateOf(open.Db);
+  }
+
+  private static readonly object WatchGate = new();
+  private static SheetSetWatcher? _watcher;
+  private static OpenDb? _watchedDb;
+
+  /// <summary>
+  /// Starts recording the Sheet Set Manager's events for a sheet set (replacing any earlier watch).
+  /// Read them with WatchEvents(); they're also appended to ssm-events.log in the palette's work folder.
+  /// </summary>
+  public object Watch(string? dstPath = null)
+  {
+    lock (WatchGate)
+    {
+      StopWatchingLocked();
+      var open = Open(dstPath);
+      _watchedDb = open;
+      _watcher = new SheetSetWatcher(open.Mgr, open.Db, Path.Combine(ClaudePaths.WorkDir, "ssm-events.log"));
+      return new { watching = _watcher.File, log = Path.Combine(ClaudePaths.WorkDir, "ssm-events.log"), state = StateOf(open.Db) };
+    }
+  }
+
+  /// <summary>Events recorded since the last call (cleared unless <paramref name="clear"/> is false).</summary>
+  public object WatchEvents(bool clear = true)
+  {
+    lock (WatchGate)
+    {
+      if (_watcher == null) return new { watching = (string?)null, events = new List<SheetSetEvent>() };
+      return new { watching = _watcher.File, since = _watcher.Started, total = _watcher.Total, events = _watcher.Take(clear) };
+    }
+  }
+
+  /// <summary>Stops the watch; returns the events not read yet.</summary>
+  public List<SheetSetEvent> StopWatching()
+  {
+    lock (WatchGate)
+    {
+      var rest = _watcher?.Take() ?? new List<SheetSetEvent>();
+      StopWatchingLocked();
+      return rest;
+    }
+  }
+
+  private static void StopWatchingLocked()
+  {
+    _watcher?.Stop();
+    _watcher = null;
+    _watchedDb?.Dispose();   // closes the set only if the watch opened it by path
+    _watchedDb = null;
+  }
+
+  internal static SheetSetState StateOf(AcSmDatabase db)
+  {
+    var file = db.GetFileName();
+    var (written, size) = Stamp(file);
+    string? owner = null;
+    try
+    {
+      db.GetLockOwnerInfo(out var user, out var machine);
+      if (!string.IsNullOrEmpty(user)) owner = $"{user} on {machine}";
+    }
+    catch { }
+    bool? dirty = null;
+    try { dirty = db.GetIsDirty(); } catch { }
+
+    string? cloudId = null, fingerprint = null;
+    int? revision = null;
+    bool? loaded = null;
+#if ACSM_CLOUD
+    if (db is IAcSmDatabase_Internal3 i)
+    {
+      try { cloudId = i.GetCloudFileId(); } catch { }
+      try { i.GetFileRevision(out var rev); revision = rev; } catch { }
+      try { i.GetDbFingerPrint(out var fp); fingerprint = fp; } catch { }
+      try { loaded = i.IsLoaded(); } catch { }
+    }
+#endif
+    return new SheetSetState(file, IsReadOnly(file), CloudBased(db), cloudId, LockName(db), owner, dirty, revision, fingerprint, loaded,
+      written == default ? null : written, size);
+  }
+
+  /// <summary>Short state summary the watcher compares between events.</summary>
+  internal static string StateLine(AcSmDatabase db)
+  {
+    var s = StateOf(db);
+    return $"lock={s.Lock}{(s.LockOwner != null ? $" ({s.LockOwner})" : "")}, readOnly={s.ReadOnly}, dirty={s.Dirty}, " +
+           $"rev={s.Revision}, written={s.FileWritten:HH:mm:ss}, size={s.FileSize}";
+  }
+
   // ---- AcSm access ---------------------------------------------------------------
 
   private static IAcSmSheetSetMgr Manager()
@@ -184,7 +288,7 @@ public sealed class SheetSetTools
   }
 
   /// <summary>An open sheet set database; closed again on dispose if this call opened it.</summary>
-  private sealed class OpenDb : IDisposable
+  internal sealed class OpenDb : IDisposable
   {
     public required IAcSmSheetSetMgr Mgr { get; init; }
     public required AcSmDatabase Db { get; init; }
@@ -248,7 +352,7 @@ public sealed class SheetSetTools
     }
   }
 
-  private static List<SheetRow> Rows(AcSmDatabase db)
+  internal static List<SheetRow> Rows(AcSmDatabase db)
   {
     var rows = new List<SheetRow>();
     Walk(db.GetSheetSet(), "", null, (s, subset) => rows.Add(new SheetRow(Id(s), subset, s.GetNumber() ?? "", s.GetTitle() ?? "", s.GetDoNotPlot())));
