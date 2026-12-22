@@ -43,6 +43,8 @@ namespace Civil3dMcpPlugin.Tests
           public object PreviewRenumber(object rule) => null; public object ApplyRenumber(object rule, string token) => null;
           public object PreviewSheetEdits(object edits) => null; public object ApplySheetEdits(object edits, string token) => null;
           public object RefreshPalette(int eventCode = 21) => null;
+          public object PreviewPropertyEdits(object edits) => null; public object ApplyPropertyEdits(object edits, string token) => null;
+          public object Help() => null;
         }
       }
       """;
@@ -128,6 +130,7 @@ namespace Civil3dMcpPlugin.Tests
     [InlineData("return new Civil3DMcpPlugin.SheetSetModel.SheetSetTools().ApplyRenumber(null, \"abc\");", "civil3d_execute")]
     [InlineData("return new Civil3DMcpPlugin.SheetSetModel.SheetSetTools().ApplySheetEdits(null, \"abc\");", "civil3d_execute")]
     [InlineData("return new Civil3DMcpPlugin.SheetSetModel.SheetSetTools().RefreshPalette();", "civil3d_execute")]
+    [InlineData("return new Civil3DMcpPlugin.SheetSetModel.SheetSetTools().ApplyPropertyEdits(null, \"abc\");", "civil3d_execute")]
     public void Blocked_InQueriesOnly(string code, string reasonPart)
     {
       var why = Violation(code, readOnly: true);
@@ -149,6 +152,8 @@ namespace Civil3dMcpPlugin.Tests
     [InlineData("return Type.GetTypeFromProgID(\"AcSmComponents.AcSmSheetSetMgr.26\");")]
     [InlineData("return new Civil3DMcpPlugin.SheetSetModel.SheetSetTools().PreviewRenumber(null);")]
     [InlineData("return new Civil3DMcpPlugin.SheetSetModel.SheetSetTools().PreviewSheetEdits(null);")]
+    [InlineData("return new Civil3DMcpPlugin.SheetSetModel.SheetSetTools().PreviewPropertyEdits(null);")]
+    [InlineData("return new Civil3DMcpPlugin.SheetSetModel.SheetSetTools().Help();")]
     public void Allowed_InQueries(string code)
     {
       Assert.Null(Violation(code, readOnly: true));

@@ -215,3 +215,18 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
    preview warns about shifted values shaped unlike the rest (`OddShapes`: "PLAN STA 10+00" among "C1.04"s).
    Possible later: shifting a sheet's custom property the same way.
 5. *(decided: not built)* Field updating (phase 3): drawings update their sheet fields when opened, saved or plotted.
+6. *(built, untested in Civil 3D)* Custom property edits: `PreviewPropertyEdits` / `ApplyPropertyEdits` with
+   `PropertyEdit(Scope, Name, Value, Create)`, Scope "set", a subset path, or a sheet. Same token, guards, cloud path,
+   version limit and palette refresh as the sheet edits (one shared apply core, `Run`). AcSm:
+   `GetCustomPropertyBag().GetProperty(name).SetValue(value)` (the value keeps its flags); a new property is an
+   `AcSmComponents.AcSmCustomPropertyValue.<major>` object with `InitNew(owner)`, `SetFlags`, `SetValue` and
+   `bag.SetProperty`. Flags (interop `PropertyFlags`): 1 set property, 2 sheet property (in the set's bag: the
+   definition every sheet gets), 4 subset, 8 child. Refused: values that aren't text (`TransmittalSetups` is a COM
+   object; now left out of `Read` too), sheet property definitions with Scope "set", unknown names without `Create`,
+   and new sheet properties the set doesn't define. Skill `sheet_properties`, which also covers keeping a
+   "Total Sheets" set property up to date (the SSM doesn't; one project's read 281 for 284 sheets). Kept separate
+   from the renumber (no `syncTotalSheets` option): the property name and what counts differ by project.
+7. `SheetSets.Help()`: method signatures and type members, since reflection is blocked in queries.
+8. Per-sheet edits on the shared set, run 2026-12-21 (by sheet id, each one lock cycle of about 1 s, every value
+   confirmed): inserting an unnumbered sheet into a discipline (252 sheets), fixing a duplicate number (137) and
+   numbering an unnumbered sheet (282).

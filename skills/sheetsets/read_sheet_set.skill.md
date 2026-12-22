@@ -37,7 +37,9 @@ return new
 - Sheets come in sheet set order. `Subset` is the subset path (`"C - Civil/Details"`), empty for sheets directly in the set.
 - Results over about 50 KB are cut off: a set of a few hundred sheets with every field is too big. Use
   `details: false`, return only the columns needed, or page through `set.Sheets` (`Skip`/`Take`).
-- `s.Properties` holds the sheet's custom properties (only with `details: true`) and `set.Properties` the set's.
+- `s.Properties` holds the sheet's custom properties (only with `details: true`) and `set.Properties` the set's
+  (with the sheet property definitions). Only text values are listed. To change them, see `sheet_properties`.
+- `SheetSets.Help()` lists every SheetSets method and the members of its types (reflection is blocked in queries).
 - `Duplicates` lists each number used by more than one sheet, with the sheets' ids, titles, layouts and subsets, and
   "(same title)" when the titles match too (often a copied sheet, which shifts every later sheet's position by one).
   Report them to the user.

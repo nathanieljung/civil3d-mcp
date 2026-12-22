@@ -133,19 +133,26 @@ public sealed class SheetSetTools
   {
     using var open = Open(dstPath);
     var plan = planner(Rows(open.Db));
+    var extra = SaveWarnings(open, apply);
+    // Warnings aren't part of the token, so adding them here doesn't change what the apply checks
+    return extra.Count == 0 ? plan : plan with { Warnings = plan.Warnings.Concat(extra).ToList() };
+  }
+
+  /// <summary>What the preview should say about saving this set (read-only, cloud).</summary>
+  private static List<string> SaveWarnings(OpenDb open, string apply)
+  {
     var file = open.Db.GetFileName();
     var extra = new List<string>();
     var cloud = CloudBased(open.Db) == true;
     if (IsReadOnly(file) && cloud && !open.OpenedHere) extra.Add(CloudSharedWarning(apply));
     else if (IsReadOnly(file)) extra.Add($"The sheet set file is read-only, so {apply} will refuse. " + ReadOnlyHint(open.Db));
-    else if (cloud) extra.Add(CloudSaveWarning);
-    // Warnings aren't part of the token, so adding them here doesn't change what ApplyRenumber checks
-    return extra.Count == 0 ? plan : plan with { Warnings = plan.Warnings.Concat(extra).ToList() };
+    else if (cloud) extra.Add(CloudSaveWarning(apply));
+    return extra;
   }
 
-  private const string CloudSaveWarning =
+  private static string CloudSaveWarning(string apply) =>
     "Cloud-connected set: the Sheet Set Manager saves it to the cloud some time after the change, and the local .dst " +
-    "doesn't change, so ApplyRenumber can't confirm the save (Saved = false). Keep Civil 3D open and check the new numbers " +
+    $"doesn't change, so {apply} can't confirm the save (Saved = false). Keep Civil 3D open and check the new values " +
     "in the Sheet Set Manager.";
 
   private static string CloudSharedWarning(string apply)
@@ -158,6 +165,144 @@ public sealed class SheetSetTools
              ? $"Tested on Civil 3D 2027 only; this is AutoCAD {App.Version}, so {apply} refuses unless the user agrees to " +
                "try it (allowUntestedVersion: true)."
              : "Tested on Civil 3D 2027.");
+  }
+
+  /// <summary>
+  /// What these custom property edits would change (see <see cref="PropertyEdit"/>: Scope "set", a subset path,
+  /// or a sheet by id, layout or number), with warnings, a <c>Table</c> and the <c>Token</c> ApplyPropertyEdits needs.
+  /// </summary>
+  public PropertyPlan PreviewPropertyEdits(IEnumerable<PropertyEdit> edits, string? dstPath = null)
+  {
+    using var open = Open(dstPath);
+    var plan = SheetProperties.Plan(Owners(open.Db), Rows(open.Db), edits.ToList());
+    var extra = SaveWarnings(open, nameof(ApplyPropertyEdits));
+    return extra.Count == 0 ? plan : plan with { Warnings = plan.Warnings.Concat(extra).ToList() };
+  }
+
+  /// <summary>
+  /// Sets the custom property values the preview with this <paramref name="token"/> showed (keeping each
+  /// property's flags), with the same checks, cloud path and version limit as ApplyRenumber.
+  /// </summary>
+  public RenumberResult ApplyPropertyEdits(IEnumerable<PropertyEdit> edits, string token, string? dstPath = null, bool allowUntestedVersion = false)
+  {
+    using var open = Open(dstPath);
+    var plan = SheetProperties.Plan(Owners(open.Db), Rows(open.Db), edits.ToList());
+    var todo = plan.Changes.Where(c => c.Changed).ToList();
+    var job = new Job(plan.Token, plan.Changed, db => EditProperties(db, todo), db =>
+    {
+      var now = Owners(db).ToDictionary(o => o.Kind + "\n" + o.Key);
+      return todo.Where(c => !now.TryGetValue(c.Kind + "\n" + c.Key, out var o) ||
+                             !o.Properties.TryGetValue(c.Name, out var p) || p.Value != c.NewValue)
+        .Select(c => $"{c.Label}: {c.Name}").ToList();
+    }, null);
+    return Run(open, job, token, allowUntestedVersion, nameof(ApplyPropertyEdits));
+  }
+
+  private static int EditProperties(AcSmDatabase db, List<PropertyChange> changes)
+  {
+    var components = Components(db);
+    var changed = 0;
+    db.LockDb(db);
+    var commit = false;
+    try
+    {
+      foreach (var c in changes)
+      {
+        if (!components.TryGetValue(c.Kind + "\n" + c.Key, out var comp))
+          throw new InvalidOperationException($"{c.Label} wasn't found while applying; nothing was changed.");
+        var bag = comp.GetCustomPropertyBag();
+        if (c.Create)
+        {
+          var value = NewPropertyValue();
+          value.InitNew(comp);
+          value.SetFlags((PropertyFlags)(int)c.Flags);
+          value.SetValue(c.NewValue);
+          bag.SetProperty(c.Name, value);
+        }
+        else
+        {
+          bag.GetProperty(c.Name).SetValue(c.NewValue);   // the value object keeps its flags
+        }
+        changed++;
+      }
+      commit = true;
+    }
+    finally
+    {
+      db.UnlockDb(db, commit);
+    }
+    return changed;
+  }
+
+  private static AcSmCustomPropertyValue NewPropertyValue()
+  {
+    var progId = $"AcSmComponents.AcSmCustomPropertyValue.{App.Version.Major}";
+    var type = Type.GetTypeFromProgID(progId) ?? throw new InvalidOperationException($"{progId} isn't registered.");
+    return (AcSmCustomPropertyValue)Activator.CreateInstance(type)!;
+  }
+
+  /// <summary>The set, every subset (by path) and every sheet (by id), keyed "kind\nkey".</summary>
+  private static Dictionary<string, IAcSmComponent> Components(AcSmDatabase db)
+  {
+    var map = new Dictionary<string, IAcSmComponent>(StringComparer.OrdinalIgnoreCase);
+    var set = db.GetSheetSet();
+    map["set\nset"] = set;
+    void Visit(IAcSmSubset subset, string path)
+    {
+      var e = subset.GetSheetEnumerator();
+      for (var c = e.Next(); c != null; c = e.Next())
+      {
+        if (c is IAcSmSheet sheet) map["sheet\n" + Id(sheet)] = sheet;
+        else if (c is IAcSmSubset child)
+        {
+          var childPath = path.Length == 0 ? child.GetName() : path + "/" + child.GetName();
+          map["subset\n" + childPath] = child;
+          Visit(child, childPath);
+        }
+      }
+    }
+    Visit(set, "");
+    return map;
+  }
+
+  /// <summary>Everything with custom properties: the set, its subsets and its sheets.</summary>
+  private static List<PropertyOwner> Owners(AcSmDatabase db)
+  {
+    var list = new List<PropertyOwner>();
+    foreach (var (key, comp) in Components(db))
+    {
+      var parts = key.Split('\n');
+      var label = parts[0] switch
+      {
+        "set" => "the sheet set",
+        "subset" => $"subset \"{parts[1]}\"",
+        _ => comp is IAcSmSheet s ? $"sheet {s.GetNumber()} \"{s.GetTitle()}\" ({parts[1]})" : parts[1],
+      };
+      AcSmCustomPropertyBag? bag = null;
+      try { bag = comp.GetCustomPropertyBag(); } catch { }
+      list.Add(new PropertyOwner(parts[0], parts[1], label, ReadBag(bag)));
+    }
+    return list;
+  }
+
+  /// <summary>
+  /// A public method list of SheetSets, for scripts (reflection is blocked in queries): signatures of the
+  /// methods and the members of the types they take and return.
+  /// </summary>
+  public List<string> Help()
+  {
+    string Name(Type t) => t.IsGenericType
+      ? $"{t.Name[..t.Name.IndexOf('`')]}<{string.Join(", ", t.GetGenericArguments().Select(Name))}>"
+      : Nullable.GetUnderlyingType(t) is { } u ? Name(u) + "?" : t.Name;
+    var lines = typeof(SheetSetTools).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly)
+      .Select(m => $"{Name(m.ReturnType)} SheetSets.{m.Name}(" +
+                   string.Join(", ", m.GetParameters().Select(p => $"{Name(p.ParameterType)} {p.Name}{(p.HasDefaultValue ? " = " + (p.DefaultValue ?? "null") : "")}")) + ")")
+      .ToList();
+    foreach (var t in new[] { typeof(RenumberRule), typeof(SheetEdit), typeof(PropertyEdit), typeof(RenumberPlan), typeof(PropertyPlan),
+                              typeof(RenumberResult), typeof(SheetSetInfo), typeof(SheetInfo), typeof(WatchReport), typeof(SheetSetEvent), typeof(SheetSetState) })
+      lines.Add($"{t.Name}: " + string.Join(", ", t.GetProperties().Where(p => p.Name != "EqualityContract").Select(p => $"{Name(p.PropertyType)} {p.Name}")));
+    lines.Add("Members are PascalCase in scripts (e.Time, not e.time). Apply* methods need civil3d_execute.");
+    return lines;
   }
 
   /// <summary>Civil 3D 2027 (AutoCAD major version 26): the only version the cloud path was tested on.</summary>
@@ -177,18 +322,34 @@ public sealed class SheetSetTools
   private RenumberResult Apply(Func<List<SheetRow>, RenumberPlan> planner, string token, string? dstPath, bool allowUntestedVersion, string apply)
   {
     using var open = Open(dstPath);
+    var plan = planner(Rows(open.Db));
+    var job = new Job(plan.Token, plan.Changed, db => Edit(db, plan), db =>
+    {
+      var now = Rows(db).ToDictionary(r => r.Id);
+      return plan.Sheets.Where(c => c.Changed && (!now.TryGetValue(c.Id, out var r) || r.Number != c.NewNumber || r.Title != c.NewTitle))
+        .Select(c => $"{c.Id} ({c.OldNumber})").ToList();
+    }, FieldsNote);
+    return Run(open, job, token, allowUntestedVersion, apply);
+  }
+
+  /// <summary>A previewed change to apply: its token, how many items it changes, the edit (inside LockDb) and a check afterwards.</summary>
+  /// <param name="Missed">After the edit: the items that don't show their new values.</param>
+  /// <param name="FinalNote">Added to the result's notes, if any.</param>
+  private sealed record Job(string Token, int Changed, Func<AcSmDatabase, int> Edit, Func<AcSmDatabase, List<string>> Missed, string? FinalNote);
+
+  /// <summary>Checks the token and the set's state, runs the edit, and reports the save (file sets) or the cloud handoff.</summary>
+  private RenumberResult Run(OpenDb open, Job job, string token, bool allowUntestedVersion, string apply)
+  {
     var db = open.Db;
     var file = db.GetFileName();
-
-    var plan = planner(Rows(db));
-    if (!string.Equals(plan.Token, token?.Trim(), StringComparison.OrdinalIgnoreCase))
+    if (!string.Equals(job.Token, token?.Trim(), StringComparison.OrdinalIgnoreCase))
       throw new InvalidOperationException(
         "The sheet set, the rule or the edits changed since the preview (token mismatch). Nothing was changed. Preview again and show the user the new table.");
-    if (plan.Changed == 0) return new RenumberResult(0, false, file, new[] { "Nothing to change." });
+    if (job.Changed == 0) return new RenumberResult(0, false, file, new[] { "Nothing to change." });
 
     if (IsReadOnly(file))
     {
-      if (CloudBased(db) == true && !open.OpenedHere) return ApplyCloud(db, file, plan, allowUntestedVersion, apply);
+      if (CloudBased(db) == true && !open.OpenedHere) return ApplyCloud(db, file, job, allowUntestedVersion, apply);
       // A read-only .dst takes the edits in memory and drops them on save with no error, so stop here
       throw new InvalidOperationException(
         $"The sheet set file is read-only, so the Sheet Set Manager can't save it. Nothing was changed. {ReadOnlyHint(db)}");
@@ -204,21 +365,21 @@ public sealed class SheetSetTools
 
     var before = Stamp(file);
     var notes = new List<string>();
-    var changed = Edit(db, plan);
+    var changed = job.Edit(db);
 
     // The save happens on unlock; give the file a moment, then check it was rewritten.
     // Not the fingerprint: on cloud sets it changes when the lock is taken, not on save.
     var saved = false;
     for (var i = 0; i < 20 && !(saved = Stamp(file) != before); i++) Thread.Sleep(100);
     if (!saved)
-      notes.Add("NOT SAVED YET: the .dst file hasn't changed, so the new numbers may only be in the Sheet Set Manager's memory. " +
+      notes.Add("NOT SAVED YET: the .dst file hasn't changed, so the new values may only be in the Sheet Set Manager's memory. " +
                 (CloudBased(db) == true
                   ? "On cloud-connected sets the Sheet Set Manager saves to the cloud later by itself (after minutes, or when the user " +
                     "clicks off the set, opens a sheet or the set's properties), and the local .dst may never change, so the API " +
                     "can't confirm it. Ask the user to check the numbers in the Sheet Set Manager. "
                   : $"Check with SheetSets.Read() that FileWritten is later than {before.Item1:u}. ") +
                 "Tell the user not to close Civil 3D until it's saved.");
-    notes.Add(FieldsNote);
+    if (job.FinalNote != null) notes.Add(job.FinalNote);
     return new RenumberResult(changed, saved, file, notes);
   }
 
@@ -255,7 +416,7 @@ public sealed class SheetSetTools
   /// Experimental: edits a shared cloud set in the Sheet Set Manager's open copy and leaves the save to it.
   /// Doesn't wait afterwards: this runs on AutoCAD's main thread, where the Sheet Set Manager saves.
   /// </summary>
-  private RenumberResult ApplyCloud(AcSmDatabase db, string file, RenumberPlan plan, bool allowUntestedVersion, string apply)
+  private RenumberResult ApplyCloud(AcSmDatabase db, string file, Job job, bool allowUntestedVersion, string apply)
   {
     var major = App.Version.Major;
     if (major < CloudTestedMajor)
@@ -277,12 +438,10 @@ public sealed class SheetSetTools
     }
 
     var stateBefore = StateLine(db);
-    var changed = Edit(db, plan);
+    var changed = job.Edit(db);
 
     // Check the values took in the Sheet Set Manager's copy
-    var now = Rows(db).ToDictionary(r => r.Id);
-    var missed = plan.Sheets.Where(c => c.Changed &&
-      (!now.TryGetValue(c.Id, out var r) || r.Number != c.NewNumber || r.Title != c.NewTitle)).ToList();
+    var missed = job.Missed(db);
 
     var notes = new List<string>
     {
@@ -307,9 +466,9 @@ public sealed class SheetSetTools
       notes.Add($"The Sheet Set Manager palette may show the old values ({ex.Message}); SheetSets.RefreshPalette() redraws it.");
     }
     if (missed.Count > 0)
-      notes.Add($"WARNING: {missed.Count} sheet(s) don't show the new values in the Sheet Set Manager's copy: " +
-                string.Join("; ", missed.Take(10).Select(c => $"{c.Id} ({c.OldNumber})")) + ".");
-    notes.Add(FieldsNote);
+      notes.Add($"WARNING: {missed.Count} item(s) don't show the new values in the Sheet Set Manager's copy: " +
+                string.Join("; ", missed.Take(10)) + ".");
+    if (job.FinalNote != null) notes.Add(job.FinalNote);
     return new RenumberResult(changed, false, file, notes);
   }
 
@@ -525,9 +684,13 @@ public sealed class SheetSetTools
 
   private static string Id(IAcSmSheet sheet) => sheet.GetObjectId().GetHandle();
 
-  private static Dictionary<string, string> Properties(AcSmCustomPropertyBag? bag)
+  /// <summary>Text properties only (values like TransmittalSetups, a COM object, are left out).</summary>
+  private static Dictionary<string, string> Properties(AcSmCustomPropertyBag? bag) =>
+    ReadBag(bag).Where(kv => kv.Value.Editable).ToDictionary(kv => kv.Key, kv => kv.Value.Value!, StringComparer.OrdinalIgnoreCase);
+
+  private static Dictionary<string, SheetProperty> ReadBag(AcSmCustomPropertyBag? bag)
   {
-    var props = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    var props = new Dictionary<string, SheetProperty>(StringComparer.OrdinalIgnoreCase);
     if (bag == null) return props;
     try
     {
@@ -537,8 +700,18 @@ public sealed class SheetSetTools
         e.Next(out var name, out var value);
         if (string.IsNullOrEmpty(name)) break;
         object? v = null;
+        var flags = SheetPropertyFlags.None;
         try { v = value?.GetValue(); } catch { }
-        props[name] = v?.ToString() ?? "";
+        try { if (value != null) flags = (SheetPropertyFlags)(int)value.GetFlags(); } catch { }
+        // Text or a number is editable; anything else (a COM object) isn't
+        var text = v switch
+        {
+          null => "",
+          string s => s,
+          IConvertible c when !System.Runtime.InteropServices.Marshal.IsComObject(v) => c.ToString(System.Globalization.CultureInfo.InvariantCulture),
+          _ => null,
+        };
+        props[name] = new SheetProperty(text, flags);
       }
     }
     catch { /* an enumerator past its end throws on some versions */ }

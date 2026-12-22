@@ -151,6 +151,8 @@ internal static class ScriptGuard
       "SheetSets.ApplyRenumber saves the sheet set, so it needs civil3d_execute (asks for approval). Show the user PreviewRenumber's Table first",
     ["Civil3DMcpPlugin.SheetSetModel.SheetSetTools.ApplySheetEdits"] =
       "SheetSets.ApplySheetEdits saves the sheet set, so it needs civil3d_execute (asks for approval). Show the user PreviewSheetEdits's Table first",
+    ["Civil3DMcpPlugin.SheetSetModel.SheetSetTools.ApplyPropertyEdits"] =
+      "SheetSets.ApplyPropertyEdits saves the sheet set, so it needs civil3d_execute (asks for approval). Show the user PreviewPropertyEdits's Table first",
     ["Civil3DMcpPlugin.SheetSetModel.SheetSetTools.RefreshPalette"] =
       "SheetSets.RefreshPalette raises Sheet Set Manager events (an experiment), so it needs civil3d_execute (asks for approval)",
   };

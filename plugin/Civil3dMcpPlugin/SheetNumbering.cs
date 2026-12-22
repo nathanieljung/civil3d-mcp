@@ -248,7 +248,7 @@ public static class SheetNumbering
   }
 
   /// <summary>The one sheet with this id, else layout name, else number.</summary>
-  private static SheetRow Find(IReadOnlyList<SheetRow> sheets, string key)
+  internal static SheetRow Find(IReadOnlyList<SheetRow> sheets, string key)
   {
     foreach (var (what, match) in new (string, Func<SheetRow, bool>)[]
              {
