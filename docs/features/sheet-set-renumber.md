@@ -215,7 +215,7 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
    preview warns about shifted values shaped unlike the rest (`OddShapes`: "PLAN STA 10+00" among "C1.04"s).
    Possible later: shifting a sheet's custom property the same way.
 5. *(decided: not built)* Field updating (phase 3): drawings update their sheet fields when opened, saved or plotted.
-6. *(built, untested in Civil 3D)* Custom property edits: `PreviewPropertyEdits` / `ApplyPropertyEdits` with
+6. *(built, works on a shared cloud set, 2026-12-21)* Custom property edits: `PreviewPropertyEdits` / `ApplyPropertyEdits` with
    `PropertyEdit(Scope, Name, Value, Create)`, Scope "set", a subset path, or a sheet. Same token, guards, cloud path,
    version limit and palette refresh as the sheet edits (one shared apply core, `Run`). AcSm:
    `GetCustomPropertyBag().GetProperty(name).SetValue(value)` (the value keeps its flags); a new property is an

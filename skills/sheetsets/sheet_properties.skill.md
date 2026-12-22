@@ -46,6 +46,5 @@ return SheetSets.ApplyPropertyEdits(edits, "TOKEN_FROM_PREVIEW", null);
   project counts (here: numbered sheets); ask if unsure. The property name differs between projects: check
   `set.Properties` first.
 - Shared cloud sets, the 2027 version limit, refusals and the palette refresh: as in `renumber_sheets` (the same
-  apply code). Property edits on cloud sets were built after the sheet edit tests and are untested: start
-  `SheetSets.Watch(null)` first and check the lock is released after the apply.
+  apply code). Tested on a shared cloud set on Civil 3D 2027: property edits save to the cloud like sheet edits.
 - `SheetSets.Help()` lists every SheetSets method and the members of its types.
