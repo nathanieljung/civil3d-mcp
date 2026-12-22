@@ -126,6 +126,37 @@ public class SheetStructureTests
   }
 
   [Fact]
+  public void Token_CoversTheNumberingSettings()
+  {
+    // Two rules with the same result (no sheet is Do Not Plot) still get different tokens
+    SheetSetChange Change(bool skip) => new()
+    {
+      Ops = { SheetSetOp.Move("c3", before: "c1") },
+      Renumber = new RenumberRule { Number = "{n}", SkipDoNotPlot = skip },
+    };
+    var a = SheetStructure.Plan(Tree(), Change(false));
+    var b = SheetStructure.Plan(Tree(), Change(true));
+    Assert.Equal(a.After, b.After);
+    Assert.NotEqual(a.Token, b.Token);
+    Assert.NotEqual(a.Token, SheetStructure.Plan(Tree(), new SheetSetChange { Ops = { SheetSetOp.Move("c3", before: "c1") } }).Token);
+  }
+
+  [Fact]
+  public void Move_WarnsWhenNumbersEndUpOutOfOrder()
+  {
+    var plain = SheetStructure.Plan(Tree(), new SheetSetChange { Ops = { SheetSetOp.Move("c3", before: "c1") } });
+    Assert.Contains(plain.Warnings, w => w.Contains("out of set order") && w.Contains("2 \"Plan 1\" (c1) comes right after 5 \"Profile\" (c3)"));
+
+    var renumbered = SheetStructure.Plan(Tree(), new SheetSetChange
+    {
+      Ops = { SheetSetOp.Move("c3", before: "c1") },
+      Renumber = new RenumberRule { Number = "{n}" },
+    });
+    Assert.Equal("a1:1 c3:2 c1:3 c2:4 d1:5", Order(renumbered));
+    Assert.DoesNotContain(renumbered.Warnings, w => w.Contains("out of set order"));
+  }
+
+  [Fact]
   public void Table_ListsStepsAndNewSheet()
   {
     var table = SheetStructure.Plan(Tree(), SheetSetChange.InsertSheet("C:/p/x.dwg", "NEW", after: "c1")).Table;

@@ -25,6 +25,7 @@ return new
     open,
     set.Name, set.File, set.ReadOnly, set.CloudBased, set.Lock,
     set.Duplicates,   // sheet numbers on more than one sheet
+    set.OutOfOrder,   // numbered sheets whose number is lower than the one before (e.g. after a drag)
     set.Subsets,
     sheets = set.Sheets.Select(s => new { s.Subset, s.Number, s.Title, s.DoNotPlot, s.Layout }),
 };
@@ -46,6 +47,9 @@ return new
 - `Duplicates` lists each number used by more than one sheet, with the sheets' ids, titles, layouts and subsets, and
   "(same title)" when the titles match too (often a copied sheet, which shifts every later sheet's position by one).
   Report them to the user.
+- `OutOfOrder` lists neighbouring numbered sheets whose numbers go down in set order (only numbers of the same shape
+  are compared, so "C1.10" then "L1.01" isn't listed). Usually a sheet dragged in the Sheet Set Manager; offer a
+  renumber (`renumber_sheets`).
 - `ReadOnly` true on a file-based set means the API can't save it. On a shared cloud-connected set (`CloudBased`
   true) the local `.dst` is read-only only sometimes (seen writable when no one else had the set open) and doesn't
   matter: edits go through the Sheet Set Manager's copy, which saves to the cloud (see `renumber_sheets`). If the

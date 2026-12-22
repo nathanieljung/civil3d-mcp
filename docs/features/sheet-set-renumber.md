@@ -263,11 +263,32 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
    (`SheetStructure`, unit tested); new sheets are "new1", "new2"... The apply does the steps and the values in one
    `LockDb`, compares the set with the preview (order, subsets, numbers, titles) and commits only if they match.
    Imports are refused when the drawing is open with unsaved changes (DBMOD, or `Saved` for other open drawings) or
-   the saved file has no such layout (read in a side database). Moving between subsets is untested (the apply stops if
-   the sheet doesn't end up in the target). Skill `sheet_structure`. Whether `UnlockDb` without commit really drops
+   the saved file has no such layout (read in a side database). Moves don't work yet (see 13). Skill `sheet_structure`. Whether `UnlockDb` without commit really drops
    the edits on a cloud set isn't known.
 11. *(built)* All tokens now cover the whole set's order and membership (each sheet's id and subset, in order), so a
    moved, added or removed sheet anywhere makes an apply refuse.
 12. *(built, untested)* `CreateSheetSet(path, name, description, templateDst)` (project folders only, a new file) and
    `DeleteSheetSet(path)`: a Yes/No dialog (default No) before deleting, closes the set in the SSM first, refuses
    cloud-connected sets and `ACCDocs` folders. Both civil3d_execute only.
+13. **Helper test run (2026-12-22, Civil 3D 2027, shared cloud set of 284 sheets, plus a file-based test set).**
+   Passed: import checks, insert (unlocked in 0.7 s), token refusal after a drag in the SSM, remove (0.9 s),
+   subsets and create/delete on a file set (the dialog's No kept the file), and the refusals (the cloud `.dst` delete
+   refused at once, with no dialog). Cloud applies took 3 to 5 s, file applies about 0.1 s, with no freezes. The set
+   ended back at its baseline.
+   - **Moves fail at apply** on the cloud set, and nothing was committed (the set reloaded from the cloud in about
+     0.5 s). Within a subset, `InsertComponent` of a sheet already in the subset adds a second entry rather than
+     moving it (the check found the sheet in two places). Between subsets, `InsertComponent` throws
+     `ArgumentException` "Value does not fall within the expected range". Not fixed yet: the next step is trying, on
+     a scratch file set, `RemoveSheet` then `InsertComponent`, and `SetOwner(target)` before the insert. The
+     interop also has `IAcSmDatabase_Internal3.AddChange(changeType, id, name, value, vt, targetId, index)`, which
+     may be how the Connected SSM records a move.
+   - Fixed from the findings: the token now covers the shift settings and the `Renumber` rule (it covered only their
+     results). A preview warns when numbers would be out of set order afterwards, and `Read` lists `OutOfOrder` pairs
+     (neighbouring numbered sheets whose numbers go down, compared only between numbers of the same shape, so
+     discipline order isn't flagged), which catches a drag in the SSM. Imports warn when the layout is already a
+     sheet in another set the SSM has open. Every refusal of the change itself now throws at the preview (an
+     unsaved drawing, a missing layout or "Model" used to come back as a "will refuse" warning with a token); the
+     save checks shared with the other previews (a read-only file, the Civil 3D version) stay warnings. An AcSm error inside a step now
+     names the step.
+   - Not changed: the helpers reach only the drawing's project folders and the palette's own folder, so with every
+     project folder under `ACCDocs`, file-set tests have to use the palette's folder.

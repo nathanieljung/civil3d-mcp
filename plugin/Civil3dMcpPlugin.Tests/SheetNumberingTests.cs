@@ -224,6 +224,24 @@ public class SheetNumberingTests
   }
 
   [Fact]
+  public void OutOfOrder_ComparesNumbersOfTheSameShapeOnly()
+  {
+    var rows = new[]
+    {
+      new SheetRow("g", "", "G-001", "Cover"),
+      new SheetRow("c4", "", "C1.04", "A"),
+      new SheetRow("c10", "", "C1.10", "B"),   // 10 > 4 as numbers, not as text
+      new SheetRow("c9", "", "C1.09", "C"),    // goes down
+      new SheetRow("blank", "", "", "D"),       // skipped
+      new SheetRow("l1", "", "L1.01", "E"),     // another discipline: not compared with C
+      new SheetRow("n9", "", "9", "F"),
+      new SheetRow("n10", "", "10", "G"),
+    };
+    var pairs = SheetNumbering.OutOfOrder(rows);
+    Assert.Equal(new[] { "c10>c9" }, pairs.Select(p => $"{p.Earlier.Id}>{p.Later.Id}"));
+  }
+
+  [Fact]
   public void Token_ChangesWhenASheetMovesButNoNumberDoes()
   {
     // Edits that don't touch the moved sheets: before, the token only hashed the changed sheets

@@ -20,14 +20,15 @@ var change = SheetSetChange.InsertSheet(@"C:\...\Plans\C-PLAN.dwg", "C1.05", aft
 // Other changes (any mix, applied in order; a sheet imported earlier in the change is "new1", "new2"...):
 // SheetSetChange.RemoveSheet("C1.07")                      // and the later numbers go down by one
 // new SheetSetChange { Ops = {
-//     SheetSetOp.Move("C1.09", before: "C1.03"),
+//     SheetSetOp.Move("C1.09", before: "C1.03"),              // NOT WORKING YET: fails at apply (see notes)
 //     SheetSetOp.AddSubset("C - Civil/Erosion Control"),     // at the end of its parent
 //     SheetSetOp.RenameSubset("C - Civil/Details", "Civil Details"),
 //     SheetSetOp.RemoveSubset("Spare"),                     // must be empty
 //     SheetSetOp.Import(@"C:\...\EC.dwg", "EC-1", subset: "C - Civil/Erosion Control", number: "C5.01", title: "EROSION CONTROL"),
 // } };
 // Shift options: shiftFollowing: false (no renumber), shiftSubsets: new[] { "C - Civil" } (only there),
-// change.ShiftTitles = true (only if the user asked: titles' last number shifts too).
+// change.ShiftTitles = true (only if the user asked: titles' last number shifts too),
+// or change.Renumber = new RenumberRule { ... } to renumber after the ops instead of a shift.
 
 var plan = SheetSets.PreviewChanges(change, null);
 return new { plan.Steps, plan.Changed, plan.Warnings, plan.Token, plan.Table };
@@ -44,14 +45,22 @@ return SheetSets.ApplyChanges(change, "TOKEN_FROM_PREVIEW", null);
 ```
 
 ## Usage Notes
+- Anything the apply would refuse makes the preview throw, with the reason (a missing sheet or subset, a subset that
+  isn't empty, "Model", a drawing with unsaved changes, a layout the saved file doesn't have). Tell the user why. Save problems (a read-only file, the Civil 3D version for
+  cloud sets) come back as warnings saying the apply will refuse, as in the other previews.
 - Imports need the layout **saved** in the drawing (the sheet set reads the file). A layout made with
-  `LayoutManager.CopyLayout` needs a QSAVE first; the preview says "will refuse" when the drawing is open with unsaved
-  changes or the saved file has no such layout.
+  `LayoutManager.CopyLayout` needs a QSAVE first, then preview again.
+- An import of a layout that's already a sheet (in this set, or in another set the Sheet Set Manager has open) warns;
+  ask the user before going on.
+- A warning "Numbers would be out of set order afterwards" means the change leaves numbers out of sequence. Offer a
+  `Renumber` rule in the same change, limited with `Subsets` or `FromSheet`; leave them only if the user wants that.
+- **Moves don't work yet:** `SheetSetOp.Move` fails at the apply, within a subset and between subsets, and commits
+  nothing. Tell the user to drag the sheet in the Sheet Set Manager instead, then renumber with `renumber_sheets` if
+  `Read(...).OutOfOrder` lists it.
 - The apply does every step and the new numbers in one edit, then compares the set with the preview. If they differ,
   nothing is committed and it says where they differ: tell the user, and ask them to check (and reload) the set.
 - Removing a sheet takes it out of the set only: the drawing and layout stay. To delete the layout too, do that
   separately in the drawing (the user's call).
-- Moving a sheet **between** subsets is untested; if the API doesn't move it, the apply stops and commits nothing.
 - The token covers the order and membership of the whole set: any change in the set since the preview (by anyone)
   makes the apply refuse; preview again.
 - Shared cloud sets: as in `renumber_sheets` (Civil 3D 2027, the palette refresh, the version limit). Others see the

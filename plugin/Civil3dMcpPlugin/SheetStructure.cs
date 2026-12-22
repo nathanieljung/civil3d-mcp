@@ -357,6 +357,24 @@ public static class SheetStructure
       extra.Append(o.Kind).Append('\u001f').Append(o.SheetId).Append('\u001f').Append(o.NewId).Append('\u001f').Append(o.Drawing).Append('\u001f')
         .Append(o.Layout).Append('\u001f').Append(o.Parent).Append('\u001f').Append(o.AfterId).Append('\u001f').Append(o.BeforeId).Append('\u001f')
         .Append(o.Subset).Append('\u001f').Append(o.Name).Append('\u001e');
+    // The numbering settings too, so a different rule never reuses a token even when it changes the same values
+    extra.Append("shift").Append('\u001f').Append(change.ShiftBy).Append('\u001f').Append(change.ShiftAfterOp).Append('\u001f')
+      .Append(change.ShiftTitles).Append('\u001f').Append(string.Join("\u001d", change.ShiftSubsets ?? Array.Empty<string>())).Append('\u001e');
+    if (change.Renumber is { } rr)
+      extra.Append("rule").Append('\u001f').Append(rr.Number).Append('\u001f').Append(rr.Title).Append('\u001f').Append(rr.Start).Append('\u001f')
+        .Append(rr.Step).Append('\u001f').Append(rr.RestartPerSubset).Append('\u001f').Append(string.Join("\u001d", rr.Subsets ?? Array.Empty<string>()))
+        .Append('\u001f').Append(rr.SkipDoNotPlot).Append('\u001f').Append(rr.SkipUnnumbered).Append('\u001f')
+        .Append(string.Join("\u001d", rr.ExcludeSheets ?? Array.Empty<string>())).Append('\u001f').Append(rr.FromSheet).Append('\u001e');
+
+    // Numbers out of order that weren't before (a move, or a removal that brings two sheets together)
+    var wasOut = SheetNumbering.OutOfOrder(before).Select(p => p.Earlier.Id + "\n" + p.Later.Id).ToHashSet(StringComparer.Ordinal);
+    var nowOut = SheetNumbering.OutOfOrder(final).Where(p => !wasOut.Contains(p.Earlier.Id + "\n" + p.Later.Id)).ToList();
+    if (nowOut.Count > 0)
+      warnings.Add("Numbers would be out of set order afterwards: " +
+                   string.Join("; ", nowOut.Take(5).Select(p => $"{Describe(p.Later)} comes right after {Describe(p.Earlier)}")) +
+                   (nowOut.Count > 5 ? $" (and {nowOut.Count - 5} more)" : "") +
+                   ". To renumber in the same apply, set change.Renumber (e.g. new RenumberRule { Number = \"{n}\" }, with Subsets or FromSheet to limit it); or leave them if that's intended.");
+
     var token = SheetNumbering.TokenOf(ordered, before, extra.ToString());
     return new ChangePlan(ops, ordered, warnings, token, final, SubsetPaths(tree));
   }

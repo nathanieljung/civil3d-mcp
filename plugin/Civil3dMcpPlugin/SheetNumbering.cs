@@ -142,6 +142,40 @@ public static class SheetNumbering
         g.Select(s => s.Title).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1))
       .ToList();
 
+  /// <summary>
+  /// Neighbouring numbered sheets (blank numbers skipped) whose numbers go down in set order. Only numbers of the
+  /// same shape are compared (the same text once each run of digits is set aside: "C1.04" and "C1.10" but not
+  /// "C1.04" and "L1.01"), so a set ordered by discipline isn't flagged.
+  /// </summary>
+  public static List<(SheetRow Earlier, SheetRow Later)> OutOfOrder(IReadOnlyList<SheetRow> rows)
+  {
+    var numbered = rows.Where(r => r.Number.Trim().Length > 0).ToList();
+    var pairs = new List<(SheetRow, SheetRow)>();
+    for (var i = 1; i < numbered.Count; i++)
+    {
+      var (a, b) = (numbered[i - 1], numbered[i]);
+      if (string.Equals(Shape(a.Number), Shape(b.Number), StringComparison.OrdinalIgnoreCase) && CompareDigits(a.Number, b.Number) > 0)
+        pairs.Add((a, b));
+    }
+    return pairs;
+  }
+
+  private static readonly Regex Digits = new(@"\d+", RegexOptions.CultureInvariant);
+  private static string Shape(string number) => Digits.Replace(number.Trim(), "#");
+
+  /// <summary>Compares the runs of digits in turn, as whole numbers (any length).</summary>
+  private static int CompareDigits(string a, string b)
+  {
+    var x = Digits.Matches(a).Select(m => m.Value.TrimStart('0')).ToList();
+    var y = Digits.Matches(b).Select(m => m.Value.TrimStart('0')).ToList();
+    for (var i = 0; i < Math.Min(x.Count, y.Count); i++)
+    {
+      var c = x[i].Length != y[i].Length ? x[i].Length.CompareTo(y[i].Length) : string.CompareOrdinal(x[i], y[i]);
+      if (c != 0) return c;
+    }
+    return x.Count.CompareTo(y.Count);
+  }
+
   private static readonly Regex Token = new(@"\{\{|\}\}|\{(?<name>[a-z]+)(?<shift>[+-]\d+)?(:(?<fmt>[^{}]*))?\}|[{}]",
     RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 

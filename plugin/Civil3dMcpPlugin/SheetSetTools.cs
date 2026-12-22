@@ -15,10 +15,11 @@ public sealed record SheetInfo(
 /// <summary>A sheet set read by <see cref="SheetSetTools.Read"/>: its properties, subsets in order, and every sheet in order.</summary>
 /// <param name="FileWritten">When the .dst was last written (UTC): shows whether a renumber reached the disk (not on cloud sets).</param>
 /// <param name="Duplicates">Sheet numbers on more than one sheet, each as "number: sheet; sheet" (with "same title" when the titles match too).</param>
+/// <param name="OutOfOrder">Numbered sheets whose number is lower than the previous numbered sheet's (same shape only, e.g. after a drag in the Sheet Set Manager).</param>
 public sealed record SheetSetInfo(
   string Name, string File, string Description, bool ReadOnly, bool? CloudBased, string Lock, DateTime? FileWritten,
   IReadOnlyDictionary<string, string> Properties, IReadOnlyList<string> Subsets, IReadOnlyList<SheetInfo> Sheets,
-  IReadOnlyList<string> Duplicates);
+  IReadOnlyList<string> Duplicates, IReadOnlyList<string> OutOfOrder);
 
 /// <summary>A sheet set's save and sync state (<see cref="SheetSetTools.State"/>).</summary>
 public sealed record SheetSetState(
@@ -103,10 +104,13 @@ public sealed class SheetSetTools
       .Select(d => $"{d.Number}{(d.SameTitle ? " (same title)" : "")}: " +
                    string.Join("; ", d.Ids.Select(id => $"{id} \"{byId[id].Title}\" layout {byId[id].Layout ?? "?"} in \"{byId[id].Subset}\"")))
       .ToList();
+    var outOfOrder = SheetNumbering.OutOfOrder(sheets.Select(s => new SheetRow(s.Id, s.Subset, s.Number, s.Title, s.DoNotPlot)).ToList())
+      .Select(p => $"{p.Later.Number} \"{p.Later.Title}\" ({p.Later.Id}) comes right after {p.Earlier.Number} \"{p.Earlier.Title}\" ({p.Earlier.Id}) in \"{p.Later.Subset}\"")
+      .ToList();
     var file = db.GetFileName();
     var written = Stamp(file).Item1;
     return new SheetSetInfo(set.GetName(), file, set.GetDesc() ?? "", IsReadOnly(file), CloudBased(db), LockName(db),
-      written == default ? null : written, Properties(set.GetCustomPropertyBag()), subsets, sheets, duplicates);
+      written == default ? null : written, Properties(set.GetCustomPropertyBag()), subsets, sheets, duplicates, outOfOrder);
   }
 
   /// <summary>
@@ -497,8 +501,10 @@ public sealed class SheetSetTools
   {
     using var open = Open(dstPath);
     var plan = SheetStructure.Plan(Tree(open.Db), change);
+    // Refused here as at the apply, like every other refusal, so a preview never hands out a token that can't be used
+    var problems = ImportProblems(open.Db, plan);
+    if (problems.Count > 0) throw new InvalidOperationException($"{nameof(ApplyChanges)} would refuse this change: " + string.Join(" ", problems));
     var extra = SaveWarnings(open, nameof(ApplyChanges));
-    extra.AddRange(ImportProblems(open.Db, plan).Select(p => $"{nameof(ApplyChanges)} will refuse: {p}"));
     extra.AddRange(AlreadySheets(open.Db, plan));
     return plan with { Warnings = plan.Warnings.Concat(extra).ToList() };
   }
@@ -563,25 +569,46 @@ public sealed class SheetSetTools
     return problems;
   }
 
-  /// <summary>Warnings for imports of a layout that's already a sheet in the set.</summary>
+  /// <summary>
+  /// Warnings for imports of a layout that's already a sheet in this set or in another set the Sheet Set
+  /// Manager has open (sets that aren't open can't be checked).
+  /// </summary>
   private static List<string> AlreadySheets(AcSmDatabase db, ChangePlan plan)
   {
     var imports = plan.Ops.Where(o => o.Kind == "import").ToList();
     var warnings = new List<string>();
     if (imports.Count == 0) return warnings;
-    Walk(db.GetSheetSet(), "", null, (sheet, subset) =>
+
+    void Check(AcSmDatabase set, bool other)
     {
-      try
+      var setName = "";
+      try { setName = set.GetSheetSet().GetName(); } catch { }
+      Walk(set.GetSheetSet(), "", null, (sheet, subset) =>
       {
-        var r = sheet.GetLayout();
-        if (r == null) return;
-        var file = Path.GetFileName(r.GetFileName() ?? "");
-        foreach (var op in imports.Where(o => string.Equals(o.Layout, r.GetName(), StringComparison.OrdinalIgnoreCase) &&
-                                              string.Equals(Path.GetFileName(o.Drawing!.Replace('/', '\\')), file, StringComparison.OrdinalIgnoreCase)))
-          warnings.Add($"Layout \"{op.Layout}\" of {file} is already sheet {sheet.GetNumber()} \"{sheet.GetTitle()}\" in \"{subset}\"; the import adds a second sheet for it.");
-      }
-      catch { }
-    });
+        try
+        {
+          var r = sheet.GetLayout();
+          if (r == null) return;
+          var file = Path.GetFileName(r.GetFileName() ?? "");
+          foreach (var op in imports.Where(o => string.Equals(o.Layout, r.GetName(), StringComparison.OrdinalIgnoreCase) &&
+                                                string.Equals(Path.GetFileName(o.Drawing!.Replace('/', '\\')), file, StringComparison.OrdinalIgnoreCase)))
+            warnings.Add(other
+              ? $"Layout \"{op.Layout}\" of {file} is already sheet {sheet.GetNumber()} \"{sheet.GetTitle()}\" in another sheet set, \"{setName}\" (subset \"{subset}\"). A layout normally belongs to one sheet set; ask the user before importing it here."
+              : $"Layout \"{op.Layout}\" of {file} is already sheet {sheet.GetNumber()} \"{sheet.GetTitle()}\" in \"{subset}\"; the import adds a second sheet for it.");
+        }
+        catch { }
+      });
+    }
+
+    Check(db, false);
+    try
+    {
+      var mine = db.GetFileName();
+      var e = Manager().GetDatabaseEnumerator();
+      for (var other = e.Next(); other != null; other = e.Next())
+        if (!string.Equals(other.GetFileName(), mine, StringComparison.OrdinalIgnoreCase)) Check(other, true);
+    }
+    catch { /* the other open sets are a courtesy check */ }
     return warnings;
   }
 
@@ -664,7 +691,19 @@ public sealed class SheetSetTools
     var commit = false;
     try
     {
-      foreach (var op in plan.Ops)
+      for (var i = 0; i < plan.Ops.Count; i++)
+      {
+        var op = plan.Ops[i];
+        try { Do(op); }
+        catch (Exception ex) when (ex is not InvalidOperationException)
+        {
+          // AcSm errors ("Value does not fall within the expected range") say nothing about the step
+          throw new InvalidOperationException(
+            $"Step {i + 1} ({op.Label}) failed in the Sheet Set Manager API: {ex.GetType().Name}: {ex.Message}. Nothing was committed (UnlockDb without commit).", ex);
+        }
+      }
+
+      void Do(PlannedOp op)
       {
         switch (op.Kind)
         {
