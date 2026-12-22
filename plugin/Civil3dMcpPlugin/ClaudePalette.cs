@@ -420,7 +420,14 @@ internal sealed partial class ClaudePaletteControl : UserControl
   {
     var text = _input.Text.Trim();
     if (text.Length == 0) return;
+    // Slash commands first: some (like /stop) run while Claude works, and they keep their text when they can't
     if (!newConversation && BeforeSubmit?.Invoke(text) == true) return;
+    if (IsBusy || ClaudeSession.IsRunning)
+    {
+      // Don't send, and don't clear: the message stays in the box to send when the turn is over
+      AppendInfo("Claude is still working, so your message wasn't sent. It's still in the box: send it when Claude is done, or click Stop.");
+      return;
+    }
     _input.Clear();
     ClaudeSession.Start(text, newConversation);
   }
