@@ -45,6 +45,8 @@ namespace Civil3dMcpPlugin.Tests
           public object RefreshPalette(int eventCode = 21) => null;
           public object PreviewPropertyEdits(object edits) => null; public object ApplyPropertyEdits(object edits, string token) => null;
           public object Help() => null;
+          public object PreviewChanges(object change) => null; public object ApplyChanges(object change, string token) => null;
+          public object CreateSheetSet(string path, string name) => null; public object DeleteSheetSet(string path) => null;
         }
       }
       """;
@@ -131,6 +133,9 @@ namespace Civil3dMcpPlugin.Tests
     [InlineData("return new Civil3DMcpPlugin.SheetSetModel.SheetSetTools().ApplySheetEdits(null, \"abc\");", "civil3d_execute")]
     [InlineData("return new Civil3DMcpPlugin.SheetSetModel.SheetSetTools().RefreshPalette();", "civil3d_execute")]
     [InlineData("return new Civil3DMcpPlugin.SheetSetModel.SheetSetTools().ApplyPropertyEdits(null, \"abc\");", "civil3d_execute")]
+    [InlineData("return new Civil3DMcpPlugin.SheetSetModel.SheetSetTools().ApplyChanges(null, \"abc\");", "civil3d_execute")]
+    [InlineData("return new Civil3DMcpPlugin.SheetSetModel.SheetSetTools().CreateSheetSet(\"a.dst\", \"A\");", "civil3d_execute")]
+    [InlineData("return new Civil3DMcpPlugin.SheetSetModel.SheetSetTools().DeleteSheetSet(\"a.dst\");", "civil3d_execute")]
     public void Blocked_InQueriesOnly(string code, string reasonPart)
     {
       var why = Violation(code, readOnly: true);

@@ -234,3 +234,40 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
 8. Per-sheet edits on the shared set, run 2026-12-21 (by sheet id, each one lock cycle of about 1 s, every value
    confirmed): inserting an unnumbered sheet into a discipline (252 sheets), fixing a duplicate number (137) and
    numbering an unnumbered sheet (282).
+9. **Insert/remove round trip on the shared set (2026-12-22, Civil 3D 2027, 284 sheets).** Copied a layout
+   (`LayoutManager.CopyLayout`, then QSAVE), imported it into a nested subset after a given sheet (raw interop),
+   `{number+1}` with `FromSheet` and `SkipUnnumbered` (156 sheets, cloud save confirmed by the lock going back to
+   unlocked), numbered and titled the new sheet with `ApplySheetEdits`, checked 1 to N with no gaps or duplicates,
+   removed the sheet (raw interop), `{number-1}`, checked against the original 1 to 284, deleted the layout (other
+   layouts kept their order). `CreateDatabase` made a new `.dst` (raw interop); deleting it failed (`File.Delete` is
+   blocked in scripts). Raw interop facts:
+   - `IAcSmSubset.InsertComponent(sheet, x)` inserts **before** x; `InsertComponentAfter(sheet, x)` after it, null
+     at the end of the subset. `ImportSheet` takes an `AcSmAcDbLayoutReference` (`InitNew(db)`, `SetFileName`,
+     `SetName`), the layout saved to disk, inside `LockDb`/`UnlockDb`.
+   - `RemoveSheet` and `AcSmSheetSetMgr.Close` take the coclass types (cast to `AcSmSheet` / `AcSmDatabase`).
+   - A database made with `CreateDatabase(path, "", true)` drops out of the manager's list when the script ends.
+   - Raw `LockDb`/`UnlockDb` edits on the cloud set saved to the cloud the same way as `ApplyRenumber`.
+   - A script's own interop can bind to another add-in's copy of the AcSm interop (types in a `...26Lib.interop`
+     namespace). The plugin embeds its own, so the helpers below don't depend on it.
+   - A read-only query of `Read()` (details) plus `WatchEvents(false)` right after `ApplySheetEdits` froze Civil 3D
+     ("stopped responding" after about 2 s; the next call timed out at 120 s), then recovered by itself. Cause
+     unknown. `WatchEvents` only copies a list under a lock, and the watcher runs on the main thread, so the likelier
+     suspect is `Read` with details resolving 284 drawing paths through Desktop Connector during the cloud save. The
+     skills now say: confirm the save with a small `State()` query, and `Read(details: false)`.
+   - `PreviewRenumber` gave the same token before and after a sheet moved: the token hashed only the changed sheets.
+10. *(built, untested in Civil 3D)* Structure changes: `PreviewChanges(change)` / `ApplyChanges(change, token)` with
+   `SheetSetChange` (ops `SheetSetOp.Import`, `Remove`, `Move`, `AddSubset`, `RemoveSubset`, `RenameSubset`, applied
+   in order, then an optional number shift or `RenumberRule`). `SheetSetChange.InsertSheet` (import, the new sheet
+   takes the next sheet's number, the later numbers +1) and `RemoveSheet` (remove, the later numbers -1) do an insert
+   or removal in one apply, so the shared set never sits half-renumbered. The plan runs on a copy of the set's tree
+   (`SheetStructure`, unit tested); new sheets are "new1", "new2"... The apply does the steps and the values in one
+   `LockDb`, compares the set with the preview (order, subsets, numbers, titles) and commits only if they match.
+   Imports are refused when the drawing is open with unsaved changes (DBMOD, or `Saved` for other open drawings) or
+   the saved file has no such layout (read in a side database). Moving between subsets is untested (the apply stops if
+   the sheet doesn't end up in the target). Skill `sheet_structure`. Whether `UnlockDb` without commit really drops
+   the edits on a cloud set isn't known.
+11. *(built)* All tokens now cover the whole set's order and membership (each sheet's id and subset, in order), so a
+   moved, added or removed sheet anywhere makes an apply refuse.
+12. *(built, untested)* `CreateSheetSet(path, name, description, templateDst)` (project folders only, a new file) and
+   `DeleteSheetSet(path)`: a Yes/No dialog (default No) before deleting, closes the set in the SSM first, refuses
+   cloud-connected sets and `ACCDocs` folders. Both civil3d_execute only.

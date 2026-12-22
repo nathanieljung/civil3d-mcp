@@ -155,6 +155,12 @@ internal static class ScriptGuard
       "SheetSets.ApplyPropertyEdits saves the sheet set, so it needs civil3d_execute (asks for approval). Show the user PreviewPropertyEdits's Table first",
     ["Civil3DMcpPlugin.SheetSetModel.SheetSetTools.RefreshPalette"] =
       "SheetSets.RefreshPalette raises Sheet Set Manager events (an experiment), so it needs civil3d_execute (asks for approval)",
+    ["Civil3DMcpPlugin.SheetSetModel.SheetSetTools.ApplyChanges"] =
+      "SheetSets.ApplyChanges changes the sheet set, so it needs civil3d_execute (asks for approval). Show the user PreviewChanges's Table first",
+    ["Civil3DMcpPlugin.SheetSetModel.SheetSetTools.CreateSheetSet"] =
+      "SheetSets.CreateSheetSet writes a new .dst, so it needs civil3d_execute (asks for approval)",
+    ["Civil3DMcpPlugin.SheetSetModel.SheetSetTools.DeleteSheetSet"] =
+      "SheetSets.DeleteSheetSet deletes a .dst, so it needs civil3d_execute (asks for approval, then the user confirms in a dialog)",
   };
 
   private const string ReflectionValue =

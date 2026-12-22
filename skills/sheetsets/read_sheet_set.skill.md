@@ -35,6 +35,9 @@ return new
   sheet set's `.dst` doesn't need to be open in the SSM palette (a path is opened and closed again).
 - A `.dst` path must be in the drawing's project folders (the same folders `ReadText` can read).
 - Sheets come in sheet set order. `Subset` is the subset path (`"C - Civil/Details"`), empty for sheets directly in the set.
+- With `details: true` (the default), `Read` resolves every sheet's drawing path, which on a cloud set may go through
+  Desktop Connector. Use `details: false` unless the paths are needed, and not right after an apply (one such query
+  froze Civil 3D for a while; the cause isn't known yet).
 - Results over about 50 KB are cut off: a set of a few hundred sheets with every field is too big. Use
   `details: false`, return only the columns needed, or page through `set.Sheets` (`Skip`/`Take`).
 - `s.Properties` holds the sheet's custom properties (only with `details: true`) and `set.Properties` the set's

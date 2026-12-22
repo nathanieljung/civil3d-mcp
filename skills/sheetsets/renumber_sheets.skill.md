@@ -48,8 +48,11 @@ return SheetSets.ApplyRenumber(rule, "TOKEN_FROM_PREVIEW", null);
 
 ## Inserting a sheet (make room, then number it)
 
-The user adds the sheet in the Sheet Set Manager where it belongs. Then, each previewed and applied in turn (preview
-the next one only after the previous apply, since its token depends on the set):
+To import the layout and shift the numbers in one step, use `sheet_structure` (`SheetSetChange.InsertSheet`): the set
+never sits half-renumbered. The steps below are for a sheet the user already added in the Sheet Set Manager.
+
+Each previewed and applied in turn (preview the next one only after the previous apply, since its token depends on
+the set, including its order):
 
 1. **Numbers (the usual step):** `Number = "{number+1}", FromSheet = "<the sheet after the new one>"` (add
    `SkipUnnumbered = true` if some sheets have no number).
@@ -74,7 +77,8 @@ within seconds, so check before approving.
   `{number+1}` / `{title-1}` shift the value's **last** whole number, keeping its padding ("C1.04" → "C1.05",
   "C-099" → "C-100"); a value with no number is left as it was and the preview warns. `{{` and `}}` are literal braces.
 - One rule has one scope for both number and title; for different scopes use two rules, one after the other.
-- Sheets are numbered in sheet set order. To change the order, the user reorders sheets in the Sheet Set Manager.
+- Sheets are numbered in sheet set order. To change the order, see `sheet_structure` (`SheetSetOp.Move`), or the
+  user reorders sheets in the Sheet Set Manager. The token covers the order: after a move, preview again.
 - Duplicate warnings say whether the rule causes the duplicate ("would be on") or the set already has it ("already on").
 - It refuses when the `.dst` is read-only or locked by someone else. Tell the user why; don't try to work around it.
 - Result `Saved` false: the edits may only be in memory. Tell the user to check the Sheet Set Manager before closing it.
@@ -93,8 +97,10 @@ notes say "palette refreshed").
 2. Apply in civil3d_execute as above. It refuses while the set is locked (an unsaved edit in the Sheet Set Manager on
    this machine, remote changes arriving, a reload); ask the user to close its dialogs and click off the set, wait a
    few seconds and try again (preview again if the token no longer matches).
-3. Read `SheetSets.WatchEvents()` after a few seconds: the lock back to unlocked (`state changed, no event`) means it
-   saved. If it isn't within a minute, tell the user the cloud save may not have worked.
+3. Confirm the save with `SheetSets.State().Lock == "unlocked"` a few seconds later, in its own small query (not
+   with `Read()` with details right after an apply: one such query froze Civil 3D for a while). `WatchEvents()`
+   shows the same as "state changed, no event". If it isn't unlocked within a minute, tell the user the cloud save may
+   not have worked.
 
 If the palette still shows old values, `SheetSets.RefreshPalette()` (civil3d_execute) redraws it.
 

@@ -38,6 +38,9 @@ public sealed record WatchReport(string? Watching, DateTime? Since, int Recorded
 /// <param name="Saved">The .dst file was rewritten (its time or size changed). False means the edits may only be in memory (always false on shared cloud sets, which save to the cloud).</param>
 public sealed record RenumberResult(int Changed, bool Saved, string File, IReadOnlyList<string> Notes);
 
+/// <summary>What <see cref="SheetSetTools.CreateSheetSet"/> or <see cref="SheetSetTools.DeleteSheetSet"/> did.</summary>
+public sealed record SheetSetFileResult(string File, bool Exists, IReadOnlyList<string> Notes);
+
 /// <summary>
 /// Sheet Set Manager access for scripts (the <c>SheetSets</c> global), through the AcSm COM API.
 /// Works on the sheet sets the Sheet Set Manager has open, or a .dst by path. Reading is allowed in
@@ -235,11 +238,14 @@ public sealed class SheetSetTools
     return changed;
   }
 
-  private static AcSmCustomPropertyValue NewPropertyValue()
+  private static AcSmCustomPropertyValue NewPropertyValue() => NewCom<AcSmCustomPropertyValue>("AcSmCustomPropertyValue");
+
+  /// <summary>A new AcSm object by its class name (ProgID AcSmComponents.{name}.{AutoCAD major version}).</summary>
+  private static T NewCom<T>(string name)
   {
-    var progId = $"AcSmComponents.AcSmCustomPropertyValue.{App.Version.Major}";
+    var progId = $"AcSmComponents.{name}.{App.Version.Major}";
     var type = Type.GetTypeFromProgID(progId) ?? throw new InvalidOperationException($"{progId} isn't registered.");
-    return (AcSmCustomPropertyValue)Activator.CreateInstance(type)!;
+    return (T)Activator.CreateInstance(type)!;
   }
 
   /// <summary>The set, every subset (by path) and every sheet (by id), keyed "kind\nkey".</summary>
@@ -299,7 +305,12 @@ public sealed class SheetSetTools
       .Select(m => $"{Name(m.ReturnType)} SheetSets.{m.Name}(" +
                    string.Join(", ", m.GetParameters().Select(p => $"{Name(p.ParameterType)} {p.Name}{(p.HasDefaultValue ? " = " + (p.DefaultValue ?? "null") : "")}")) + ")")
       .ToList();
+    lines.Add("SheetSetOp: static Import(drawing, layout, subset, after, before, number, title), Remove(sheet), " +
+              "Move(sheet, subset, after, before), AddSubset(path), RemoveSubset(path), RenameSubset(path, newName)");
+    lines.Add("SheetSetChange: static InsertSheet(drawing, layout, after, before, subset, number, title, shiftFollowing = true, shiftSubsets), " +
+              "RemoveSheet(sheet, shiftFollowing = true, shiftSubsets)");
     foreach (var t in new[] { typeof(RenumberRule), typeof(SheetEdit), typeof(PropertyEdit), typeof(RenumberPlan), typeof(PropertyPlan),
+                              typeof(SheetSetChange), typeof(ChangePlan), typeof(PlannedOp), typeof(SheetSetFileResult),
                               typeof(RenumberResult), typeof(SheetSetInfo), typeof(SheetInfo), typeof(WatchReport), typeof(SheetSetEvent), typeof(SheetSetState) })
       lines.Add($"{t.Name}: " + string.Join(", ", t.GetProperties().Where(p => p.Name != "EqualityContract").Select(p => $"{Name(p.PropertyType)} {p.Name}")));
     lines.Add("Members are PascalCase in scripts (e.Time, not e.time). Apply* methods need civil3d_execute.");
@@ -473,6 +484,345 @@ public sealed class SheetSetTools
                 string.Join("; ", missed.Take(10)) + ".");
     if (job.FinalNote != null) notes.Add(job.FinalNote);
     return new RenumberResult(changed, false, file, notes);
+  }
+
+  // ---- Structure: import, remove, move, subsets -------------------------------------
+
+  /// <summary>
+  /// What a structure change would do (see <see cref="SheetSetChange"/>: import, remove or move sheets, add,
+  /// remove or rename subsets, then shift numbers), with the steps, number changes, warnings, a <c>Table</c>
+  /// and the <c>Token</c> ApplyChanges needs. Imports are checked: the drawing saved, the layout in the saved file.
+  /// </summary>
+  public ChangePlan PreviewChanges(SheetSetChange change, string? dstPath = null)
+  {
+    using var open = Open(dstPath);
+    var plan = SheetStructure.Plan(Tree(open.Db), change);
+    var extra = SaveWarnings(open, nameof(ApplyChanges));
+    extra.AddRange(ImportProblems(open.Db, plan).Select(p => $"{nameof(ApplyChanges)} will refuse: {p}"));
+    extra.AddRange(AlreadySheets(open.Db, plan));
+    return plan with { Warnings = plan.Warnings.Concat(extra).ToList() };
+  }
+
+  /// <summary>
+  /// Makes the change the preview with this <paramref name="token"/> showed, in one edit of the set: the steps,
+  /// then the new numbers and titles. The result is compared with the preview before it's committed; if it
+  /// differs, nothing is committed. Same checks, cloud path and version limit as ApplyRenumber.
+  /// </summary>
+  public RenumberResult ApplyChanges(SheetSetChange change, string token, string? dstPath = null, bool allowUntestedVersion = false)
+  {
+    using var open = Open(dstPath);
+    var plan = SheetStructure.Plan(Tree(open.Db), change);
+    var problems = ImportProblems(open.Db, plan);
+    if (problems.Count > 0) throw new InvalidOperationException("Nothing was changed: " + string.Join(" ", problems));
+    var drawings = plan.Ops.Where(o => o.Kind == "import").ToDictionary(o => o.NewId!, o => _allowed(o.Drawing!));
+    var job = new Job(plan.Token, plan.Changed, db => EditStructure(db, plan, drawings), _ => new List<string>(),
+      "The result matched the preview before it was committed. " + FieldsNote);
+    return Run(open, job, token, allowUntestedVersion, nameof(ApplyChanges));
+  }
+
+  /// <summary>The set as a tree of subsets and sheets, in order.</summary>
+  private static SetNode Tree(AcSmDatabase db)
+  {
+    SetNode Build(IAcSmSubset subset, string name)
+    {
+      var node = new SetNode(name);
+      var e = subset.GetSheetEnumerator();
+      for (var c = e.Next(); c != null; c = e.Next())
+      {
+        if (c is IAcSmSheet s)
+        {
+          string? layout = null;
+          try { layout = s.GetLayout()?.GetName(); } catch { }
+          node.Items.Add(new SheetRow(Id(s), "", s.GetNumber() ?? "", s.GetTitle() ?? "", s.GetDoNotPlot(), layout));
+        }
+        else if (c is IAcSmSubset child) node.Items.Add(Build(child, child.GetName()));
+      }
+      return node;
+    }
+    return Build(db.GetSheetSet(), "");
+  }
+
+  /// <summary>Why an import can't run: a drawing that's missing, unsaved or without the layout.</summary>
+  private List<string> ImportProblems(AcSmDatabase db, ChangePlan plan)
+  {
+    var problems = new List<string>();
+    foreach (var op in plan.Ops.Where(o => o.Kind == "import"))
+    {
+      string full;
+      try { full = _allowed(op.Drawing!); }
+      catch (Exception ex) { problems.Add($"{op.Drawing}: {ex.Message}"); continue; }
+      if (!File.Exists(full)) { problems.Add($"No drawing at {full}."); continue; }
+      if (string.Equals(op.Layout, "Model", StringComparison.OrdinalIgnoreCase)) { problems.Add("Model space can't be a sheet; give a paper space layout."); continue; }
+      if (Unsaved(full) is { } unsaved) { problems.Add(unsaved); continue; }
+      var layouts = LayoutsInFile(full, out var error);
+      if (error != null) problems.Add($"{Path.GetFileName(full)} couldn't be read ({error}).");
+      else if (!layouts.Contains(op.Layout!, StringComparer.OrdinalIgnoreCase))
+        problems.Add($"{Path.GetFileName(full)} as saved has no layout \"{op.Layout}\" (saved layouts: {string.Join(", ", layouts)}). " +
+                     "If the layout was just made, save the drawing (QSAVE) first.");
+    }
+    return problems;
+  }
+
+  /// <summary>Warnings for imports of a layout that's already a sheet in the set.</summary>
+  private static List<string> AlreadySheets(AcSmDatabase db, ChangePlan plan)
+  {
+    var imports = plan.Ops.Where(o => o.Kind == "import").ToList();
+    var warnings = new List<string>();
+    if (imports.Count == 0) return warnings;
+    Walk(db.GetSheetSet(), "", null, (sheet, subset) =>
+    {
+      try
+      {
+        var r = sheet.GetLayout();
+        if (r == null) return;
+        var file = Path.GetFileName(r.GetFileName() ?? "");
+        foreach (var op in imports.Where(o => string.Equals(o.Layout, r.GetName(), StringComparison.OrdinalIgnoreCase) &&
+                                              string.Equals(Path.GetFileName(o.Drawing!.Replace('/', '\\')), file, StringComparison.OrdinalIgnoreCase)))
+          warnings.Add($"Layout \"{op.Layout}\" of {file} is already sheet {sheet.GetNumber()} \"{sheet.GetTitle()}\" in \"{subset}\"; the import adds a second sheet for it.");
+      }
+      catch { }
+    });
+    return warnings;
+  }
+
+  /// <summary>A message when the drawing is open here with unsaved changes; null when it's saved or not open.</summary>
+  private static string? Unsaved(string full)
+  {
+    foreach (Autodesk.AutoCAD.ApplicationServices.Document d in App.DocumentManager)
+    {
+      string name;
+      try { name = Path.GetFullPath(d.Name); } catch { continue; }
+      if (!string.Equals(name, full, StringComparison.OrdinalIgnoreCase)) continue;
+      bool? modified = null;
+      try
+      {
+        if (d == App.DocumentManager.MdiActiveDocument) modified = Convert.ToInt32(App.GetSystemVariable("DBMOD")) != 0;
+        else
+        {
+          dynamic acad = Autodesk.AutoCAD.ApplicationServices.DocumentExtension.GetAcadDocument(d);
+          modified = !(bool)acad.Saved;
+        }
+      }
+      catch { }
+      return modified switch
+      {
+        true => $"{Path.GetFileName(full)} is open with unsaved changes (DBMOD isn't 0); the sheet set reads the saved file, so save it (QSAVE) first.",
+        null => $"{Path.GetFileName(full)} is open and it couldn't be checked for unsaved changes; save it (QSAVE) first, then preview again.",
+        _ => null,
+      };
+    }
+    return null;
+  }
+
+  /// <summary>The paper space layouts in the drawing as saved on disk.</summary>
+  private static List<string> LayoutsInFile(string full, out string? error)
+  {
+    error = null;
+    var names = new List<string>();
+    try
+    {
+      using var side = new Autodesk.AutoCAD.DatabaseServices.Database(false, true);
+      side.ReadDwgFile(full, Autodesk.AutoCAD.DatabaseServices.FileOpenMode.OpenForReadAndAllShare, true, null);
+      using var tr = side.TransactionManager.StartTransaction();
+      var dict = (Autodesk.AutoCAD.DatabaseServices.DBDictionary)tr.GetObject(side.LayoutDictionaryId, Autodesk.AutoCAD.DatabaseServices.OpenMode.ForRead);
+      foreach (Autodesk.AutoCAD.DatabaseServices.DBDictionaryEntry e in dict)
+        if (!string.Equals(e.Key, "Model", StringComparison.OrdinalIgnoreCase)) names.Add(e.Key);
+      tr.Commit();
+    }
+    catch (Exception ex)
+    {
+      error = ex.Message;
+    }
+    return names;
+  }
+
+  /// <summary>
+  /// Runs the plan's steps and value changes inside one LockDb, compares the set with the preview's
+  /// result, and commits only when they match.
+  /// </summary>
+  private static int EditStructure(AcSmDatabase db, ChangePlan plan, Dictionary<string, string> drawings)
+  {
+    var created = new Dictionary<string, IAcSmSheet>(StringComparer.Ordinal);
+    IAcSmSheet SheetOf(string id) =>
+      created.TryGetValue(id, out var s) ? s
+        : Components(db).TryGetValue("sheet\n" + id, out var c) && c is IAcSmSheet sheet ? sheet
+        : throw new InvalidOperationException($"Sheet {id} wasn't found while applying.");
+    IAcSmSubset SubsetOf(string? path) =>
+      string.IsNullOrEmpty(path) ? db.GetSheetSet()
+        : Components(db).TryGetValue("subset\n" + path, out var c) && c is IAcSmSubset subset ? subset
+        : throw new InvalidOperationException($"Subset \"{path}\" wasn't found while applying.");
+    void Place(IAcSmSubset parent, IAcSmSheet sheet, PlannedOp op)
+    {
+      if (op.AfterId != null) parent.InsertComponentAfter(sheet, SheetOf(op.AfterId));
+      else if (op.BeforeId != null) parent.InsertComponent(sheet, SheetOf(op.BeforeId));
+      else parent.InsertComponentAfter(sheet, null);   // null: the end of the subset
+    }
+    string RealId(string id) => created.TryGetValue(id, out var s) ? Id(s) : id;
+    string? ParentPath(string id) => SheetStructure.Flatten(Tree(db)).FirstOrDefault(r => r.Id == RealId(id))?.Subset;
+
+    db.LockDb(db);
+    var commit = false;
+    try
+    {
+      foreach (var op in plan.Ops)
+      {
+        switch (op.Kind)
+        {
+          case "import":
+          {
+            var parent = SubsetOf(op.Parent);
+            var layoutRef = NewCom<AcSmAcDbLayoutReference>("AcSmAcDbLayoutReference");
+            layoutRef.InitNew(db);
+            layoutRef.SetFileName(drawings[op.NewId!]);
+            layoutRef.SetName(op.Layout!);
+            var sheet = parent.ImportSheet(layoutRef);
+            Place(parent, sheet, op);
+            created[op.NewId!] = sheet;
+            break;
+          }
+          case "remove":
+          {
+            var sheet = SheetOf(op.SheetId!);
+            SubsetOf(ParentPath(op.SheetId!)).RemoveSheet((AcSmSheet)sheet);
+            break;
+          }
+          case "move":
+          {
+            var sheet = SheetOf(op.SheetId!);
+            var from = ParentPath(op.SheetId!);
+            Place(SubsetOf(op.Parent), sheet, op);
+            var at = SheetStructure.Flatten(Tree(db)).Where(r => r.Id == RealId(op.SheetId!)).Select(r => r.Subset).ToList();
+            if (at.Count != 1 || !string.Equals(at[0], op.Parent ?? "", StringComparison.OrdinalIgnoreCase))
+              throw new InvalidOperationException(
+                $"Moving sheet {op.SheetId} from \"{from}\" to \"{op.Parent}\" didn't take (it's now in: {string.Join(", ", at.Select(a => $"\"{a}\""))}).");
+            break;
+          }
+          case "addSubset":
+            SubsetOf(op.Parent).CreateSubset(op.Name!, "");
+            break;
+          case "removeSubset":
+          {
+            var cut = op.Subset!.LastIndexOf('/');
+            SubsetOf(cut < 0 ? "" : op.Subset[..cut]).RemoveSubset((AcSmSubset)SubsetOf(op.Subset));
+            break;
+          }
+          case "renameSubset":
+            SubsetOf(op.Subset).SetName(op.Name!);
+            break;
+        }
+      }
+
+      foreach (var c in plan.Sheets)
+      {
+        var sheet = SheetOf(c.Id);
+        var isNew = created.ContainsKey(c.Id);
+        if (isNew || sheet.GetNumber() != c.NewNumber) sheet.SetNumber(c.NewNumber);
+        if (isNew || sheet.GetTitle() != c.NewTitle) sheet.SetTitle(c.NewTitle);
+      }
+
+      // Compare with the preview: order, subsets, numbers and titles
+      var realToNew = created.ToDictionary(kv => Id(kv.Value), kv => kv.Key, StringComparer.Ordinal);
+      var actualTree = Tree(db);
+      var actual = SheetStructure.Flatten(actualTree).Select(r => realToNew.TryGetValue(r.Id, out var n) ? r with { Id = n } : r).ToList();
+      string Line(SheetRow r) => $"{r.Id} \"{r.Subset}\" {r.Number} \"{r.Title}\"";
+      var expected = plan.After.Select(Line).ToList();
+      var got = actual.Select(Line).ToList();
+      var subsetsOk = SheetStructure.SubsetPaths(actualTree).SequenceEqual(plan.SubsetsAfter, StringComparer.OrdinalIgnoreCase);
+      if (!subsetsOk || !expected.SequenceEqual(got, StringComparer.OrdinalIgnoreCase))
+      {
+        var first = Enumerable.Range(0, Math.Max(expected.Count, got.Count))
+          .FirstOrDefault(i => i >= expected.Count || i >= got.Count || !string.Equals(expected[i], got[i], StringComparison.OrdinalIgnoreCase));
+        throw new InvalidOperationException(
+          "The set didn't come out as the preview showed, so nothing was committed (UnlockDb without commit). " +
+          (subsetsOk ? "" : $"Subsets: expected {string.Join("; ", plan.SubsetsAfter)}, got {string.Join("; ", SheetStructure.SubsetPaths(actualTree))}. ") +
+          $"First difference at sheet {first + 1}: expected {(first < expected.Count ? expected[first] : "(none)")}, got {(first < got.Count ? got[first] : "(none)")}. " +
+          "Ask the user to check the set in the Sheet Set Manager (reload it if it looks wrong), and report this.");
+      }
+      commit = true;
+    }
+    finally
+    {
+      db.UnlockDb(db, commit);
+    }
+    return plan.Changed;
+  }
+
+  // ---- Sheet set files --------------------------------------------------------------
+
+  /// <summary>
+  /// Creates a new, empty file-based sheet set (.dst) in the drawing's project folders, optionally from a
+  /// template .dst, and returns its path. Needs civil3d_execute.
+  /// </summary>
+  public SheetSetFileResult CreateSheetSet(string path, string name, string? description = null, string? templateDst = null)
+  {
+    var full = _allowed(path);
+    if (!string.Equals(Path.GetExtension(full), ".dst", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("The path must end in .dst.");
+    if (File.Exists(full)) throw new InvalidOperationException($"{full} already exists. Nothing was created.");
+    if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Give the sheet set a name.");
+    var template = templateDst == null ? "" : _allowed(templateDst);
+    if (template.Length > 0 && !File.Exists(template)) throw new FileNotFoundException($"No template at {template}.");
+
+    var mgr = Manager();
+    var db = mgr.CreateDatabase(full, template, false);
+    var notes = new List<string>();
+    db.LockDb(db);
+    var commit = false;
+    try
+    {
+      var set = db.GetSheetSet();
+      set.SetName(name.Trim());
+      if (description != null) set.SetDesc(description);
+      commit = true;
+    }
+    finally
+    {
+      db.UnlockDb(db, commit);
+    }
+    try { mgr.Close(db); } catch { /* a new database may already be out of the manager's list */ }
+    if (full.Contains(@"\ACCDocs\", StringComparison.OrdinalIgnoreCase))
+      notes.Add("This folder is synced by Desktop Connector: the .dst uploads as a plain file-based set, not a cloud-connected one.");
+    notes.Add("Not opened in the Sheet Set Manager: the user opens it there (Open...), or pass its path to SheetSets methods.");
+    return new SheetSetFileResult(full, File.Exists(full), notes);
+  }
+
+  /// <summary>
+  /// Deletes a file-based sheet set's .dst after the user confirms in a dialog (closes it in the Sheet Set
+  /// Manager first). Refuses cloud-connected sets and Desktop Connector folders. The drawings are kept.
+  /// Needs civil3d_execute.
+  /// </summary>
+  public SheetSetFileResult DeleteSheetSet(string path)
+  {
+    var full = _allowed(path);
+    if (!string.Equals(Path.GetExtension(full), ".dst", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("The path must end in .dst.");
+    if (!File.Exists(full)) throw new FileNotFoundException($"No sheet set file at {full}.");
+    if (full.Contains(@"\ACCDocs\", StringComparison.OrdinalIgnoreCase))
+      throw new InvalidOperationException("This .dst is in a Desktop Connector (ACC) folder; deleting cloud sheet sets isn't allowed here. Nothing was deleted.");
+
+    var mgr = Manager();
+    AcSmDatabase? openDb = null;
+    try { openDb = mgr.FindOpenDatabase(full); } catch { }
+    var probe = openDb ?? mgr.OpenDatabase(full, false);
+    var cloud = CloudBased(probe);
+    var sheets = Rows(probe).Count;
+    if (openDb == null) try { mgr.Close(probe); } catch { }
+    if (cloud == true) throw new InvalidOperationException("This is a cloud-connected sheet set; deleting it isn't allowed here. Nothing was deleted.");
+
+    var answer = System.Windows.Forms.MessageBox.Show(new MainWindow(),
+      $"Delete this sheet set file?\n\n{full}\n\n{sheets} sheet(s). The drawings aren't deleted, but the sheet set (numbers, titles, " +
+      "subsets, properties) is lost. This can't be undone.",
+      "Delete sheet set", System.Windows.Forms.MessageBoxButtons.YesNo, System.Windows.Forms.MessageBoxIcon.Warning,
+      System.Windows.Forms.MessageBoxDefaultButton.Button2);
+    if (answer != System.Windows.Forms.DialogResult.Yes)
+      return new SheetSetFileResult(full, true, new[] { "The user chose No in the dialog. Nothing was deleted." });
+
+    if (openDb != null) mgr.Close(openDb);
+    File.Delete(full);
+    return new SheetSetFileResult(full, File.Exists(full), new[] { "Deleted after the user confirmed." + (openDb != null ? " It was closed in the Sheet Set Manager first." : "") });
+  }
+
+  private sealed class MainWindow : System.Windows.Forms.IWin32Window
+  {
+    public IntPtr Handle => App.MainWindow.Handle;
   }
 
   // ---- Diagnostics (experiments with cloud-connected sets) ------------------------

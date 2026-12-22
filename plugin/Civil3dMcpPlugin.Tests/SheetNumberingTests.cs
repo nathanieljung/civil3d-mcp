@@ -224,6 +224,18 @@ public class SheetNumberingTests
   }
 
   [Fact]
+  public void Token_ChangesWhenASheetMovesButNoNumberDoes()
+  {
+    // Edits that don't touch the moved sheets: before, the token only hashed the changed sheets
+    var edits = new[] { new SheetEdit("g1", Title: "Cover Sheet") };
+    var a = SheetNumbering.PlanEdits(Set, edits).Token;
+    var swapped = new[] { Set[0], Set[2], Set[1], Set[3], Set[4] };
+    Assert.NotEqual(a, SheetNumbering.PlanEdits(swapped, edits).Token);
+    var moved = Set.Select(s => s.Id == "g5" ? s with { Subset = "C - Civil/Details" } : s).ToArray();
+    Assert.NotEqual(a, SheetNumbering.PlanEdits(moved, edits).Token);
+  }
+
+  [Fact]
   public void Table_ListsChangedSheetsOnly()
   {
     var table = SheetNumbering.Plan(Set, new RenumberRule()).Table;

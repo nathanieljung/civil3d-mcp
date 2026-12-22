@@ -192,7 +192,7 @@ public static class SheetNumbering
       warnings.Add($"{odd.Count} shifted value(s) are shaped differently from the rest, and only their LAST number was shifted, " +
                    "which may not be the sequence (e.g. a station \"10+00\"). Check these rows, and leave them out with ExcludeSheets " +
                    "or a narrower Subsets: " + string.Join("; ", odd.Take(10).Select(v => $"\"{v}\"")) + (odd.Count > 10 ? "; ..." : "") + ".");
-    return new RenumberPlan(changes, warnings, TokenOf(changes));
+    return new RenumberPlan(changes, warnings, TokenOf(changes, sheets));
   }
 
   /// <summary>What the shift tokens did, for the preview's warnings.</summary>
@@ -244,7 +244,7 @@ public static class SheetNumbering
       var e = bySheet[s.Id];
       return new RenumberChange(s.Id, s.Subset, s.Number, e.Number?.Trim() ?? s.Number, s.Title, e.Title?.Trim() ?? s.Title);
     }).ToList();
-    return new RenumberPlan(changes, Warnings(sheets, changes), TokenOf(changes));
+    return new RenumberPlan(changes, Warnings(sheets, changes), TokenOf(changes, sheets));
   }
 
   /// <summary>The one sheet with this id, else layout name, else number.</summary>
@@ -360,13 +360,19 @@ public static class SheetNumbering
 
   private static string Key(DuplicateNumber d) => d.Number + "\n" + string.Join("\n", d.Ids);
 
-  /// <summary>Short hash of every sheet's old and new values: changes when the set or the rule does.</summary>
-  private static string TokenOf(IEnumerable<RenumberChange> changes)
+  /// <summary>
+  /// Short hash of every changed sheet's old and new values and of the whole set's order and membership
+  /// (each sheet's id and subset, in set order): changes when the set, its order or the rule does.
+  /// </summary>
+  internal static string TokenOf(IEnumerable<RenumberChange> changes, IEnumerable<SheetRow> order, string? extra = null)
   {
     var sb = new StringBuilder();
     foreach (var c in changes)
       sb.Append(c.Id).Append('\u001f').Append(c.OldNumber).Append('\u001f').Append(c.NewNumber).Append('\u001f')
         .Append(c.OldTitle).Append('\u001f').Append(c.NewTitle).Append('\u001e');
+    sb.Append('\u001d');
+    foreach (var s in order) sb.Append(s.Id).Append('\u001f').Append(s.Subset).Append('\u001e');
+    if (extra != null) sb.Append('\u001d').Append(extra);
     return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())))[..12].ToLowerInvariant();
   }
 

@@ -35,6 +35,7 @@
     <Compile Include="..\Civil3dMcpPlugin\ScriptCrashMarker.cs" Link="Plugin\ScriptCrashMarker.cs" />
     <Compile Include="..\Civil3dMcpPlugin\SheetNumbering.cs" Link="Plugin\SheetNumbering.cs" />
     <Compile Include="..\Civil3dMcpPlugin\SheetProperties.cs" Link="Plugin\SheetProperties.cs" />
+    <Compile Include="..\Civil3dMcpPlugin\SheetStructure.cs" Link="Plugin\SheetStructure.cs" />
   </ItemGroup>
 
   <ItemGroup>
