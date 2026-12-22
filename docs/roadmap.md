@@ -5,16 +5,19 @@ Update this file in the same commit or PR as the work.
 
 Status: **idea** (not scoped) · **scoped** (doc written, nothing built) · **in progress** · **on hold** · **done**
 
-| Feature | Status | Next step | Doc |
-|---|---|---|---|
-| Subassembly editing (Composer `.pkt` files) | scoped | Phase 0 spike: a .NET Framework helper that loads one `.pkt`, runs it and draws a preview | [subassembly-editing](features/subassembly-editing.md) |
-| Sheet Set Manager renumbering | on hold | Confirm what the 2027 Connected SSM offers, then build the sequential renumber with a preview | [sheet-set-renumber](features/sheet-set-renumber.md) |
-| Project / client memory | idea | Decide where it is stored (per-project notes vs. a shared location); keep it separate from the company-wide lessons file | none yet |
-| Claude Code plugins | idea | Decide how palette sessions use Claude Code plugins (their skills, agents and MCP servers), and whether to package the Civil 3D skills and lessons as a plugin the company can install. Today palette sessions run with hooks off and only the skills and connectors chosen in the palette | none yet |
-| Native file read and write | idea | Give palette sessions file tools (read, write, edit) that don't go through Civil 3D scripts. Today palette sessions have no built-in tools, and queries read files only through the `ReadText`/`ReadLines` helpers limited to the drawing's project folders. Decide the folders allowed, an approval step for writes, and how it fits the script guard | none yet |
-| Slash commands | scoped | Phase 0 spike: run `/context`, `/cost`, `/compact` (resumed session) and `/skill-name` through the palette's real launch path and see where the output arrives | [slash-commands](features/slash-commands.md) |
-| Autocompact slider | idea | Add a Settings slider for how full the context gets before Claude Code compacts the conversation automatically (the palette sets nothing today, so Claude Code's default applies). Check which launch setting or environment variable controls the threshold in the installed Claude Code version, and show the result in the footer's context figure | none yet |
-| Connector tool-search test | idea | In the palette, compare the context figure for Microsoft 365 with tool search on and off | none yet |
+Effort: rough size of the work still left, 1 (an hour or two) to 7 (months, with open research questions). A guess until the feature is scoped.
+
+| Feature | Status | Effort | Next step | Doc |
+|---|---|---|---|---|
+| Subassembly editing (Composer `.pkt` files) | scoped | 6 | Phase 0 spike: a .NET Framework helper that loads one `.pkt`, runs it and draws a preview | [subassembly-editing](features/subassembly-editing.md) |
+| Sheet Set Manager renumbering | on hold | 2 | Confirm what the 2027 Connected SSM offers, then build the sequential renumber with a preview | [sheet-set-renumber](features/sheet-set-renumber.md) |
+| Project / client memory | idea | 3 | Decide where it is stored (per-project notes vs. a shared location); keep it separate from the company-wide lessons file | none yet |
+| Claude Code plugins | idea | 4 | Decide how palette sessions use Claude Code plugins (their skills, agents and MCP servers), and whether to package the Civil 3D skills and lessons as a plugin the company can install. Today palette sessions run with hooks off and only the skills and connectors chosen in the palette | none yet |
+| Native file read and write | idea | 3 | Give palette sessions file tools (read, write, edit) that don't go through Civil 3D scripts. Today palette sessions have no built-in tools, and queries read files only through the `ReadText`/`ReadLines` helpers limited to the drawing's project folders. Decide the folders allowed, an approval step for writes, and how it fits the script guard | none yet |
+| Slash commands | scoped | 2 | Phase 0 spike: run `/context`, `/cost`, `/compact` (resumed session) and `/skill-name` through the palette's real launch path and see where the output arrives | [slash-commands](features/slash-commands.md) |
+| Autocompact slider | idea | 1 | Add a Settings slider for how full the context gets before Claude Code compacts the conversation automatically (the palette sets nothing today, so Claude Code's default applies). Check which launch setting or environment variable controls the threshold in the installed Claude Code version, and show the result in the footer's context figure | none yet |
+| Connector tool-search test | idea | 1 | In the palette, compare the context figure for Microsoft 365 with tool search on and off | none yet |
+| Aerial imagery to existing linework | idea | 7 | Sketch existing conditions (edge of pavement and curb, sidewalk, lane lines, trees and other features) from aerial imagery as linework on the right layers. Decide the image source (a georeferenced image already in the drawing, or a service), whether Claude's vision traces features or a segmentation model does and Claude cleans up the result, and how accuracy is shown (the lines are a sketch, not survey). Spike: one block of a georeferenced image, curb and lane lines only, compared against survey | none yet |
 
 ## Done recently
 
