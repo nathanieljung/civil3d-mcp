@@ -144,7 +144,7 @@ public sealed class SheetSetTools
     var file = open.Db.GetFileName();
     var extra = new List<string>();
     var cloud = CloudBased(open.Db) == true;
-    if (IsReadOnly(file) && cloud && !open.OpenedHere) extra.Add(CloudSharedWarning(apply));
+    if (cloud && !open.OpenedHere) extra.Add(CloudSharedWarning(apply));
     else if (IsReadOnly(file)) extra.Add($"The sheet set file is read-only, so {apply} will refuse. " + ReadOnlyHint(open.Db));
     else if (cloud) extra.Add(CloudSaveWarning(apply));
     return extra;
@@ -164,7 +164,8 @@ public sealed class SheetSetTools
            (major > CloudTestedMajor
              ? $"Tested on Civil 3D 2027 only; this is AutoCAD {App.Version}, so {apply} refuses unless the user agrees to " +
                "try it (allowUntestedVersion: true)."
-             : "Tested on Civil 3D 2027.");
+             : "Tested on Civil 3D 2027.") +
+           " If the Sheet Set Manager shows \"Session Timed Out\", have the user reload the sheet set first.";
   }
 
   /// <summary>
@@ -312,7 +313,7 @@ public sealed class SheetSetTools
   /// Renumbers the sheets as the preview with this <paramref name="token"/> showed, and saves the .dst.
   /// Refuses, changing nothing, when the sheet set changed since the preview, the .dst is read-only, or
   /// someone else has it locked. Exception, experimental: a shared cloud-connected set that the Sheet Set
-  /// Manager has open (its local .dst is a read-only cache) is edited in the Sheet Set Manager's copy, which
+  /// Manager has open (read-only or not) is edited in the Sheet Set Manager's copy, which
   /// saves to the cloud itself, as after an edit in its Rename and Renumber dialog. Tested on Civil 3D 2027
   /// only; on later versions it refuses unless <paramref name="allowUntestedVersion"/> is true (the user agreed).
   /// </summary>
@@ -347,9 +348,11 @@ public sealed class SheetSetTools
         "The sheet set, the rule or the edits changed since the preview (token mismatch). Nothing was changed. Preview again and show the user the new table.");
     if (job.Changed == 0) return new RenumberResult(0, false, file, new[] { "Nothing to change." });
 
+    // A shared cloud set open in the SSM always goes through the SSM's copy. Its local .dst is read-only only
+    // sometimes (seen writable when no one else had the set open), so the file attribute doesn't decide it.
+    if (CloudBased(db) == true && !open.OpenedHere) return ApplyCloud(db, file, job, allowUntestedVersion, apply);
     if (IsReadOnly(file))
     {
-      if (CloudBased(db) == true && !open.OpenedHere) return ApplyCloud(db, file, job, allowUntestedVersion, apply);
       // A read-only .dst takes the edits in memory and drops them on save with no error, so stop here
       throw new InvalidOperationException(
         $"The sheet set file is read-only, so the Sheet Set Manager can't save it. Nothing was changed. {ReadOnlyHint(db)}");

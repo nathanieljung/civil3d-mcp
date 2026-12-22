@@ -43,6 +43,7 @@ return new
 - `Duplicates` lists each number used by more than one sheet, with the sheets' ids, titles, layouts and subsets, and
   "(same title)" when the titles match too (often a copied sheet, which shifts every later sheet's position by one).
   Report them to the user.
-- `ReadOnly` true means the API can't save the set. A shared cloud-connected set (`CloudBased` true) is always
-  read-only locally, because the Sheet Set Manager saves it to the cloud; renumbering through the API is refused, and
-  the user makes the changes in the Sheet Set Manager.
+- `ReadOnly` true on a file-based set means the API can't save it. On a shared cloud-connected set (`CloudBased`
+  true) the local `.dst` is read-only only sometimes (seen writable when no one else had the set open) and doesn't
+  matter: edits go through the Sheet Set Manager's copy, which saves to the cloud (see `renumber_sheets`). If the
+  Sheet Set Manager shows "Session Timed Out", the user reloads the set before any edit.

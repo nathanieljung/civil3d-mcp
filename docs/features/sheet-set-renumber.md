@@ -139,6 +139,10 @@ covers this; anything found depends on undocumented behaviour.
    `UnlockDb(commit)`) and leaves the cloud save to the SSM. Guards:
    - Only from rest: the lock must be unlocked (not an unsaved local edit, remote changes arriving or a reload).
    - Not on a set opened by path (it would be a plain local copy, not the SSM's cloud set).
+   - Read-only or not: the local `.dst` of a shared set was seen writable (2026-12-21, after a "Session Timed Out" and
+     a reload, with no other user in the set), so a cloud-connected set open in the SSM always takes this path; before,
+     a writable one fell to the file-set path. The SSM's timeout can't be seen through the API (state looked normal),
+     so the preview tells Claude to have the user reload first if the SSM shows "Session Timed Out".
    - Civil 3D 2027 only. Earlier versions refuse. Later versions refuse unless `allowUntestedVersion: true` (a soft
      block: the user agrees to try it).
    - No waiting afterwards: the call runs on AutoCAD's main thread, where the SSM saves, so the 2 s file check of the
