@@ -308,6 +308,8 @@ internal sealed partial class ClaudePaletteControl : UserControl
   }
 
   /// <summary>The input row grows with the prompt, up to <see cref="MaxPromptLines"/> lines, then scrolls; the buttons stay at the bottom.</summary>
+  private bool _scrollBarsPending;
+
   private void UpdateInputHeight()
   {
     if (_row == 0) return;
@@ -315,7 +317,21 @@ internal sealed partial class ClaudePaletteControl : UserControl
     int lines = Math.Clamp(needed, 1, MaxPromptLines);
     int height = _row + (lines - 1) * _input.Font.Height;
     var scroll = needed > MaxPromptLines ? ScrollBars.Vertical : ScrollBars.None;
-    if (_input.ScrollBars != scroll) _input.ScrollBars = scroll;
+    if (_input.ScrollBars != scroll && !_input.IsHandleCreated) _input.ScrollBars = scroll;
+    else if (_input.ScrollBars != scroll && !_scrollBarsPending)
+    {
+      // Setting ScrollBars recreates the box's window handle. This runs from the box's own text-changed
+      // message (inside its WndProc), so changing it here destroys the window mid-message: Win32Exception
+      // 1400 "Error creating window handle". Change it after the message is done.
+      _scrollBarsPending = true;
+      _input.BeginInvoke(() =>
+      {
+        _scrollBarsPending = false;
+        if (_input.IsDisposed) return;
+        var now = _input.LinesNeeded > MaxPromptLines ? ScrollBars.Vertical : ScrollBars.None;
+        if (_input.ScrollBars != now) _input.ScrollBars = now;
+      });
+    }
     if (_bottom.Height != height + _pad * 2) _bottom.Height = height + _pad * 2;
     _buttons.Padding = new Padding(0, height - _row, 0, 0);
   }
