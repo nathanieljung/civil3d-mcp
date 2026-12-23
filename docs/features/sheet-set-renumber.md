@@ -263,7 +263,7 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
    (`SheetStructure`, unit tested); new sheets are "new1", "new2"... The apply does the steps and the values in one
    `LockDb`, compares the set with the preview (order, subsets, numbers, titles) and commits only if they match.
    Imports are refused when the drawing is open with unsaved changes (DBMOD, or `Saved` for other open drawings) or
-   the saved file has no such layout (read in a side database). Moves don't work yet (see 13). Skill `sheet_structure`. Whether `UnlockDb` without commit really drops
+   the saved file has no such layout (read in a side database). Moves are done by remove-then-insert (see 13). Skill `sheet_structure`. Whether `UnlockDb` without commit really drops
    the edits on a cloud set isn't known.
 11. *(built)* All tokens now cover the whole set's order and membership (each sheet's id and subset, in order), so a
    moved, added or removed sheet anywhere makes an apply refuse.
@@ -278,10 +278,17 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
    - **Moves fail at apply** on the cloud set, and nothing was committed (the set reloaded from the cloud in about
      0.5 s). Within a subset, `InsertComponent` of a sheet already in the subset adds a second entry rather than
      moving it (the check found the sheet in two places). Between subsets, `InsertComponent` throws
-     `ArgumentException` "Value does not fall within the expected range". Not fixed yet: the next step is trying, on
-     a scratch file set, `RemoveSheet` then `InsertComponent`, and `SetOwner(target)` before the insert. The
-     interop also has `IAcSmDatabase_Internal3.AddChange(changeType, id, name, value, vt, targetId, index)`, which
-     may be how the Connected SSM records a move.
+     `ArgumentException` "Value does not fall within the expected range".
+   - **Move experiment (2026-12-22, scratch file sets, 7 ways, each on its own new set):** `RemoveSheet` from its
+     subset, then `InsertComponent` (or `InsertComponentAfter`) in the target, works within a subset and between
+     subsets: same sheet id, owner updated, and the order holds after closing and reopening the file. A
+     `SetOwner(target)` before the insert changes nothing. Inserting before removing fails: between subsets it throws
+     the `ArgumentException` above (with or without `SetOwner`); within a subset the insert adds a second entry, and
+     removing it then takes both out in memory while the file still has the old order. `ApplyChanges` now moves by
+     remove-then-insert. Not yet tried on a cloud set, where the remove and insert may sync as two changes, or with
+     a sheet's custom properties (they stay on the same object, but this wasn't checked). The interop also has
+     `IAcSmDatabase_Internal3.AddChange(changeType, id, name, value, vt, targetId, index)`, which may be how the
+     Connected SSM records a move.
    - Fixed from the findings: the token now covers the shift settings and the `Renumber` rule (it covered only their
      results). A preview warns when numbers would be out of set order afterwards, and `Read` lists `OutOfOrder` pairs
      (neighbouring numbered sheets whose numbers go down, compared only between numbers of the same shape, so

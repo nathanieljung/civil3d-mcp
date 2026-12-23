@@ -727,8 +727,12 @@ public sealed class SheetSetTools
           }
           case "move":
           {
+            // Take it out of its subset first, then insert it: inserting a sheet that's still in a subset adds a
+            // second entry (same subset) or throws "Value does not fall within the expected range" (another
+            // subset). Remove-then-insert keeps the sheet's id and holds after a reopen (tested 2026-12-22).
             var sheet = SheetOf(op.SheetId!);
             var from = ParentPath(op.SheetId!);
+            SubsetOf(from).RemoveSheet((AcSmSheet)sheet);
             Place(SubsetOf(op.Parent), sheet, op);
             var at = SheetStructure.Flatten(Tree(db)).Where(r => r.Id == RealId(op.SheetId!)).Select(r => r.Subset).ToList();
             if (at.Count != 1 || !string.Equals(at[0], op.Parent ?? "", StringComparison.OrdinalIgnoreCase))

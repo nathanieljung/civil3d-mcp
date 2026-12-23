@@ -20,7 +20,7 @@ var change = SheetSetChange.InsertSheet(@"C:\...\Plans\C-PLAN.dwg", "C1.05", aft
 // Other changes (any mix, applied in order; a sheet imported earlier in the change is "new1", "new2"...):
 // SheetSetChange.RemoveSheet("C1.07")                      // and the later numbers go down by one
 // new SheetSetChange { Ops = {
-//     SheetSetOp.Move("C1.09", before: "C1.03"),              // NOT WORKING YET: fails at apply (see notes)
+//     SheetSetOp.Move("C1.09", before: "C1.03"),              // or subset: "..." to move to the end of a subset
 //     SheetSetOp.AddSubset("C - Civil/Erosion Control"),     // at the end of its parent
 //     SheetSetOp.RenameSubset("C - Civil/Details", "Civil Details"),
 //     SheetSetOp.RemoveSubset("Spare"),                     // must be empty
@@ -54,9 +54,9 @@ return SheetSets.ApplyChanges(change, "TOKEN_FROM_PREVIEW", null);
   ask the user before going on.
 - A warning "Numbers would be out of set order afterwards" means the change leaves numbers out of sequence. Offer a
   `Renumber` rule in the same change, limited with `Subsets` or `FromSheet`; leave them only if the user wants that.
-- **Moves don't work yet:** `SheetSetOp.Move` fails at the apply, within a subset and between subsets, and commits
-  nothing. Tell the user to drag the sheet in the Sheet Set Manager instead, then renumber with `renumber_sheets` if
-  `Read(...).OutOfOrder` lists it.
+- Moves (within a subset or between subsets) keep the sheet's id. They work on file-based sets; on a shared cloud set
+  they're untested, so say so before the first one, and after it ask the user to check the Sheet Set Manager (and
+  someone else's view, if possible). A move usually needs a `Renumber` too (see the warning above).
 - The apply does every step and the new numbers in one edit, then compares the set with the preview. If they differ,
   nothing is committed and it says where they differ: tell the user, and ask them to check (and reload) the set.
 - Removing a sheet takes it out of the set only: the drawing and layout stay. To delete the layout too, do that
