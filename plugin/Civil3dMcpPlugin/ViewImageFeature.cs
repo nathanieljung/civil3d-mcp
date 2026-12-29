@@ -78,6 +78,7 @@ internal sealed class ViewImageFeature : IPaletteFeature
     })
     {
       ArgumentHint = "[clear]",
+      Choices = SlashChoice.FirstArg("clear|Remove the attached view"),
       Preview = args => args.Equals("clear", StringComparison.OrdinalIgnoreCase)
         ? (_pending != null ? "Remove the attached view." : "No view is attached.")
         : _pending != null

@@ -13,13 +13,13 @@ internal sealed class SlashPopup : Control
 {
   public const int MaxRows = 7;
 
-  private List<SlashCommand> _items = new();
-  private int _selected;
+  private List<SlashRow> _items = new();
+  private int _selected;   // -1: nothing highlighted
   private int _top;   // first visible row
   private string _detail = "";
 
   /// <summary>A row was clicked.</summary>
-  public event Action<SlashCommand>? Chosen;
+  public event Action<SlashRow>? Chosen;
 
   public SlashPopup()
   {
@@ -31,19 +31,22 @@ internal sealed class SlashPopup : Control
     Height = 0;
   }
 
-  public IReadOnlyList<SlashCommand> Items => _items;
+  public IReadOnlyList<SlashRow> Items => _items;
 
-  public SlashCommand? Selected => _selected >= 0 && _selected < _items.Count ? _items[_selected] : null;
+  public SlashRow? Selected => _selected >= 0 && _selected < _items.Count ? _items[_selected] : null;
 
   private int RowHeight => Font.Height + 6;
   private int DetailHeight => Font.Height * 2 + 10;
 
-  /// <summary>Show these commands, keeping the highlight on <paramref name="keep"/> when it is still listed.</summary>
-  public void SetItems(List<SlashCommand> items, string? keep, string detail)
+  /// <summary>
+  /// Show these rows, keeping the highlight on the row keyed <paramref name="keep"/> when it is still listed.
+  /// With <paramref name="highlight"/> false and nothing kept, no row is highlighted until Up or Down.
+  /// </summary>
+  public void SetItems(List<SlashRow> items, string? keep, string detail, bool highlight = true)
   {
     _items = items;
-    int index = keep == null ? -1 : items.FindIndex(c => c.Name.Equals(keep, StringComparison.OrdinalIgnoreCase));
-    _selected = index >= 0 ? index : 0;
+    int index = keep == null ? -1 : items.FindIndex(r => r.Key.Equals(keep, StringComparison.OrdinalIgnoreCase));
+    _selected = index >= 0 ? index : highlight ? 0 : -1;
     _detail = detail;
     ClampScroll();
     UpdateHeight();
@@ -61,7 +64,9 @@ internal sealed class SlashPopup : Control
   public void Move(int delta)
   {
     if (_items.Count == 0) return;
-    _selected = (_selected + delta + _items.Count) % _items.Count;   // wraps around
+    _selected = _selected < 0
+      ? (delta > 0 ? 0 : _items.Count - 1)
+      : (_selected + delta + _items.Count) % _items.Count;   // wraps around
     ClampScroll();
     Invalidate();
   }
@@ -69,7 +74,7 @@ internal sealed class SlashPopup : Control
   private void ClampScroll()
   {
     int rows = Math.Min(MaxRows, _items.Count);
-    if (_selected < _top) _top = _selected;
+    if (_selected >= 0 && _selected < _top) _top = _selected;
     if (_selected >= _top + rows) _top = _selected - rows + 1;
     _top = Math.Max(0, Math.Min(_top, Math.Max(0, _items.Count - rows)));
   }
@@ -121,7 +126,7 @@ internal sealed class SlashPopup : Control
     for (int i = 0; i < rows; i++)
     {
       var c = _items[_top + i];
-      nameWidth = Math.Max(nameWidth, TextRenderer.MeasureText(g, Label(c), bold, Size.Empty, TextFormatFlags.NoPadding).Width);
+      nameWidth = Math.Max(nameWidth, TextRenderer.MeasureText(g, c.Label, bold, Size.Empty, TextFormatFlags.NoPadding).Width);
     }
     nameWidth = Math.Min(nameWidth + 12, (int)(Width * 0.45));
 
@@ -134,7 +139,7 @@ internal sealed class SlashPopup : Control
 
       var nameColor = selected ? theme.SelectionText : theme.Accent;
       var descColor = selected ? theme.SelectionText : theme.TextMuted;
-      TextRenderer.DrawText(g, Label(c), bold, new Rectangle(row.X + pad, row.Y, nameWidth, row.Height), nameColor, flags);
+      TextRenderer.DrawText(g, c.Label, bold, new Rectangle(row.X + pad, row.Y, nameWidth, row.Height), nameColor, flags);
       TextRenderer.DrawText(g, c.Description, Font, new Rectangle(row.X + pad + nameWidth, row.Y, row.Width - nameWidth - pad * 2, row.Height), descColor, flags);
     }
 
@@ -145,6 +150,4 @@ internal sealed class SlashPopup : Control
     TextRenderer.DrawText(g, _detail, italic, new Rectangle(1 + pad, detailTop + 2, Width - 2 - pad * 2, DetailHeight - 2), theme.TextDetail,
       TextFormatFlags.NoPadding | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
   }
-
-  private static string Label(SlashCommand c) => "/" + c.Name + (string.IsNullOrEmpty(c.ArgumentHint) ? "" : " " + c.ArgumentHint);
 }

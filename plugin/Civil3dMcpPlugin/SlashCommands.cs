@@ -17,6 +17,45 @@ internal sealed record SlashCommand(string Name, string Description, Action<stri
 
   /// <summary>False for commands that work while Claude is busy (such as /stop).</summary>
   public bool NeedsIdle { get; init; } = true;
+
+  /// <summary>
+  /// The values the popup offers for the next argument, given the arguments before it (trimmed, "" for the
+  /// first). Empty when nothing is offered there, such as free text or a finished command. A value may contain
+  /// spaces (a conversation title): it is matched against everything typed after the earlier arguments.
+  /// </summary>
+  public Func<string, IEnumerable<SlashChoice>>? Choices { get; init; }
+}
+
+/// <summary>One value the popup offers for an argument.</summary>
+internal sealed record SlashChoice(string Value, string Description = "")
+{
+  /// <summary><see cref="SlashCommand.Choices"/> for a command with one argument: these values, made when the list shows.</summary>
+  public static Func<string, IEnumerable<SlashChoice>> FirstArg(Func<IEnumerable<SlashChoice>> values) =>
+    before => before.Length == 0 ? values() : Array.Empty<SlashChoice>();
+
+  /// <summary><see cref="SlashCommand.Choices"/> for a command with one argument from a fixed list: "value" or "value|description".</summary>
+  public static Func<string, IEnumerable<SlashChoice>> FirstArg(params string[] values) =>
+    FirstArg(() => values.Select(v => v.Split('|', 2) is var p && p.Length == 2 ? new SlashChoice(p[0], p[1]) : new SlashChoice(v)));
+}
+
+/// <summary>
+/// The argument being typed: it starts at <see cref="Start"/> in the arguments text, <see cref="Partial"/> is
+/// what has been typed of it, and <see cref="Items"/> the offered values that match it.
+/// </summary>
+internal sealed record SlashCompletion(int Start, string Partial, List<SlashChoice> Items)
+{
+  /// <summary>The arguments with <paramref name="choice"/> in place of the partial value.</summary>
+  public string ArgsWith(string args, SlashChoice choice) => args[..Start] + choice.Value;
+}
+
+/// <summary>One row of the popup: a command, or one of a command's argument values.</summary>
+internal sealed record SlashRow(string Key, string Label, string Description, SlashCommand Command, SlashChoice? Choice)
+{
+  public static SlashRow For(SlashCommand c) =>
+    new("cmd:" + c.Name, "/" + c.Name + (string.IsNullOrEmpty(c.ArgumentHint) ? "" : " " + c.ArgumentHint), c.Description, c, null);
+
+  public static SlashRow For(SlashCommand c, SlashChoice choice) =>
+    new("arg:" + choice.Value, choice.Value, choice.Description, c, choice);
 }
 
 /// <summary>Finding the commands a message box text refers to. No UI: unit tested.</summary>
@@ -73,6 +112,70 @@ internal static class SlashMatcher
     command = found;
     args = space < 0 ? "" : text[(space + 1)..].Trim();
     return true;
+  }
+
+  /// <summary>
+  /// The text after "/name " as typed (leading spaces dropped, trailing ones kept: they mean a word is finished).
+  /// Empty when there is no space after the name.
+  /// </summary>
+  public static string RawArgs(string text)
+  {
+    int space = text.IndexOfAny(new[] { ' ', '\t' });
+    return space < 0 ? "" : text[(space + 1)..].TrimStart();
+  }
+
+  /// <summary>
+  /// The values <paramref name="command"/> offers for the argument being typed in <paramref name="args"/>
+  /// (from <see cref="RawArgs"/>), or null when it offers none there. The argument starts at the end of the
+  /// text (after a space) or at a word start, tried from the last one back: the first place where the command
+  /// offers values wins, so "on civ" in /skills matches skill names against "civ", while a multi-word title in
+  /// /resume is matched as a whole. The values are filtered like command names; with nothing typed yet they
+  /// keep the command's order.
+  /// </summary>
+  public static SlashCompletion? CompleteArgs(SlashCommand command, string args)
+  {
+    if (command.Choices == null) return null;
+
+    var starts = new List<int>();
+    if (args.Length == 0 || char.IsWhiteSpace(args[^1])) starts.Add(args.Length);
+    for (int i = args.Length - 1; i >= 0; i--)
+    {
+      if (!char.IsWhiteSpace(args[i]) && (i == 0 || char.IsWhiteSpace(args[i - 1]))) starts.Add(i);
+    }
+
+    foreach (var start in starts)
+    {
+      List<SlashChoice> offered;
+      try { offered = command.Choices(args[..start].Trim())?.ToList() ?? new List<SlashChoice>(); }
+      catch { offered = new List<SlashChoice>(); }
+      if (offered.Count == 0) continue;
+      var partial = args[start..];
+      return new SlashCompletion(start, partial, FilterChoices(offered, partial));
+    }
+    return null;
+  }
+
+  /// <summary>Exact value first, then values that start with the text, then values that contain it; ties keep their order.</summary>
+  public static List<SlashChoice> FilterChoices(IEnumerable<SlashChoice> choices, string partial)
+  {
+    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    var unique = choices.Where(c => !string.IsNullOrWhiteSpace(c.Value) && seen.Add(c.Value)).ToList();
+    if (partial.Length == 0) return unique;
+
+    int Rank(SlashChoice c)
+    {
+      if (c.Value.Equals(partial, StringComparison.OrdinalIgnoreCase)) return 0;
+      if (c.Value.StartsWith(partial, StringComparison.OrdinalIgnoreCase)) return 1;
+      if (c.Value.Contains(partial, StringComparison.OrdinalIgnoreCase)) return 2;
+      return -1;
+    }
+
+    return unique
+      .Select(c => (Choice: c, Rank: Rank(c)))
+      .Where(x => x.Rank >= 0)
+      .OrderBy(x => x.Rank)   // stable: ties keep the command's order
+      .Select(x => x.Choice)
+      .ToList();
   }
 
   private static List<SlashCommand> Dedupe(IEnumerable<SlashCommand> all)

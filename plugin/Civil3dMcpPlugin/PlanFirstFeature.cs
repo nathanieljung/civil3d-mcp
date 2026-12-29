@@ -64,6 +64,7 @@ internal sealed class PlanFirstFeature : IPaletteFeature
     })
     {
       ArgumentHint = "[on|off]",
+      Choices = SlashChoice.FirstArg("on|Plan before changing the drawing", "off|Change the drawing after your approval"),
       Preview = args => args.ToLowerInvariant() switch
       {
         "on" => "Turn Plan first on",
