@@ -1,6 +1,6 @@
 # Faster palette UI
 
-**Status:** in progress (phase 0 built on `feat/faster-palette-ui`, not yet tried in Civil 3D). **Goal:** the conversation stays quick to stream, scroll and click in a long session (hundreds of
+**Status:** in progress. Phase 0 done and tried in Civil 3D (2026-12-29: streaming with code, expand and collapse, focus after a click, theme change, resizing, copying all looked right); phase 1 (WebView2 hosting spike) next. **Goal:** the conversation stays quick to stream, scroll and click in a long session (hundreds of
 tasks, or a resumed conversation), without rewriting the whole palette.
 
 ## What the palette has today
