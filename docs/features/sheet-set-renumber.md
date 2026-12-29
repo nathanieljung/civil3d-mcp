@@ -314,3 +314,8 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
    remove-then-insert synced as one change, not two. The sheet kept its ID, nothing was duplicated, the user saw the
    new order in their SSM, and the set ended exactly where it started (286 sheets, its own duplicates and out-of-order
    pair unchanged). Not checked: another user's view of the move.
+16. **Renumber on a file set (2026-12-29, Civil 3D 2027, the scratch set from 14).** `{code}-{n:00}` with
+   `RestartPerSubset` gave A-01, A-02, B-01 to B-04 (6 changed, saved). Then `{number+1}` with `FromSheet = "B-02"`
+   moved B-02 to B-04 up to B-03 to B-05 and left the sheets before alone (3 changed). The earlier preview's token was
+   refused with this rule (nothing changed); the right token applied. Read back from the file each time: no
+   duplicates or out-of-order pairs.
