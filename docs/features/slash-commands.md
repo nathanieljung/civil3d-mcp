@@ -1,6 +1,6 @@
 # Slash commands
 
-**Status:** in progress. Phase 0 (spike) done; phases 1 to 3 built, not yet tried in a running Civil 3D. **Goal:** typing `/` in the palette's message box opens a filtered command list, like
+**Status:** in progress. Phase 0 (spike) done; phases 1 to 3 built and tried in a running Civil 3D (2026-12-29, all passed); phase 4 next. **Goal:** typing `/` in the palette's message box opens a filtered command list, like
 Claude Code in the CLI and desktop app, so common actions are one keystroke away and don't each need a toolbar button.
 
 ## What the palette has today
@@ -77,8 +77,10 @@ Commands run after the key press is handled (`BeginInvoke`), because many open d
 `SlashArgs` (unit tested) reads sizes such as `200k`, picks the one item a typed name refers to (exact, then prefix, then
 contains, and nothing when it is ambiguous) and turns a title into a command name.
 
-Still to try in a running Civil 3D: the popup's look and keyboard handling inside the palette, `/compact` end to end, and
-the commands that open menus or dialogs (`/history`, `/export`, `/commands save`, `/undo`).
+Tried in a running Civil 3D (2026-12-29), all passed: the popup's look and keys (filtering, Up/Down/Tab/Esc, Enter runs the
+highlighted command, an unknown `/text` goes out as a message, themes, a narrow palette), the palette commands,
+`/context`, `/cost` and `/compact` with no model turn, the commands that open menus or dialogs (`/history`, `/resume`,
+`/export`, `/copy`, `/commands save`, `/undo`, `/attach`, `/lessons`), and a skill, a saved prompt and a saved command.
 
 ## Design
 
