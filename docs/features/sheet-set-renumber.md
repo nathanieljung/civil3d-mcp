@@ -299,3 +299,11 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
      names the step.
    - Not changed: the helpers reach only the drawing's project folders and the palette's own folder, so with every
      project folder under `ACCDocs`, file-set tests have to use the palette's folder.
+14. **Moves through `ApplyChanges` on a file set (2026-12-29, Civil 3D 2027).** A scratch drawing with six layouts
+   was made in a side database and saved to the palette's folder. A new set had subsets A and B with three sheets
+   each, all added in one apply. Within a subset (`Move("3", before: "1")`, no renumber): the preview warned that
+   numbers would be out of order, the apply matched the preview, the sheet ID was unchanged, no sheet appeared twice
+   and `Read().OutOfOrder` flagged the new order. Between subsets with a renumber in the same apply
+   (`Move("2", subset: "B")`, `Renumber = { Number = "{n}" }`): 7 changes, matched the preview, 1 to 6 with no
+   duplicates or out-of-order pairs, IDs kept. The set wasn't open in the SSM, so the check read the saved file. Not
+   yet checked: the moved sheet's custom properties, and a move on a shared cloud set.
