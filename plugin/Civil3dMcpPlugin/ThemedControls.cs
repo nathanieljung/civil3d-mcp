@@ -327,10 +327,17 @@ internal sealed class ToggleCheckBox : CheckBox
 /// inline `code` spans (see <see cref="ConversationLog.InlineCodeSpans"/>) are painted over after
 /// each paint: a rounded, padded box in the code color with a thin border in a color close to
 /// the text's, and the code text drawn back on top. A span that wraps gets a box per line.
+///
+/// Where each span and block goes is measured once and kept in document coordinates (client
+/// position plus scroll), because measuring costs several RichEdit round trips per span and a
+/// paint happens on every scroll while text streams in. Text appended at the end never moves what
+/// is above it, so the shapes stay valid until <see cref="InvalidateOverlay"/> (text re-drawn in
+/// place), a width or font change, or the text getting shorter.
 /// </summary>
 internal sealed class ConversationBox : RichTextBox
 {
   private const int WM_PAINT = 0x000F;
+  private const int EM_GETSCROLLPOS = 0x0400 + 221;
 
   /// <summary>The inline code spans to draw (absolute character positions).</summary>
   [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -340,135 +347,269 @@ internal sealed class ConversationBox : RichTextBox
   [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
   public Func<IEnumerable<(int Start, int Length)>>? CodeBlocks { get; set; }
 
+  // ---- Measured shapes, in document coordinates ------------------------------------
+
+  /// <summary>A code block's frame: the rounded outline and the code area it leaves unpainted.</summary>
+  private sealed record BlockShape(RectangleF Outer, Rectangle Inner);
+
+  /// <summary>One line of an inline span: the page-colored clear, the rounded box, and the code drawn back.</summary>
+  private sealed record SpanShape(Rectangle Clear, RectangleF? Box, string Code, Rectangle CodeRect, bool Bold);
+
+  private readonly Dictionary<(int, int), BlockShape?> _blocks = new();
+  private readonly Dictionary<(int, int, bool), SpanShape[]> _spans = new();
+  private string? _text;          // the text the shapes were measured from (a prefix of the current text)
+  private int _measuredWidth = -1;
+  private int _measuredLength;
+
+  /// <summary>Forget the measured shapes: text before the end was replaced, or its look changed.</summary>
+  public void InvalidateOverlay()
+  {
+    _blocks.Clear();
+    _spans.Clear();
+    _text = null;
+  }
+
+  protected override void OnFontChanged(EventArgs e) { InvalidateOverlay(); base.OnFontChanged(e); }
+
+  private Font? _codeFont, _boldCodeFont;
+  private (string Family, float Size) _codeFontKey;
+
+  private Font CodeFont(bool bold)
+  {
+    var t = Theme.Current;
+    var key = (Fonts.Resolve(t.CodeFontFamily, "Consolas"), t.CodeFontSize * Font.Size / t.FontSize);
+    if (_codeFont == null || _codeFontKey != key)
+    {
+      _codeFont?.Dispose();
+      _boldCodeFont?.Dispose();
+      _codeFont = new Font(key.Item1, key.Item2);
+      _boldCodeFont = new Font(_codeFont, FontStyle.Bold);
+      _codeFontKey = key;
+    }
+    return bold ? _boldCodeFont! : _codeFont;
+  }
+
+  protected override void Dispose(bool disposing)
+  {
+    if (disposing) { _codeFont?.Dispose(); _boldCodeFont?.Dispose(); }
+    base.Dispose(disposing);
+  }
+
+  [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref Point lParam);
+
+  private Point ScrollPos()
+  {
+    var p = Point.Empty;
+    SendMessage(Handle, EM_GETSCROLLPOS, IntPtr.Zero, ref p);
+    return p;
+  }
+
+  /// <summary>The text up to at least <paramref name="end"/>. Text before the end only changes with an invalidation.</summary>
+  private string TextTo(int end)
+  {
+    if (_text == null || _text.Length < end) _text = Text;
+    return _text;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct RECT { public int Left, Top, Right, Bottom; }
+
+  [DllImport("user32.dll")] private static extern bool GetUpdateRect(IntPtr hWnd, out RECT rect, bool erase);
+  [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr dest, int x, int y, int width, int height, IntPtr src, int srcX, int srcY, int rop);
+  private const int SRCCOPY = 0x00CC0020;
+
   protected override void WndProc(ref Message m)
   {
-    base.WndProc(ref m);
-    if (m.Msg == WM_PAINT && IsHandleCreated && TextLength > 0)
+    if (m.Msg != WM_PAINT || !IsHandleCreated)
     {
-      // Cosmetic overlays must never break the conversation
-      try { if (CodeBlocks != null) PaintCodeBlocks(); } catch { }
-      try { if (CodeSpans != null) PaintCodeSpans(); } catch { }
+      base.WndProc(ref m);
+      return;
     }
+    // Only the part being painted needs the overlay again: while text streams in, a scroll
+    // repaints just the strip that came into view, and drawing every visible shape each time
+    // was most of the cost
+    var dirty = GetUpdateRect(Handle, out var r, false) ? Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom) : Rectangle.Empty;
+    base.WndProc(ref m);
+    if (dirty.IsEmpty || TextLength == 0) return;
+    // Cosmetic overlays must never break the conversation
+    try { PaintOverlay(dirty); } catch { }
+  }
+
+  private void PaintOverlay(Rectangle dirty)
+  {
+    if (CodeBlocks == null && CodeSpans == null) return;
+    int length = TextLength;
+    if (ClientSize.Width != _measuredWidth || length < _measuredLength)
+    {
+      InvalidateOverlay();
+      _measuredWidth = ClientSize.Width;
+    }
+    _measuredLength = length;
+    // Shapes reach a few pixels past their text (frames, padding): look a little beyond the dirty area
+    var area = Rectangle.Intersect(Rectangle.Inflate(dirty, 0, 12), ClientRectangle);
+    int first = GetCharIndexFromPosition(new Point(0, area.Top));
+    int last = GetCharIndexFromPosition(new Point(ClientSize.Width - 1, area.Bottom - 1));
+    var blocks = CodeBlocks?.Invoke().Where(b => b.Start <= last && b.Start + b.Length >= first).ToList();
+    var spans = CodeSpans?.Invoke().Where(s => s.Start <= last && s.Start + s.Length >= first).ToList();
+    if ((blocks == null || blocks.Count == 0) && (spans == null || spans.Count == 0)) return;
+
+    var scroll = ScrollPos();
+    var t = Theme.Current;
+    // Drawn off screen and copied once: many small GDI+ calls straight to the window cost about
+    // 2 ms each. The buffer starts as a copy of what RichEdit just painted.
+    using var window = CreateGraphics();
+    using var buffer = BufferedGraphicsManager.Current.Allocate(window, dirty);
+    var g = buffer.Graphics;
+    var to = g.GetHdc();
+    var from = window.GetHdc();
+    try { BitBlt(to, dirty.X, dirty.Y, dirty.Width, dirty.Height, from, dirty.X, dirty.Y, SRCCOPY); }
+    finally { window.ReleaseHdc(from); g.ReleaseHdc(to); }
+    g.SetClip(dirty);
+    g.SmoothingMode = SmoothingMode.AntiAlias;
+    using var fill = new SolidBrush(t.Code);
+    using var border = new Pen(PaletteButton.Blend(t.Text, t.Code, 0.45));
+    using var page = new SolidBrush(t.Background);
+    var view = new Rectangle(scroll.X + dirty.X, scroll.Y + dirty.Y, dirty.Width, dirty.Height);   // the dirty area, in document coordinates
+
+    if (blocks != null)
+    {
+      foreach (var (start, len) in blocks)
+      {
+        if (!_blocks.TryGetValue((start, len), out var shape))
+        {
+                shape = MeasureBlock(start, len, scroll, out bool keep);
+          if (keep) _blocks[(start, len)] = shape;
+        }
+        if (shape == null || !shape.Outer.IntersectsWith(view)) continue;
+        var outer = shape.Outer; outer.Offset(-scroll.X, -scroll.Y);
+        var inner = shape.Inner; inner.Offset(-scroll.X, -scroll.Y);
+        using var path = Rounded(outer, 5f);
+        using (var around = new Region(path))
+        {
+          around.Exclude(inner);
+          g.FillRegion(fill, around);
+        }
+        g.DrawPath(border, path);
+      }
+    }
+
+    if (spans != null)
+    {
+      foreach (var (start, len, bold) in spans)
+      {
+        if (!_spans.TryGetValue((start, len, bold), out var shapes))
+        {
+                shapes = MeasureSpan(start, len, bold, scroll, out bool keep);
+          if (keep) _spans[(start, len, bold)] = shapes;
+        }
+        foreach (var s in shapes)
+        {
+          if (!s.Clear.IntersectsWith(view)) continue;
+          var clear = s.Clear; clear.Offset(-scroll.X, -scroll.Y);
+          g.FillRectangle(page, clear);
+          if (s.Box is not { } box) continue;
+          box.Offset(-scroll.X, -scroll.Y);
+          using (var path = Rounded(box, 3.5f))
+          {
+            g.FillPath(fill, path);
+            g.DrawPath(border, path);
+          }
+          if (s.Code.Length > 0)
+          {
+            var r = s.CodeRect; r.Offset(-scroll.X, -scroll.Y);
+            TextRenderer.DrawText(g, s.Code, CodeFont(s.Bold), r, t.Text,
+              TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine |
+              TextFormatFlags.PreserveGraphicsClipping);
+          }
+        }
+      }
+    }
+    buffer.Render(window);
   }
 
   /// <summary>
-  /// Frame each code block: its lines are padded to one width, so the RichTextBox's shading is a
+  /// Frame a code block: its lines are padded to one width, so the RichTextBox's shading is a
   /// rectangle. Only the area around it is painted (padding in the code color, rounded corners, a
-  /// thin border), so the highlighted code itself is never drawn over.
+  /// thin border), so the highlighted code itself is never drawn over. <paramref name="keep"/> is
+  /// false while the block reaches the last line, whose height isn't known until more text follows.
   /// </summary>
-  private void PaintCodeBlocks()
+  private BlockShape? MeasureBlock(int start, int length, Point scroll, out bool keep)
   {
-    int first = GetCharIndexFromPosition(Point.Empty);
-    int last = GetCharIndexFromPosition(new Point(ClientSize.Width - 1, ClientSize.Height - 1));
-    var blocks = CodeBlocks!().Where(b => b.Start <= last && b.Start + b.Length >= first).ToList();
-    if (blocks.Count == 0) return;
-
-    var t = Theme.Current;
-    using var g = CreateGraphics();
-    g.SmoothingMode = SmoothingMode.AntiAlias;
-    using var fill = new SolidBrush(t.Code);
-    using var border = new Pen(PaletteButton.Blend(t.Text, t.Code, 0.45));
-    var text = Text;
-
-    foreach (var (start, length) in blocks)
-    {
-      int end = Math.Min(start + length, text.Length);
-      if (end <= start) continue;
-      int firstLine = GetLineFromCharIndex(start), lastLine = GetLineFromCharIndex(end - 1);
-      var topLeft = GetPositionFromCharIndex(start);
-      // The first line's end: where its newline (or the next line) starts
-      int lineEnd = text.IndexOf('\n', start);
-      if (lineEnd < 0 || lineEnd > end) lineEnd = end;
-      int right = GetPositionFromCharIndex(Math.Min(lineEnd, text.Length - 1)).X;
-      if (lineEnd >= text.Length - 1) right += 7;
-      int lastTop = GetPositionFromCharIndex(GetFirstCharIndexFromLine(lastLine)).Y;
-      int afterLine = GetFirstCharIndexFromLine(lastLine + 1);
-      int lineHeight = afterLine > 0
-        ? GetPositionFromCharIndex(afterLine).Y - lastTop
-        : (lastLine > firstLine ? (lastTop - topLeft.Y) / (lastLine - firstLine) : Font.Height + 2);
-      var inner = new Rectangle(topLeft.X, topLeft.Y, Math.Max(8, right - topLeft.X), lastTop + lineHeight - topLeft.Y);
-      if (inner.Bottom < 0 || inner.Top > ClientSize.Height) continue;
-
-      var outer = new RectangleF(inner.Left - 1.5f, inner.Top - 4.5f, inner.Width + 3f, inner.Height + 9f);
-      using var path = Rounded(outer, 5f);
-      using (var around = new Region(path))
-      {
-        around.Exclude(inner);
-        g.FillRegion(fill, around);
-      }
-      g.DrawPath(border, path);
-    }
+    keep = true;
+    var text = TextTo(start + length);
+    int end = Math.Min(start + length, text.Length);
+    if (end <= start) return null;
+    int firstLine = GetLineFromCharIndex(start), lastLine = GetLineFromCharIndex(end - 1);
+    var topLeft = GetPositionFromCharIndex(start);
+    // The first line's end: where its newline (or the next line) starts
+    int lineEnd = text.IndexOf('\n', start);
+    if (lineEnd < 0 || lineEnd > end) lineEnd = end;
+    int right = GetPositionFromCharIndex(Math.Min(lineEnd, text.Length - 1)).X;
+    if (lineEnd >= text.Length - 1) { right += 7; keep = false; }
+    int lastTop = GetPositionFromCharIndex(GetFirstCharIndexFromLine(lastLine)).Y;
+    int afterLine = GetFirstCharIndexFromLine(lastLine + 1);
+    if (afterLine <= 0) keep = false;
+    int lineHeight = afterLine > 0
+      ? GetPositionFromCharIndex(afterLine).Y - lastTop
+      : (lastLine > firstLine ? (lastTop - topLeft.Y) / (lastLine - firstLine) : Font.Height + 2);
+    var inner = new Rectangle(topLeft.X + scroll.X, topLeft.Y + scroll.Y, Math.Max(8, right - topLeft.X), lastTop + lineHeight - topLeft.Y);
+    var outer = new RectangleF(inner.Left - 1.5f, inner.Top - 4.5f, inner.Width + 3f, inner.Height + 9f);
+    return new BlockShape(outer, inner);
   }
 
-  private void PaintCodeSpans()
+  /// <summary>An inline span, one shape per line it is on. Not kept while it reaches the last line.</summary>
+  private SpanShape[] MeasureSpan(int start, int length, bool bold, Point scroll, out bool keep)
   {
-    int first = GetCharIndexFromPosition(Point.Empty);
-    int last = GetCharIndexFromPosition(new Point(ClientSize.Width - 1, ClientSize.Height - 1));
-    var spans = CodeSpans!().Where(s => s.Start <= last && s.Start + s.Length >= first).ToList();
-    if (spans.Count == 0) return;
-
-    var t = Theme.Current;
-    using var g = CreateGraphics();
-    g.SmoothingMode = SmoothingMode.AntiAlias;
-    using var codeFont = new Font(Fonts.Resolve(t.CodeFontFamily, "Consolas"), t.CodeFontSize * Font.Size / t.FontSize);
-    using var boldFont = new Font(codeFont, FontStyle.Bold);
-    using var page = new SolidBrush(t.Background);
-    using var fill = new SolidBrush(t.Code);
-    using var border = new Pen(PaletteButton.Blend(t.Text, t.Code, 0.45));
-    var text = Text;
-
-    foreach (var (start, length, bold) in spans)
+    keep = true;
+    var text = TextTo(start + length);
+    int end = Math.Min(start + length, text.Length);
+    var shapes = new List<SpanShape>();
+    int segStart = start;
+    while (segStart < end)
     {
-      int end = Math.Min(start + length, text.Length);
-      // One box per line the span is on
-      int segStart = start;
-      while (segStart < end)
-      {
-        int line = GetLineFromCharIndex(segStart);
-        int nextLineStart = GetFirstCharIndexFromLine(line + 1);
-        int segEnd = nextLineStart > segStart && nextLineStart < end ? nextLineStart : end;
-        PaintSegment(g, text, segStart, segEnd, line, bold ? boldFont : codeFont, fill, border, page, t);
-        segStart = segEnd;
-      }
+      int line = GetLineFromCharIndex(segStart);
+      int nextLineStart = GetFirstCharIndexFromLine(line + 1);
+      int segEnd = nextLineStart > segStart && nextLineStart < end ? nextLineStart : end;
+      if (nextLineStart <= 0 || segEnd >= text.Length) keep = false;
+      if (MeasureSegment(text, segStart, segEnd, line, bold, scroll) is { } shape) shapes.Add(shape);
+      segStart = segEnd;
     }
+    return shapes.ToArray();
   }
 
-  private void PaintSegment(Graphics g, string text, int start, int end, int line, Font codeFont, Brush fill, Pen border, Brush page, PaletteTheme t)
+  private SpanShape? MeasureSegment(string text, int start, int end, int line, bool bold, Point scroll)
   {
+    var codeFont = CodeFont(bold);
     var p0 = GetPositionFromCharIndex(start);
     int xEnd = end < text.Length && GetLineFromCharIndex(end) == line
       ? GetPositionFromCharIndex(end).X
       : GetPositionFromCharIndex(end - 1).X + TextRenderer.MeasureText(text[end - 1].ToString(), codeFont, Size.Empty, TextFormatFlags.NoPadding).Width;
     int next = GetFirstCharIndexFromLine(line + 1);
     int lineHeight = next > 0 ? Math.Max(Font.Height, GetPositionFromCharIndex(next).Y - p0.Y) : Font.Height + 4;
-    if (p0.Y + lineHeight < 0 || p0.Y > ClientSize.Height) return;
+    int x = p0.X + scroll.X, y = p0.Y + scroll.Y;
 
-    var box = new RectangleF(p0.X - 0.5f, p0.Y + 1.5f, Math.Max(4, xEnd - p0.X), lineHeight - 3f);
     if (text[start..end].Trim(' ').Length == 0)
     {
       // Only padding on this line (the span wrapped right after it): no box, and no square shading
       // (to the right edge: the shading of a space at a line's end can reach past the measured width)
-      g.FillRectangle(page, p0.X, p0.Y, Math.Max(1, ClientSize.Width - p0.X), lineHeight);
-      return;
+      return new SpanShape(new Rectangle(x, y, Math.Max(1, ClientSize.Width - p0.X), lineHeight), null, "", Rectangle.Empty, bold);
     }
     // Clear the RichTextBox's square shading first (it's taller than the box and showed past the
-    // rounded corners); the code text is drawn again below
-    g.FillRectangle(page, p0.X - 1, p0.Y, Math.Max(1, xEnd - p0.X) + 2, lineHeight);
-    using (var path = Rounded(box, 3.5f))
-    {
-      g.FillPath(fill, path);
-      g.DrawPath(border, path);
-    }
+    // rounded corners); the code text is drawn again on top
+    var clear = new Rectangle(x - 1, y, Math.Max(1, xEnd - p0.X) + 2, lineHeight);
+    var box = new RectangleF(x - 0.5f, y + 1.5f, Math.Max(4, xEnd - p0.X), lineHeight - 3f);
 
     // The code back on top (without the padding spaces), where the RichTextBox drew it
     var code = text[start..end];
     int lead = code.Length - code.TrimStart(' ').Length;
     code = code.Trim(' ');
-    if (code.Length == 0) return;
-    var at = GetPositionFromCharIndex(start + lead);
-    var textBox = new Rectangle(at.X, p0.Y, Math.Max(1, xEnd - at.X + 4), lineHeight);
-    TextRenderer.DrawText(g, code, codeFont, textBox, t.Text,
-      TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+    var codeRect = Rectangle.Empty;
+    if (code.Length > 0)
+    {
+      var at = GetPositionFromCharIndex(start + lead);
+      codeRect = new Rectangle(at.X + scroll.X, y, Math.Max(1, xEnd - at.X + 4), lineHeight);
+    }
+    return new SpanShape(clear, box, code, codeRect, bold);
   }
 
   private static GraphicsPath Rounded(RectangleF r, float radius)

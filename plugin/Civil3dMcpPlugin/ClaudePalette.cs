@@ -114,6 +114,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
       HideSelection = false,
     };
 
+    ConversationLog.Log ??= PluginLog.Write;
     _conversation = new ConversationLog(_log);
     _log.CodeSpans = _conversation.InlineCodeSpans;
     _log.CodeBlocks = _conversation.CodeBlockSpans;
@@ -122,7 +123,11 @@ internal sealed partial class ClaudePaletteControl : UserControl
     _log.MouseUp += (_, e) =>
     {
       if (e.Button != MouseButtons.Left || _log.SelectionLength > 0) return;
-      _conversation.ClickAt(e.Location);
+      // After a click on a line or link, the cursor goes back to the message box: every edit of the
+      // conversation costs 10 to 35 times more while it has the focus (measured with PaletteBench),
+      // so streaming stayed slow until the user clicked back. Not when the click opened a window
+      // (the step viewer has the focus then), and not for clicks on plain text (Ctrl+A, selecting)
+      if (_conversation.ClickAt(e.Location) && _log.Focused) BeginInvoke(new Action(FocusInput));
     };
     _log.MouseMove += (_, e) =>
       _log.Cursor = _conversation.IsOverClickable(e.Location) ? Cursors.Hand : Cursors.IBeam;
