@@ -64,13 +64,20 @@ internal sealed class WebViewSpikeControl : UserControl
     _input.BackColor = t.Field;
     _input.ForeColor = t.Text;
 
-    var send = new Button { Text = "Send", AutoSize = true };
-    send.Click += (_, _) => SendInput();
-    var stream = new Button { Text = "Stream 3,000 deltas", AutoSize = true };
-    stream.Click += (_, _) => Stream(3000);
-    var copy = new Button { Text = "Copy diagnostics", AutoSize = true };
-    copy.Click += (_, _) => Clipboard.SetText(string.Join(Environment.NewLine, _notes));
-    _buttons.Controls.AddRange(new Control[] { send, stream, copy });
+    // The palette's own themed buttons: plain Buttons took the theme's light text on Windows' light gray
+    PaletteButton Button(string text, Action click, bool primary = false)
+    {
+      var b = new PaletteButton { Text = text, Primary = primary, AutoSize = true, Padding = new Padding(8, 3, 8, 3), Margin = new Padding(4, 4, 0, 4) };
+      b.Click += (_, _) => click();
+      return b;
+    }
+    _buttons.BackColor = t.Background;
+    _buttons.Controls.AddRange(new Control[]
+    {
+      Button("Send", SendInput, primary: true),
+      Button("Stream 3,000 deltas", () => Stream(3000)),
+      Button("Copy diagnostics", () => Clipboard.SetText(string.Join(Environment.NewLine, _notes))),
+    });
 
     _input.KeyDown += (_, e) =>
     {

@@ -1,6 +1,6 @@
 # Faster palette UI
 
-**Status:** in progress. Phase 0 done and tried in Civil 3D (2026-12-29: streaming with code, expand and collapse, focus after a click, theme change, resizing, copying all looked right); phase 1 (WebView2 hosting spike) next. **Goal:** the conversation stays quick to stream, scroll and click in a long session (hundreds of
+**Status:** in progress. Phase 0 done and merged. Phase 1 spike (`CLAUDEWEBTEST`, branch `spike/webview2`) run once in Civil 3D 2027 on 2026-12-29; see "Phase 1 results". Next: confirm the Dynamo order test, decide how to live with another add-in's WebView2, then decide on phase 2. **Goal:** the conversation stays quick to stream, scroll and click in a long session (hundreds of
 tasks, or a resumed conversation), without rewriting the whole palette.
 
 ## What the palette has today
@@ -151,6 +151,33 @@ Checklist (each a pass, a fail or a note):
 10. Dynamo: with the test palette open, start Dynamo and open a graph; then the other order (Dynamo first, then
     `CLAUDEWEBTEST`) in a fresh session.
 11. Close the palette and reopen it; close Civil 3D: no error, no hang.
+
+### Phase 1 results (2026-12-29, Civil 3D 2027, one session, from the plugin log)
+
+| Check | Result |
+|---|---|
+| Runtime | 159.0.4402.78 (Evergreen) |
+| Start-up | environment 14 ms, control ready 736 ms, page shown 902 ms (first open in the session) |
+| Stream | 3,000 messages posted from C# in 60 ms; the page drew them 18 ms after the last one |
+| Clicks | step clicks reached C#, and the cursor went back to the message box |
+| Display | DPI 96 (100 %); high-DPI and two-monitor scaling not tried |
+| Checklist | the user reported everything looked good except the buttons (light gray on white, fixed with `PaletteButton`) |
+
+**The WebView2 assemblies came from neither the plugin nor Dynamo:** `WebView2.Core` and `.WinForms`
+**1.0.3296.44** loaded from `C:\Program Files\Bentley\ProjectWisein`. ProjectWise's Civil 3D integration loads its
+own, newer copy before the plugin does, so on machines with it the version is ProjectWise's, for Dynamo too. The
+spike ran fine on it (newer WebView2 assemblies keep the older API). Consequences:
+
+- Pinning to Dynamo's version doesn't decide the version; the first add-in to load WebView2 does. The plugin must
+  work with whatever is loaded: use only API present in 1.0.2478.35 (or older for 2025), and check the loaded
+  version at start (`typeof(CoreWebView2).Assembly.GetName().Version`), falling back to the RichTextBox view when it
+  is older than that.
+- Not yet known: whether Dynamo works with ProjectWise's 1.0.3296.44 (likely, since it's newer) and what happens on a
+  machine without ProjectWise, where the plugin or Dynamo loads first (the planned order test, checklist item 10,
+  wasn't confirmed separately). Load order of other add-ins can't be relied on.
+
+Open for the next session: checklist item 10 (Dynamo in both orders, ideally on a machine without ProjectWise too),
+high-DPI and a second monitor if available, and the time to open the palette a second time in a session.
 
 ### Cheap wins inside WinForms (try before any rewrite)
 
