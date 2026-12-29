@@ -50,7 +50,7 @@ internal static partial class ClaudeSession
   }
 
   /// <summary>
-  /// Claude Code keeps each session at ~/.claude/projects/&lt;working dir&gt;/&lt;id&gt;.jsonl, with every
+  /// Claude Code keeps each session at %USERPROFILE%\.claude\projects\&lt;working dir&gt;/&lt;id&gt;.jsonl, with every
   /// character of the working dir that isn't a letter or digit replaced by '-'. If that
   /// folder isn't where we expect, look for the session file in any project folder.
   /// </summary>

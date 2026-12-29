@@ -1,4 +1,3 @@
-using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Runtime;
 using App = Autodesk.AutoCAD.ApplicationServices.Application;
 
@@ -8,15 +7,15 @@ namespace Civil3DMcpPlugin;
 
 /// <summary>
 /// Command-line entry points for asking Claude from inside Civil 3D.
-/// Each command returns immediately; the reply streams into the Claude palette.
+/// CLAUDE and CLAUDENEW open the palette for typing; they never read a prompt from the command line.
 /// </summary>
 public sealed class ClaudeCommands
 {
-  /// <summary>Ask Claude (continues the current conversation).</summary>
+  /// <summary>Open the palette to ask Claude (continues the current conversation).</summary>
   [CommandMethod("CLAUDE")]
   public void Ask() => Prompt(newConversation: false);
 
-  /// <summary>Ask Claude in a fresh conversation.</summary>
+  /// <summary>Open the palette in a fresh conversation.</summary>
   [CommandMethod("CLAUDENEW")]
   public void AskNew() => Prompt(newConversation: true);
 
@@ -38,33 +37,26 @@ public sealed class ClaudeCommands
   [CommandMethod("CLAUDEPALETTE")]
   public void ShowPalette() => ClaudePalette.Show();
 
+  /// <summary>
+  /// Open the palette with the cursor in its message box. The prompt is never read from the command
+  /// line: GetString takes one line, so text pasted there with several lines sent its first line to
+  /// Claude and AutoCAD ran every other line as commands (dialogs, system variables...). Nothing can
+  /// stop that once pasted, so the command line takes no prompt at all.
+  /// </summary>
   private static void Prompt(bool newConversation)
   {
     var editor = App.DocumentManager.MdiActiveDocument?.Editor;
-    if (editor == null) return;
+    ClaudePalette.Show();
 
-    if (ClaudeSession.IsRunning)
+    if (newConversation)
     {
-      editor.WriteMessage("\nClaude is still working. Wait for it to finish or run CLAUDESTOP.");
-      ClaudePalette.Show();
-      return;
+      if (ClaudeSession.IsRunning)
+        editor?.WriteMessage("\nClaude is still working. Wait for it to finish or run CLAUDESTOP, then run CLAUDENEW again.");
+      else
+        ClaudeSession.ResetConversation();
     }
 
-    var options = new PromptStringOptions(newConversation ? "\nAsk Claude (new conversation): " : "\nAsk Claude: ")
-    {
-      AllowSpaces = true,
-    };
-    var result = editor.GetString(options);
-    if (result.Status != PromptStatus.OK) return;
-
-    var prompt = result.StringResult?.Trim() ?? "";
-    if (prompt.Length == 0)
-    {
-      ClaudePalette.Show();
-      return;
-    }
-
-    ClaudeSession.Start(prompt, newConversation);
-    editor.WriteMessage("\nSent to Claude. The reply will appear in the Claude palette.");
+    ClaudePalette.Post(c => c.FocusInput());
+    editor?.WriteMessage("\nType your message in the Claude palette.");
   }
 }

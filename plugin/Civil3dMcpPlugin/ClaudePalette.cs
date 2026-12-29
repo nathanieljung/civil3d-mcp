@@ -179,6 +179,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
 
     _input = new PromptBox { Dock = DockStyle.Fill };
     _input.Submitted += () => Submit(newConversation: false);
+    _input.TextChanged += (_, _) => InputTextChanged?.Invoke();
 
     // One line of the input row: as tall as a standard bordered text box (the box itself is multiline)
     int rowHeight = Font.Height + 8;
@@ -258,7 +259,16 @@ internal sealed partial class ClaudePaletteControl : UserControl
     Theme.Changed += OnThemeChanged;
     Disposed += (_, _) => Theme.Changed -= OnThemeChanged;
 
-    AppendInfo("Ask Claude about the active drawing. Type below or use the CLAUDE command. Changes to the drawing need your approval.");
+    AppendInfo("Ask Claude about the active drawing. Type below. Changes to the drawing need your approval.");
+
+    // Civil 3D closed while a script ran last session (see ScriptCrashMarker): say which one, once
+    if (ScriptCrashMarker.Pending is { } crash)
+    {
+      ScriptCrashMarker.Pending = null;
+      AppendError(
+        $"Civil 3D closed while running \"{crash.Title}\" ({(crash.ReadOnly ? "query" : "change")}, {crash.Started:g}). " +
+        $"The script is saved for review in {crash.SavedTo}. If it's a repeatable crash, ask Claude to add a lesson about it.");
+    }
 
     // Optional features add their toolbar items and hooks
     PaletteFeatures.ForEach(f => f.Attach(this));
@@ -298,6 +308,8 @@ internal sealed partial class ClaudePaletteControl : UserControl
   }
 
   /// <summary>The input row grows with the prompt, up to <see cref="MaxPromptLines"/> lines, then scrolls; the buttons stay at the bottom.</summary>
+  private bool _scrollBarsPending;
+
   private void UpdateInputHeight()
   {
     if (_row == 0) return;
@@ -305,7 +317,21 @@ internal sealed partial class ClaudePaletteControl : UserControl
     int lines = Math.Clamp(needed, 1, MaxPromptLines);
     int height = _row + (lines - 1) * _input.Font.Height;
     var scroll = needed > MaxPromptLines ? ScrollBars.Vertical : ScrollBars.None;
-    if (_input.ScrollBars != scroll) _input.ScrollBars = scroll;
+    if (_input.ScrollBars != scroll && !_input.IsHandleCreated) _input.ScrollBars = scroll;
+    else if (_input.ScrollBars != scroll && !_scrollBarsPending)
+    {
+      // Setting ScrollBars recreates the box's window handle. This runs from the box's own text-changed
+      // message (inside its WndProc), so changing it here destroys the window mid-message: Win32Exception
+      // 1400 "Error creating window handle". Change it after the message is done.
+      _scrollBarsPending = true;
+      _input.BeginInvoke(() =>
+      {
+        _scrollBarsPending = false;
+        if (_input.IsDisposed) return;
+        var now = _input.LinesNeeded > MaxPromptLines ? ScrollBars.Vertical : ScrollBars.None;
+        if (_input.ScrollBars != now) _input.ScrollBars = now;
+      });
+    }
     if (_bottom.Height != height + _pad * 2) _bottom.Height = height + _pad * 2;
     _buttons.Padding = new Padding(0, height - _row, 0, 0);
   }
@@ -360,6 +386,34 @@ internal sealed partial class ClaudePaletteControl : UserControl
 
   public void FocusInput() => _input.Focus();
 
+  /// <summary>The text in the input box changed (typing, or set from code).</summary>
+  public event Action? InputTextChanged;
+
+  /// <summary>Gets first pick of Up, Down, Tab, Enter and Esc in the input box (see <see cref="PromptBox.KeyIntercept"/>).</summary>
+  [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+  public Func<System.Windows.Forms.Keys, bool>? InputKeyHandler
+  {
+    get => _input.KeyIntercept;
+    set => _input.KeyIntercept = value;
+  }
+
+  /// <summary>
+  /// Sees the text before it is sent. Return true when it was handled (such as a slash command); the
+  /// handler then decides whether the box is cleared.
+  /// </summary>
+  [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+  public Func<string, bool>? BeforeSubmit { get; set; }
+
+  /// <summary>Add a panel directly above the input row (below the accessories); it takes space only while visible.</summary>
+  public void AddInputPanel(Control panel)
+  {
+    Controls.Add(panel);
+    Controls.SetChildIndex(_bottom, Controls.Count - 1);   // the input row stays outermost
+  }
+
+  /// <summary>Send a Claude Code slash command as it is (it answers without a model turn).</summary>
+  public void SendCommand(string text) => ClaudeSession.Start(text, newConversation: false, displayText: text, passThrough: true);
+
   /// <summary>Send a prompt as if typed (ignored while Claude is busy, with a message).</summary>
   public void Send(string prompt, string? displayText = null) => ClaudeSession.Start(prompt, newConversation: false, displayText);
 
@@ -382,6 +436,14 @@ internal sealed partial class ClaudePaletteControl : UserControl
   {
     var text = _input.Text.Trim();
     if (text.Length == 0) return;
+    // Slash commands first: some (like /stop) run while Claude works, and they keep their text when they can't
+    if (!newConversation && BeforeSubmit?.Invoke(text) == true) return;
+    if (IsBusy || ClaudeSession.IsRunning)
+    {
+      // Don't send, and don't clear: the message stays in the box to send when the turn is over
+      AppendInfo("Claude is still working, so your message wasn't sent. It's still in the box: send it when Claude is done, or click Stop.");
+      return;
+    }
     _input.Clear();
     ClaudeSession.Start(text, newConversation);
   }
@@ -468,7 +530,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
     var known = SkillCatalog.Known;
     if (known.Count == 0)
     {
-      items.Add(Note("No skills found in ~/.claude/skills.\nBuilt-in skills appear after your first message."));
+      items.Add(Note("No skills found in %USERPROFILE%\\.claude\\skills.\nBuilt-in skills appear after your first message."));
     }
 
     AddSkillGroup(items, "Your skills", known.Where(s => s.Source == SkillInfo.User));
@@ -508,8 +570,8 @@ internal sealed partial class ClaudePaletteControl : UserControl
     {
       var tip = s.Description ?? s.Name;
       if (tip.Length > 300) tip = tip[..300].TrimEnd() + "…";
-      if (s.HasExtraFiles) tip += "\n\nLimited: this skill comes with scripts or other files, which Claude can't use from the palette.";
-      items.Add(new ToolStripMenuItem(s.DisplayName + (s.HasExtraFiles ? "  (limited)" : ""))
+      if (s.IsLimited) tip += "\n\n" + LimitedReason(s);
+      items.Add(new ToolStripMenuItem(s.DisplayName + (s.IsLimited ? "  (limited)" : ""))
       {
         Tag = s,
         Checked = SkillCatalog.IsEnabled(s.Name),
@@ -517,6 +579,10 @@ internal sealed partial class ClaudePaletteControl : UserControl
       });
     }
   }
+
+  private static string LimitedReason(SkillInfo s) => s.HasExtraFiles
+    ? "Limited: this skill comes with scripts or other files, which Claude can't use from the palette."
+    : "Limited: a built-in Claude Code skill. Most need file or shell tools, which the palette doesn't give Claude.";
 
   /// <summary>Tooltips don't wrap on their own; break long descriptions into lines.</summary>
   private static string WrapTip(string text, int width = 70)
@@ -541,6 +607,11 @@ internal sealed partial class ClaudePaletteControl : UserControl
     switch (e.ClickedItem?.Tag)
     {
       case SkillInfo s when e.ClickedItem is ToolStripMenuItem item:
+        // A limited skill can start and then stop partway: say so before turning it on
+        if (!item.Checked && s.IsLimited && MessageBox.Show(this,
+              $"{LimitedReason(s)}\n\nClaude may start {s.DisplayName}, then skip steps or stop partway. Turn it on anyway?",
+              "Limited skill", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+          break;
         item.Checked = !item.Checked;
         SkillCatalog.SetEnabled(s.Name, item.Checked);
         UpdateSkillButton();
@@ -599,7 +670,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
     items.Add(ConnectorCatalog.IsRefreshing
       ? new ToolStripMenuItem("Refreshing…") { Enabled = false }
       : new ToolStripMenuItem("Refresh list") { Tag = MenuAction.Refresh });
-    items.Add(Note("Changes apply to your next message.\nEach connector action asks for your approval."));
+    items.Add(Note("Connectors start off in each Civil 3D session. Each one that is on adds its tools\nto the start of every conversation. Changes apply to your next message.\nEach connector action asks for your approval."));
   }
 
   private void AddConnectorGroup(string title, IEnumerable<ConnectorInfo> connectors)
@@ -613,7 +684,8 @@ internal sealed partial class ClaudePaletteControl : UserControl
     foreach (var c in list)
     {
       bool on = ConnectorCatalog.IsEnabled(c.Name);
-      string suffix = c.IsConnected ? "" : c.NeedsAuth ? "  (sign-in needed)" : "  (unavailable)";
+      var cost = ConnectorInfo.CostText(ConnectorCatalog.ToolCount(c.Name));
+      string suffix = c.IsConnected ? (cost.Length > 0 ? "  " + cost : "") : c.NeedsAuth ? "  (sign-in needed)" : "  (unavailable)";
       _connectorMenu.Items.Add(new ToolStripMenuItem(c.DisplayName + suffix)
       {
         Tag = c,
@@ -622,7 +694,11 @@ internal sealed partial class ClaudePaletteControl : UserControl
         Enabled = on || c.IsConnected,
         ToolTipText = c.NeedsAuth
           ? "Connect it in Claude Desktop or claude.ai, then click Refresh list."
-          : c.IsConnected ? c.Target : "Claude Code could not connect to this server.",
+          : c.IsConnected
+            ? c.Target + (cost.Length > 0
+                ? "\n\nAdds " + cost + " to the start of every conversation while it is on."
+                : "\n\nIts size shows here after it has been on once.")
+            : "Claude Code could not connect to this server.",
       });
     }
   }
@@ -659,6 +735,13 @@ internal sealed partial class ClaudePaletteControl : UserControl
   public void AppendUser(string text) => _conversation.BeginTurn(text);
   public void AppendAssistant(string text) => _conversation.AppendAssistant(text);
   public void AppendInfo(string text) => _conversation.AppendInfo(text);
+
+  /// <summary>Empty the on-screen log (not while Claude is working).</summary>
+  public void ClearLog()
+  {
+    if (IsBusy) return;
+    _conversation.Clear();
+  }
   public void AppendError(string text) => _conversation.AppendError(text);
 
   /// <summary>A tool call, filed under its work line ("Read the drawing", "Used Microsoft 365"…).</summary>

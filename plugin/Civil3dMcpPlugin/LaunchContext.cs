@@ -46,6 +46,12 @@ internal sealed class LaunchContext
   /// <summary>Merged into the --settings JSON.</summary>
   public JsonObject Settings { get; } = new();
 
+  /// <summary>
+  /// This turn sends a Claude Code slash command (/context, /cost, /compact) as it is, with no model turn.
+  /// Only features with <see cref="IPaletteFeature.AppliesToSlashCommands"/> run for it.
+  /// </summary>
+  public bool PassThrough { get; init; }
+
   /// <summary>Set to stop the turn from starting; <see cref="CancelReason"/> is shown as an error.</summary>
   public bool Cancel { get; set; }
   public string? CancelReason { get; set; }

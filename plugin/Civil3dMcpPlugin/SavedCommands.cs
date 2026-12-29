@@ -218,9 +218,17 @@ internal static class SavedCommands
         using (var tr = doc.Database.TransactionManager.StartTransaction())
         {
           var context = new ScriptContext(doc, civilDoc, doc.Database, tr);
-          var task = RoslynExecutor.ExecuteAsync(step.Code, context);
-          task.Wait(); // same as CommandDispatcher: we're on the main thread, in a command
-          result = task.Result;
+          ScriptCrashMarker.Begin(ClaudePaths.WorkDir, $"{command.Name} step {i + 1}: {step.Title}", false, step.Code);
+          try
+          {
+            var task = RoslynExecutor.ExecuteAsync(step.Code, context);
+            task.Wait(); // same as CommandDispatcher: we're on the main thread, in a command
+            result = task.Result;
+          }
+          finally
+          {
+            ScriptCrashMarker.End(ClaudePaths.WorkDir);
+          }
           tr.Commit();
         }
         ed.WriteMessage("done");

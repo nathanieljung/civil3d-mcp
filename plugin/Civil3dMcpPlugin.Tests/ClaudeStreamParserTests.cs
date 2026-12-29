@@ -81,6 +81,26 @@ public class ClaudeStreamParserTests
   // ---- init ----
 
   [Fact]
+  public void Init_ReportsServersThatWereNotTurnedOn()
+  {
+    IReadOnlyList<string>? unexpected = null;
+    var m365 = new ConnectorInfo("claude.ai Microsoft 365", "https://microsoft365.mcp.claude.com/mcp", "connected");
+    var parser = new ClaudeStreamParser(_out, new[] { m365 }) { UnexpectedServers = n => unexpected = n };
+    parser.HandleLine(Init("""{"name":"civil3d","status":"connected"},{"name":"claude.ai Microsoft 365","status":"connected"},{"name":"onenote","status":"pending"},{"name":"bluebeam","status":"failed"}"""));
+    // A server that failed to start has no tools, so only onenote counts
+    Assert.Equal(new[] { "onenote" }, unexpected);
+  }
+
+  [Fact]
+  public void Init_ExpectedServersOnly_ReportsNothing()
+  {
+    bool called = false;
+    var parser = new ClaudeStreamParser(_out) { UnexpectedServers = _ => called = true };
+    parser.HandleLine(Init("""{"name":"civil3d","status":"connected"}"""));
+    Assert.False(called);
+  }
+
+  [Fact]
   public void Init_RecordsTheSessionId()
   {
     var parser = Parser();
@@ -506,5 +526,35 @@ public class ClaudeStreamParserTests
   {
     Assert.Equal("short", ClaudeStreamParser.Tail("short", 10));
     Assert.Equal("…6789", ClaudeStreamParser.Tail("0123456789", 4));
+  }
+
+  // ---- Claude Code's own slash commands (answered with no model turn) --------------
+
+  [Fact]
+  public void SlashCommand_Cost_ShowsTheSyntheticAssistantMessage()
+  {
+    var parser = Parser();
+    Feed(parser,
+      """{"type":"assistant","message":{"id":"m1","model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"Current session: 13% used"}]}}""",
+      """{"type":"result","subtype":"success","is_error":false,"num_turns":0,"duration_ms":12,"result":"Current session: 13% used","session_id":"s1"}""");
+    Assert.Contains("Assistant:Current session: 13% used", _out.Calls);
+  }
+
+  [Fact]
+  public void SlashCommand_Compact_ShowsTheLocalCommandOutputAsInfo()
+  {
+    var parser = Parser();
+    Feed(parser,
+      """{"type":"user","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"},"session_id":"s1"}""",
+      """{"type":"result","subtype":"success","is_error":false,"num_turns":0,"duration_ms":900,"result":"","session_id":"s1"}""");
+    Assert.Contains("Info:Compacted", _out.Calls);
+  }
+
+  [Fact]
+  public void PlainUserText_IsNotShown()
+  {
+    var parser = Parser();
+    Feed(parser, """{"type":"user","message":{"role":"user","content":"This session is being continued from a previous conversation."},"session_id":"s1"}""");
+    Assert.DoesNotContain(_out.Calls, c => c.StartsWith("Info:", StringComparison.Ordinal));
   }
 }

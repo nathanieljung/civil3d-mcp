@@ -17,7 +17,8 @@ export function registerQueryTool(server: McpServer) {
   server.tool(
     "civil3d_query",
     "Execute C# code in Civil 3D in READ-ONLY mode (no changes saved). " +
-      "Available globals: Document, CivilDoc, Database, Transaction, Editor. " +
+      "Available globals: Document, CivilDoc, Database, Transaction, Editor, and SheetSets (Sheet Set Manager: " +
+      "civil3d_skills category \"sheetsets\"). " +
       "All Civil 3D namespaces are auto-imported. Return a value to get results as JSON. " +
       "Use this for querying data: listing objects, getting properties, analyzing surfaces, etc." +
       " Long-running scripts are fine: there is no fixed time limit while Civil 3D is working (the server waits as long as Civil 3D reports progress, up to 30 minutes), and a script that has to wait for the user to finish a command is never run late.",

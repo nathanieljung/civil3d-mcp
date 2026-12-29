@@ -22,6 +22,10 @@ public static class ScriptSandbox
     (@"Registry\.", "Registry access is not allowed"),
     (@"Process\.Start", "Process execution is not allowed"),
     (@"AppDomain\.CreateDomain", "Creating AppDomains is not allowed"),
+    (@"\bProcessStartInfo\b|\bnew\s+(System\.Diagnostics\.)?Process\s*\(", "Process execution is not allowed"),
+    (@"\bWebClient\b|\bWebRequest\b|\bHttpClient\b|\bTcpClient\b|\bSystem\.Net\b", "Network access is not allowed"),
+    (@"^\s*#\s*(r|load)\b", "#r and #load are not allowed: scripts can use only the assemblies Civil 3D already loaded"),
+    (@"(^|[\\/""])\.claude([\\/""]|$)", "Scripts can't touch the .claude folder (Claude Code settings and memory). Record lessons with civil3d_lessons instead"),
   };
 
   /// <summary>
@@ -42,6 +46,7 @@ public static class ScriptSandbox
     (@"\bFile\s*\.\s*(Write|Append|Create|Copy|Move|Replace|Open)|\bDirectory\s*\.\s*(Create|Move)|StreamWriter|FileStream", "Writing files"),
     (@"System\s*\.\s*Reflection|\bGetMethod\s*\(|\bInvokeMember\b|\bdynamic\b", "Reflection/dynamic dispatch. Filter objects before projecting them to anonymous types instead of reading them back with dynamic; to learn a method's parameter types, call it with wrong argument types and read the CS1503/CS7036 error"),
     (@"\bApplication\s*\.\s*Quit", "Quitting the application"),
+    (@"\bGetSectionSources\s*\(", "SampleLineGroup.GetSectionSources() opens the group for write and crashed Civil 3D (eNotOpenForWrite) from a query. Use civil3d_execute and open the group ForWrite"),
   };
 
   /// <summary>
@@ -79,7 +84,7 @@ public static class ScriptSandbox
 
     foreach (var (pattern, reason) in BlockedPatterns)
     {
-      if (Regex.IsMatch(code, pattern, RegexOptions.IgnoreCase))
+      if (Regex.IsMatch(code, pattern, RegexOptions.IgnoreCase | RegexOptions.Multiline))
       {
         throw new JsonRpcDispatchException(
           "CIVIL3D.SANDBOX_VIOLATION",

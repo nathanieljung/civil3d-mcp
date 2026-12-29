@@ -73,12 +73,48 @@ public class ClaudeLaunchTests
   }
 
   [Fact]
-  public void WithoutConnectorsOrSkills_UsesStrictMcpConfig_AndNoSettings()
+  public void WithoutConnectorsOrSkills_UsesStrictMcpConfig_AndOnlyBaseSettings()
   {
     var args = Args();
     Assert.Contains("--strict-mcp-config", args);
-    Assert.DoesNotContain("--settings", args);
     Assert.DoesNotContain("--disallowedTools", args);
+    var settings = Settings(args).AsObject();
+    Assert.Null(settings["allowedMcpServers"]);
+    Assert.Null(settings["skillOverrides"]);
+  }
+
+  [Fact]
+  public void UserHooks_AreOff()
+  {
+    Assert.True(Settings(Args())["disableAllHooks"]!.GetValue<bool>());
+  }
+
+  private static List<string> AskRules(List<string> args) =>
+    Settings(args)["permissions"]!["ask"]!.AsArray().Select(n => n!.ToString()).ToList();
+
+  [Fact]
+  public void AskRules_OverrideTheUsersAllowRules()
+  {
+    // Changes always go through the palette's approval tool, even if the user's settings allow them
+    var ask = AskRules(Args(new[] { M365 }));
+    Assert.Contains("mcp__civil3d__civil3d_execute", ask);
+    Assert.Contains("mcp__claude_ai_Microsoft_365", ask);
+    // Reads run on their own unless "Require approval" covers reads
+    Assert.DoesNotContain("mcp__civil3d__civil3d_query", ask);
+
+    var strict = Launch();
+    strict.ApproveReads = true;
+    Assert.Contains("mcp__civil3d__civil3d_query", AskRules(Args(launch: strict)));
+  }
+
+  [Fact]
+  public void SystemPrompt_MentionsLessonsAndUserOnlyButtons()
+  {
+    var prompt = ClaudeLaunch.SystemPrompt("site.dwg", Array.Empty<ConnectorInfo>(), Array.Empty<SkillInfo>());
+    Assert.Contains("civil3d_lessons", prompt);
+    Assert.Contains(".claude", prompt);
+    Assert.Contains("Undo turn", prompt);
+    Assert.Contains("Save as command", prompt);
   }
 
   [Fact]

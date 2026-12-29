@@ -69,6 +69,24 @@ internal sealed class ViewImageFeature : IPaletteFeature
     log.MouseWheel += (_, _) => _logTip.Hide();
   }
 
+  public IEnumerable<SlashCommand> SlashCommands => new[]
+  {
+    new SlashCommand("attach", "Attach a picture of the current view", args =>
+    {
+      if (args.Equals("clear", StringComparison.OrdinalIgnoreCase)) Clear(); else Capture();
+      _palette?.FocusInput();
+    })
+    {
+      ArgumentHint = "[clear]",
+      Preview = args => args.Equals("clear", StringComparison.OrdinalIgnoreCase)
+        ? (_pending != null ? "Remove the attached view." : "No view is attached.")
+        : _pending != null
+          ? "A view is attached. Run again to retake it, or add \"clear\" to remove it."
+          : "Take a picture of the current drawing view to send with your next message.",
+      NeedsIdle = false,
+    },
+  };
+
   /// <summary>Over "[view attached]" of a sent message: show the picture that was sent.</summary>
   private void HoverLog(ClaudePaletteControl palette, Point location)
   {

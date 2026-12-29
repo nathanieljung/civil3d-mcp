@@ -49,6 +49,56 @@ internal sealed class SavedCommandsFeature : IPaletteFeature
     StepViewer.Created += AttachToViewer;
   }
 
+  public IEnumerable<SlashCommand> SlashCommands => new[]
+  {
+    new SlashCommand("commands", "Manage your saved commands", CommandsCommand)
+    {
+      ArgumentHint = "[save|folder|delete name]",
+      Preview = args => args.ToLowerInvariant().Split(' ')[0] switch
+      {
+        "save" => SavableSteps(LastSavableTurn()).Count > 0 ? "Save the last task that changed the drawing as a command you can run again." : "No task has changed the drawing yet, so there is nothing to save.",
+        "folder" => "Open the folder that holds the saved commands.",
+        "delete" => "Delete a saved command (asks first): /commands delete <name>.",
+        _ => "List your saved commands. Add save, folder or delete <name>.",
+      },
+    },
+  };
+
+  private Turn? LastSavableTurn() => _palette?.Conversation.Turns.LastOrDefault(t => SavableSteps(t).Count > 0);
+
+  private void CommandsCommand(string args)
+  {
+    if (_palette == null) return;
+    var word = args.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+    switch (word.Length == 0 ? "" : word[0].ToLowerInvariant())
+    {
+      case "save":
+        if (LastSavableTurn() is { } turn) ShowSaveDialog(turn);
+        else _palette.AppendInfo("No task has changed the drawing yet, so there is nothing to save.");
+        return;
+      case "folder":
+        OpenFolder();
+        return;
+      case "delete":
+      {
+        var all = SavedCommands.LoadAll();
+        var found = word.Length < 2 ? null : SlashArgs.PickByText(all, word[1], c => c.Name);
+        if (found == null) { _palette.AppendError(word.Length < 2 ? "Say which one: /commands delete <name>." : $"No single saved command matches \"{word[1]}\"."); return; }
+        if (MessageBox.Show($"Delete the saved command {found.Name}?", "Saved commands",
+              MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        SavedCommands.Delete(found.Name);
+        _palette.AppendInfo($"Deleted saved command {found.Name}.");
+        return;
+      }
+    }
+
+    var commands = SavedCommands.LoadAll();
+    if (commands.Count == 0) { _palette.AppendInfo("No saved commands yet. /commands save keeps the last task that changed the drawing."); return; }
+    var text = new StringBuilder("Saved commands (type / to run one):");
+    foreach (var c in commands) text.Append("\n  /").Append(c.Name).Append("  ").Append(c.Steps.Count).Append(c.Steps.Count == 1 ? " step" : " steps");
+    _palette.AppendInfo(text.ToString());
+  }
+
   /// <summary>Change steps that ran successfully: the ones worth replaying.</summary>
   private static List<ToolStep> SavableSteps(Turn? turn) =>
     turn?.ToolSteps

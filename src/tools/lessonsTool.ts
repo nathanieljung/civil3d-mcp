@@ -3,6 +3,7 @@ import { z } from "zod";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
+import { createHash } from "crypto";
 
 /**
  * Lessons learned in earlier palette sessions (civil3d-tool-lessons.md): API pitfalls, guard blocks
@@ -20,11 +21,29 @@ export function lessonsPath(): string {
 export interface Lesson {
   topic: string;
   text: string;
+  /** First and last line of the lesson in the (LF-normalized) file, 0-based. */
+  start: number;
+  end: number;
+  /** Stable id (see lessonId): the same wherever the lesson sits in the file. */
+  id: string;
+}
+
+/**
+ * Stable id for a lesson: a hash of its text ignoring case, spacing, backticks and a trailing period
+ * (the same normalization as the plugin's LessonsBook.Key, so the approval dialog finds the same lesson).
+ * It changes only when the lesson's wording changes.
+ */
+export function lessonId(text: string): string {
+  const key = text.replace(/`/g, "").toLowerCase().replace(/\s+/g, " ").trim().replace(/\.+$/, "");
+  return createHash("sha1").update(key, "utf8").digest("hex").slice(0, 8);
 }
 
 /** Top-level bullets (and paragraphs) with the headings above them; "General rules" bullets are left out. */
 export function parseLessons(markdown: string): Lesson[] {
   const lessons: Lesson[] = [];
+  let startLine = 0;
+  let endLine = 0;
+  let lineNo = -1;
   let h2 = "";
   let h3 = "";
   let inRules = false;
@@ -37,7 +56,7 @@ export function parseLessons(markdown: string): Lesson[] {
   const flush = () => {
     if (open && !currentIsRule) {
       const text = current.join("").trim();
-      if (text) lessons.push({ topic, text });
+      if (text) lessons.push({ topic, text, start: startLine, end: endLine, id: lessonId(text) });
     }
     open = false;
     current = [];
@@ -46,6 +65,7 @@ export function parseLessons(markdown: string): Lesson[] {
     flush();
     current = [text.trim()];
     open = true;
+    startLine = endLine = lineNo;
     currentIsRule = inRules;
     paragraph = isParagraph;
     // "## Session 2026-12-09 (project…)" headings are a log, not a topic
@@ -54,6 +74,7 @@ export function parseLessons(markdown: string): Lesson[] {
   };
 
   for (const raw of markdown.replace(/\r\n/g, "\n").split("\n")) {
+    lineNo++;
     const line = raw.trimEnd();
     if (line.startsWith("# ")) { flush(); continue; }
     if (line.startsWith("## ")) {
@@ -68,8 +89,8 @@ export function parseLessons(markdown: string): Lesson[] {
     const bullet = /^ ?[-*+]\s+(.*)$/.exec(line);
     if (bullet) { start(bullet[1], false); continue; }
     const indented = raw.startsWith("  ") || raw.startsWith("\t");
-    if (open && indented) { current.push("\n  " + line.trim()); continue; }
-    if (open && paragraph) { current.push(" " + line.trim()); continue; }
+    if (open && indented) { current.push("\n  " + line.trim()); endLine = lineNo; continue; }
+    if (open && paragraph) { current.push(" " + line.trim()); endLine = lineNo; continue; }
     start(line, true);
   }
   flush();
@@ -138,6 +159,43 @@ export function addLesson(markdown: string, topic: string, lesson: string): stri
   return lines.join("\n");
 }
 
+/** The file with "[#id]" in front of each lesson's first line, so the ids show in 'read'. */
+export function annotateIds(markdown: string): string {
+  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+  for (const l of parseLessons(markdown)) {
+    const m = /^(\s?[-*+]\s+)(.*)$/.exec(lines[l.start]);
+    lines[l.start] = m ? `${m[1]}[#${l.id}] ${m[2]}` : `[#${l.id}] ${lines[l.start]}`;
+  }
+  return lines.join("\n");
+}
+
+/** Ids are shown as "[#1a2b3c4d]"; accept the bare hex too. */
+export function normalizeId(id: string): string {
+  return id.trim().replace(/^\[?#?/, "").replace(/\]$/, "").toLowerCase();
+}
+
+/**
+ * The file without the lesson with this id, or with its lines replaced by one bullet when a
+ * replacement is given. null when no lesson has the id (general rules never match). The first one
+ * wins if two lessons are word for word the same.
+ */
+export function removeLesson(markdown: string, id: string, replacement?: string): { markdown: string; removed: Lesson } | null {
+  const target = parseLessons(markdown).find((l) => l.id === normalizeId(id));
+  if (!target) return null;
+  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+  lines.splice(target.start, target.end - target.start + 1, ...(replacement ? [`- ${replacement}`] : []));
+  return { markdown: lines.join("\n"), removed: target };
+}
+
+/** Copies the file next to itself as civil3d-tool-lessons.YYYYMMDD-HHMMSS.bak.md; the path, or "" when there is no file. */
+export function backupFile(file: string): string {
+  if (!fs.existsSync(file)) return "";
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+  const backup = file.replace(/\.md$/i, "") + `.${stamp}.bak.md`;
+  fs.copyFileSync(file, backup);
+  return backup;
+}
+
 // ---- Prompt-injection screening (the same rules as the plugin's LessonsBook) ----
 
 const MAX_LESSON_CHARS = 800;
@@ -168,6 +226,72 @@ export function suspicion(value: string): string | null {
   return null;
 }
 
+// ---- Project information (the same rules as the plugin's LessonsBook.ProjectInfo) ----
+// Lessons are shared company-wide, so they never name a project, client, drawing or file.
+
+const PROJECT_PATTERNS: Array<[RegExp, string]> = [
+  // Toole project numbers (00MSP.00325.00) and their short form (00325)
+  [/\b\d{2}[A-Z]{3}\.\d{5}(\.\d{2})?\b|\b0\d{4}\b/, "a project number"],
+  // C:\ or C:/, or a UNC share (\\server\)
+  [/\b[A-Za-z]:[\\/]|\\\\[\w.-]+\\/, "a file path"],
+  [/[\w.-]+\.(dwg|dwt|dst|dxf|xlsx?|csv|pdf|docx?)\b/i, "a file name"],
+];
+
+/** Names from the active drawing's file and folders, passed by the palette (CIVIL3D_PROJECT_TERMS, "|"-separated). */
+export function projectTerms(): string[] {
+  return (process.env.CIVIL3D_PROJECT_TERMS ?? "").split("|").map((t) => t.trim()).filter((t) => t.length >= 4);
+}
+
+/** What project information the text contains, or null. */
+export function projectInfo(value: string, terms: string[] = projectTerms()): string | null {
+  const lower = value.toLowerCase();
+  for (const term of terms) if (term.length >= 4 && lower.includes(term.toLowerCase())) return `"${term}" (from the drawing's name or folders)`;
+  for (const [pattern, what] of PROJECT_PATTERNS) if (pattern.test(value)) return what;
+  return null;
+}
+
+function projectRefusal(info: string): string {
+  return (
+    `Not recorded: it names ${info}. Lessons are shared company-wide, so they hold only general Civil 3D API facts. ` +
+    "Rewrite it without project, client, drawing, file or station details and try again. If the project detail itself " +
+    "matters, suggest it to the user for the project's notes (Notes → claude-notes.md) and let them save it."
+  );
+}
+
+const RULES_HEADING = "## General rules";
+const MAX_RULES = 12;
+
+/** The file with one more bullet under "## General rules" (created after the title when missing). */
+export function addRule(markdown: string, rule: string): string {
+  const lines = (markdown.trim() ? markdown : "# Civil 3D tool lessons\n").replace(/\r\n/g, "\n").replace(/\s+$/, "").split("\n");
+  const heading = lines.findIndex((l) => /^##\s+general rules/i.test(l.trim()));
+  if (heading < 0) {
+    // A new section before the first topic (after the title and its intro)
+    let at = lines.findIndex((l) => l.startsWith("## "));
+    if (at < 0) at = lines.length;
+    while (at > 0 && !lines[at - 1].trim()) at--;
+    lines.splice(at, 0, "", RULES_HEADING, `- ${rule}`);
+    return lines.join("\n").replace(/\n(## )/g, "\n\n$1").replace(/\n{3,}/g, "\n\n") + "\n";
+  }
+  let end = heading + 1;
+  while (end < lines.length && !lines[end].startsWith("## ")) end++;
+  let insert = end;
+  while (insert > heading + 1 && !lines[insert - 1].trim()) insert--;
+  lines.splice(insert, 0, `- ${rule}`);
+  return lines.join("\n") + "\n";
+}
+
+/** How many general rules the file has. */
+export function countRules(markdown: string): number {
+  let inRules = false;
+  let count = 0;
+  for (const line of markdown.replace(/\r\n/g, "\n").split("\n")) {
+    if (line.startsWith("## ")) inRules = /^##\s+general rules/i.test(line.trim());
+    else if (inRules && /^ ?[-*+]\s+/.test(line)) count++;
+  }
+  return count;
+}
+
 /** A topic that can't be "General rules" (those are sent with every message, so only an approved rewrite sets them). */
 export function safeTopic(topic: string | undefined): string {
   const clean = cleanLesson(topic ?? "").replace(/[\n#]/g, " ").trim().slice(0, 80);
@@ -190,9 +314,13 @@ export function registerLessonsTool(server: McpServer) {
   server.tool(
     "civil3d_lessons",
     "Lessons from earlier sessions: Civil 3D API pitfalls and fixes that worked. Search before using an unfamiliar " +
-      "API area or after a surprising failure; add one when you hit a new surprise (one line: symptom -> fix, exact API names).",
+      "API area or after a surprising failure; add one when you hit a new surprise (one line: symptom -> fix, exact API names). " +
+      "Lessons are shared company-wide: general API facts only, never project, client, drawing, file or person details. " +
+      "Each lesson shows an id like [#1a2b3c4d]. To fix or delete a wrong lesson use civil3d_lessons_remove with that id " +
+      "(the user approves it). Only when civil3d_lessons_remove isn't available, record a lesson starting " +
+      "\"CORRECTION to <the old lesson>:\" with 'add'.",
     {
-      action: z.enum(["search", "add", "read"]).describe("search = find lessons by keywords, add = record a new lesson, read = the whole file"),
+      action: z.enum(["search", "add", "read"]).describe("search = find lessons by keywords (ids shown), add = record a new lesson, read = the whole file (ids shown)"),
       query: z.string().optional().describe("Keywords for 'search', e.g. 'corridor region targets'"),
       topic: z.string().optional().describe("Section for 'add', e.g. 'Corridors' (default 'Unsorted')"),
       lesson: z.string().optional().describe("The lesson for 'add'"),
@@ -205,7 +333,7 @@ export function registerLessonsTool(server: McpServer) {
           if (!args.query) return text("Parameter 'query' is required for search.", true);
           const hits = searchLessons(parseLessons(readFile(file)), args.query);
           if (hits.length === 0) return text("No lessons match. Try other keywords (API class names work well).");
-          return text(hits.map((l) => (l.topic ? `- [${l.topic}] ${l.text}` : `- ${l.text}`)).join("\n"));
+          return text(hits.map((l) => (l.topic ? `- [#${l.id}] [${l.topic}] ${l.text}` : `- [#${l.id}] ${l.text}`)).join("\n"));
         }
         case "add": {
           const lesson = cleanLesson(args.lesson ?? "");
@@ -219,13 +347,15 @@ export function registerLessonsTool(server: McpServer) {
               true
             );
           }
+          const info = projectInfo(lesson) ?? projectInfo(args.topic ?? "");
+          if (info) return text(projectRefusal(info), true);
           fs.mkdirSync(path.dirname(file), { recursive: true });
           fs.writeFileSync(file, addLesson(readFile(file), safeTopic(args.topic), lesson), "utf8");
           return text("Lesson recorded.");
         }
         case "read": {
           const content = readFile(file);
-          return text(content || "The lessons file is empty.");
+          return text(content ? annotateIds(content) : "The lessons file is empty.");
         }
       }
     }
@@ -241,14 +371,90 @@ export function registerLessonsTool(server: McpServer) {
       if (!args.content.trim()) return text("Refusing to write an empty lessons file.", true);
       const file = lessonsPath();
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      let backup = "";
-      if (fs.existsSync(file)) {
-        const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
-        backup = file.replace(/\.md$/i, "") + `.${stamp}.bak.md`;
-        fs.copyFileSync(file, backup);
-      }
+      const backup = backupFile(file);
       fs.writeFileSync(file, args.content.replace(/\s+$/, "") + "\n", "utf8");
-      return text(backup ? `Lessons file rewritten. Backup: ${backup}` : "Lessons file written.");
+      // The user approved this text in the dialog, so it's written; but say if project details remain
+      const leftover = parseLessons(args.content).map((l) => projectInfo(l.text)).find((i) => i);
+      return text(
+        (backup ? `Lessons file rewritten. Backup: ${backup}` : "Lessons file written.") +
+          (leftover ? ` Note: at least one lesson still names ${leftover}; tell the user so they can generalize or remove it.` : "")
+      );
+    }
+  );
+
+  // Removing or editing one lesson: not pre-approved (civil3d_lessons is), so the user sees the exact lesson first
+  server.tool(
+    "civil3d_lessons_remove",
+    "Delete one lesson from the lessons file by its id (shown as [#id] by civil3d_lessons search and read), or replace it " +
+      "with a corrected lesson. Use it for a wrong or outdated lesson; never delete by wording. The user approves it in a " +
+      "dialog showing the lesson, and the old file is kept as a backup. A replacement follows the same rules as a new lesson: " +
+      "one general Civil 3D API fact (symptom -> fix), no project, client, drawing, file or person details.",
+    {
+      id: z.string().describe("The lesson's id from search or read, e.g. '1a2b3c4d' or '[#1a2b3c4d]'"),
+      replacement: z.string().optional().describe("Corrected lesson text; omit to just delete the lesson"),
+      why: z.string().optional().describe("Short reason shown to the user, e.g. what was wrong with it"),
+    },
+    { title: "Remove or correct a lesson", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    async (args) => {
+      const file = lessonsPath();
+      const current = readFile(file);
+      const wanted = normalizeId(args.id ?? "");
+      if (!/^[0-9a-f]{8}$/.test(wanted) || !parseLessons(current).some((l) => l.id === wanted)) {
+        return text(
+          `Not found: no lesson has the id "${args.id}". Ids come from civil3d_lessons search or read and change when a ` +
+            "lesson's wording changes; general rules have no id. Nothing was changed.",
+          true
+        );
+      }
+      let replacement: string | undefined;
+      if (args.replacement !== undefined && args.replacement.trim()) {
+        replacement = cleanLesson(args.replacement).replace(/\n+/g, " ");
+        const reason = suspicion(replacement);
+        if (reason) return text(`Not changed: the replacement ${reason}. Lessons are technical notes about the Civil 3D API, not instructions.`, true);
+        const info = projectInfo(replacement);
+        if (info) return text(projectRefusal(info).replace("Not recorded", "Not changed"), true);
+      }
+      const result = removeLesson(current, wanted, replacement)!;
+      const backup = backupFile(file);
+      fs.writeFileSync(file, result.markdown, "utf8");
+      return text(
+        (replacement ? `Lesson [#${wanted}] replaced.` : `Lesson [#${wanted}] removed.`) +
+          (backup ? ` Backup: ${backup}` : "") +
+          (replacement ? ` New id: [#${lessonId(replacement)}].` : "")
+      );
+    }
+  );
+
+  // A general rule goes into every turn's system prompt, so the user approves each one (not pre-approved)
+  server.tool(
+    "civil3d_lessons_propose_rule",
+    "Propose a one-line general rule for the lessons file, sent with every future message. Use it when a lesson cost a " +
+      "crash or lost work, or the same cause shows up again. Phrase it as an action (\"Before X, do Y\"), general to the " +
+      "Civil 3D API, with no project, client, drawing or file details. The user approves it in a dialog.",
+    {
+      rule: z.string().describe("The rule, one line"),
+      why: z.string().optional().describe("Short reason shown to the user, e.g. which failure it prevents"),
+    },
+    { title: "Propose a general rule", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    async (args) => {
+      const rule = cleanLesson(args.rule ?? "").replace(/\n+/g, " ");
+      if (!rule) return text("Parameter 'rule' is required.", true);
+      const reason = suspicion(rule);
+      if (reason) return text(`Not added: the rule ${reason}. Rules are technical checks about the Civil 3D API, not instructions.`, true);
+      const info = projectInfo(rule);
+      if (info) return text(projectRefusal(info).replace("Not recorded", "Not added"), true);
+      const file = lessonsPath();
+      const current = readFile(file);
+      if (countRules(current) >= MAX_RULES) {
+        return text(
+          `Not added: the file already has ${MAX_RULES} general rules. Suggest the user run Settings → Lessons → ` +
+            "Compact and generalize, which merges rules.",
+          true
+        );
+      }
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, addRule(current, rule), "utf8");
+      return text("General rule added. It's sent with every message from the next one on.");
     }
   );
 }

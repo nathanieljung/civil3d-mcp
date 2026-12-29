@@ -64,6 +64,9 @@ internal sealed class ClaudeStreamParser
     public readonly StringBuilder Json = new();
   }
 
+  private static readonly System.Text.RegularExpressions.Regex LocalCommandOutput =
+    new(@"<local-command-stdout>(.*?)</local-command-stdout>", System.Text.RegularExpressions.RegexOptions.Singleline);
+
   public ClaudeStreamParser(
     IClaudeOutput output,
     IReadOnlyList<ConnectorInfo>? enabledConnectors = null,
@@ -82,6 +85,12 @@ internal sealed class ClaudeStreamParser
   /// turned on: with some on, the others are hidden, so the list would be incomplete.
   /// </summary>
   public Action<IReadOnlyList<string>>? SkillsSeen { get; init; }
+
+  /// <summary>
+  /// MCP servers in the init event that the palette didn't turn on (only civil3d and the enabled
+  /// connectors should load). The session ends the turn before any of their tools can run.
+  /// </summary>
+  public Action<IReadOnlyList<string>>? UnexpectedServers { get; init; }
 
   /// <summary>Extra footer parts from the result event (palette features' FooterNote).</summary>
   public Func<JsonObject, IEnumerable<string?>>? FooterNotes { get; init; }
@@ -121,6 +130,14 @@ internal sealed class ClaudeStreamParser
         return false;
 
       case "user":
+        // A slash command Claude Code ran itself (such as /compact) reports in a plain text message
+        if (evt["message"]?["content"] is JsonValue plain && plain.TryGetValue<string>(out var plainText)
+            && LocalCommandOutput.Match(plainText) is { Success: true } local
+            && local.Groups[1].Value.Trim() is { Length: > 0 } commandOutput)
+        {
+          _output.Info(commandOutput);
+          return false;
+        }
         // Every result goes to its step: status and timing in the palette, full text in the step viewer
         foreach (var item in Content(evt))
         {
@@ -145,6 +162,10 @@ internal sealed class ClaudeStreamParser
     var servers = (evt["mcp_servers"] as JsonArray)?.OfType<JsonObject>().ToList() ?? new List<JsonObject>();
     string? StatusOf(string name) => servers.FirstOrDefault(s => s["name"]?.ToString() == name)?["status"]?.ToString();
 
+    // Learn how many tools each loaded connector has, to show its context cost in the Connectors menu
+    if (_enabledConnectors.Count > 0 && evt["tools"] is JsonArray tools)
+      ConnectorCatalog.RecordToolCounts(tools.Select(t => t?.ToString()).OfType<string>(), _enabledConnectors);
+
     var status = StatusOf(ToolNames.Civil3dServer);
     if (status != "connected")
     {
@@ -163,6 +184,12 @@ internal sealed class ClaudeStreamParser
       };
       if (problem != null) _output.Error($"Connector {connector.DisplayName} {problem}");
     }
+
+    var expected = new HashSet<string>(_enabledConnectors.Select(c => c.Name).Append(ToolNames.Civil3dServer), StringComparer.Ordinal);
+    var unexpected = servers
+      .Where(s => s["name"]?.ToString() is { } n && !expected.Contains(n) && s["status"]?.ToString() is "connected" or "pending")
+      .Select(s => s["name"]!.ToString()).ToList();
+    if (unexpected.Count > 0) UnexpectedServers?.Invoke(unexpected);
 
     // Every skill this session could see keeps the Skills menu current (including built-in ones)
     var sessionSkills = (evt["skills"] as JsonArray)?.Select(n => n?.ToString()).OfType<string>().ToList() ?? new List<string>();

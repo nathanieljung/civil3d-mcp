@@ -21,7 +21,7 @@ An MCP server that enables AI assistants to **write and execute C# code** direct
 | `civil3d_execute` | Execute C# code with **write** access (transaction committed) | ⚠️ Modifies drawing |
 | `civil3d_query` | Execute C# code **read-only** (no commit) | ✅ No side effects |
 | `civil3d_skills` | Browse/search/read code skill templates | ✅ Metadata only |
-| `civil3d_lessons` | Search or add lessons from earlier sessions (`civil3d_lessons_rewrite` replaces the file, with approval) | ✅ Lessons file only |
+| `civil3d_lessons` | Search or add lessons from earlier sessions; each has an id (`civil3d_lessons_remove` deletes or corrects one by id, `civil3d_lessons_rewrite` replaces the file, both with approval) | ✅ Lessons file only |
 
 ### How It Works
 

@@ -32,17 +32,26 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
   // claude --effort levels
   private static readonly string?[] Efforts = { null, "low", "medium", "high", "xhigh", "max" };
 
+  // Full model ids, for Claude Code's per-model settings (modelSettings.<id>.autoCompactWindow)
+  private static readonly string[] ModelIds = { "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2" };
+
   private readonly object _gate = new();
+  private int? _autoCompact;   // tokens the context may reach before Claude Code compacts it (null: Claude Code's own setting)
   private string? _model;
   private string? _effort;
   private ToolStripDropDownButton? _button;
 
   public int Order => 30;
 
+  public bool AppliesToSlashCommands => true;   // the model decides the context window /context reports
+
   public ModelPickerFeature() => Load();
+
+  private ClaudePaletteControl? _palette;
 
   public void Attach(ClaudePaletteControl palette)
   {
+    _palette = palette;
     var menu = new ContextMenuStrip { ShowItemToolTips = true };
     _button = new ToolStripDropDownButton { DropDown = menu, ToolTipText = "Model and effort for Claude in this palette" };
     menu.Opening += (_, _) => Rebuild(menu);
@@ -64,12 +73,134 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
     palette.AddToolbarItem(_button, ToolbarSlot.Model);
   }
 
+  public IEnumerable<SlashCommand> SlashCommands => new[]
+  {
+    new SlashCommand("model", "Choose the Claude model", SetModel)
+    {
+      ArgumentHint = "[haiku|sonnet|opus|fable|default]",
+      Preview = args => ModelPreview(args),
+      NeedsIdle = false,
+    },
+    new SlashCommand("autocompact", "Set the context size at which Claude compacts itself", SetAutoCompact)
+    {
+      ArgumentHint = "[200k|500k|1m|default]",
+      Preview = args => AutoCompactPreview(args),
+      NeedsIdle = false,
+    },
+    new SlashCommand("effort", "Choose how long Claude thinks", SetEffort)
+    {
+      ArgumentHint = "[low|medium|high|xhigh|max|default]",
+      Preview = args => EffortPreview(args),
+      NeedsIdle = false,
+    },
+  };
+
+  private string ModelPreview(string args)
+  {
+    string? model; lock (_gate) model = _model;
+    var current = model == null ? "Default" : Models.FirstOrDefault(m => m.Alias == model).Label ?? model;
+    if (args.Length == 0) return $"Model is {current}. Type a name: " + string.Join(", ", Models.Select(m => m.Alias ?? "default")) + ".";
+    var match = FindModel(args);
+    return match is { } m ? $"Switch to {m.Label} from your next message: {m.Hint}" : $"No model called \"{args}\". Try " + string.Join(", ", Models.Select(x => x.Alias ?? "default")) + ".";
+  }
+
+  private string AutoCompactPreview(string args)
+  {
+    int? current; lock (_gate) current = _autoCompact;
+    var now = current is { } c ? FormatTokens(c) : "Claude Code's own setting";
+    if (args.Length == 0) return $"Auto-compact window: {now}. Type a size such as 200k or 500k, or default.";
+    if (args.Equals("default", StringComparison.OrdinalIgnoreCase)) return "Go back to Claude Code's own auto-compact setting from your next message.";
+    return SlashArgs.TryParseTokens(args, out var tokens)
+      ? $"Compact automatically once the conversation reaches {FormatTokens(tokens)} tokens, from your next message."
+      : $"\"{args}\" is not a size. Try 200k, 500k or 1m.";
+  }
+
+  internal static string FormatTokens(int tokens) =>
+    tokens >= 1_000_000 && tokens % 100_000 == 0 ? $"{tokens / 1_000_000.0:0.#}M" : tokens >= 1000 ? $"{tokens / 1000.0:0.#}k" : tokens.ToString();
+
+  private void SetAutoCompact(string args)
+  {
+    if (args.Length == 0) { _palette?.AppendInfo(AutoCompactPreview("")); return; }
+    if (args.Equals("default", StringComparison.OrdinalIgnoreCase))
+    {
+      lock (_gate) _autoCompact = null;
+      Save();
+      _palette?.AppendInfo("Auto-compact: Claude Code's own setting, from your next message.");
+      return;
+    }
+    if (!SlashArgs.TryParseTokens(args, out var tokens)) { _palette?.AppendError(AutoCompactPreview(args)); return; }
+    lock (_gate) _autoCompact = tokens;
+    Save();
+    _palette?.AppendInfo($"Auto-compact at {FormatTokens(tokens)} tokens, from your next message. /context shows the window.");
+  }
+
+  /// <summary>One line for /status: model, effort and auto-compact window.</summary>
+  public string Describe()
+  {
+    string? model, effort; int? window;
+    lock (_gate) { model = _model; effort = _effort; window = _autoCompact; }
+    var label = model == null ? "default" : Models.FirstOrDefault(m => m.Alias == model).Label ?? model;
+    return $"Model {label} · effort {effort ?? "default"} · auto-compact {(window is { } w ? FormatTokens(w) : "default")}";
+  }
+
+  private string EffortPreview(string args)
+  {
+    string? effort; lock (_gate) effort = _effort;
+    if (args.Length == 0) return $"Effort is {effort ?? "default"}. Type a level: " + string.Join(", ", Efforts.Select(e => e ?? "default")) + ".";
+    return FindEffort(args, out var level) ? $"Set effort to {level ?? "default"} from your next message." : $"No effort level \"{args}\".";
+  }
+
+  private static (string? Alias, string Label, string Hint)? FindModel(string text)
+  {
+    var key = text.Trim();
+    if (key.Equals("default", StringComparison.OrdinalIgnoreCase)) return Models[0];
+    foreach (var m in Models) if (m.Alias != null && m.Alias.Equals(key, StringComparison.OrdinalIgnoreCase)) return m;
+    return null;
+  }
+
+  private static bool FindEffort(string text, out string? level)
+  {
+    var key = text.Trim();
+    level = null;
+    if (key.Equals("default", StringComparison.OrdinalIgnoreCase)) return true;
+    foreach (var e in Efforts) if (e != null && e.Equals(key, StringComparison.OrdinalIgnoreCase)) { level = e; return true; }
+    return false;
+  }
+
+  private void SetModel(string args)
+  {
+    if (args.Length == 0) { _palette?.AppendInfo(ModelPreview("")); return; }
+    if (FindModel(args) is not { } m) { _palette?.AppendError(ModelPreview(args)); return; }
+    if (m.Alias == CreditsModel && !ConfirmCredits(_palette)) return;
+    lock (_gate) _model = m.Alias;
+    Save();
+    UpdateButton();
+    _palette?.AppendInfo($"Model: {m.Label}, from your next message.");
+  }
+
+  private void SetEffort(string args)
+  {
+    if (args.Length == 0) { _palette?.AppendInfo(EffortPreview("")); return; }
+    if (!FindEffort(args, out var level)) { _palette?.AppendError(EffortPreview(args)); return; }
+    lock (_gate) _effort = level;
+    Save();
+    UpdateButton();
+    _palette?.AppendInfo($"Effort: {level ?? "default"}, from your next message.");
+  }
+
   public void BeforeLaunch(LaunchContext launch)
   {
-    string? model, effort;
-    lock (_gate) { model = _model; effort = _effort; }
+    string? model, effort; int? window;
+    lock (_gate) { model = _model; effort = _effort; window = _autoCompact; }
     if (model != null) launch.Args.AddRange(new[] { "--model", model });
     if (effort != null) launch.Args.AddRange(new[] { "--effort", effort });
+    if (window is { } tokens)
+    {
+      // Claude Code's /autocompact stores the window per model id, so set it for each model the palette offers
+      var perModel = new JsonObject();
+      foreach (var id in ModelIds) perModel[id] = new JsonObject { ["autoCompactWindow"] = tokens };
+      launch.Settings["modelSettings"] = perModel;
+    }
   }
 
   // ---- Settings --------------------------------------------------------------
@@ -311,6 +442,7 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
       _model = Models.Any(m => m.Alias == model) ? model : null;
       _effort = Efforts.Contains(effort) ? effort : null;
       _fableConfirmed = root["fableConfirmed"] is JsonValue c && c.TryGetValue<bool>(out var confirmed) && confirmed;
+      if (root["autoCompact"] is JsonValue a && a.TryGetValue<int>(out var window) && window > 0) _autoCompact = window;
     }
     catch
     {
@@ -323,7 +455,7 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
     try
     {
       JsonObject root;
-      lock (_gate) root = new JsonObject { ["model"] = _model, ["effort"] = _effort, ["fableConfirmed"] = _fableConfirmed };
+      lock (_gate) root = new JsonObject { ["model"] = _model, ["effort"] = _effort, ["fableConfirmed"] = _fableConfirmed, ["autoCompact"] = _autoCompact };
       File.WriteAllText(SettingsPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
     catch

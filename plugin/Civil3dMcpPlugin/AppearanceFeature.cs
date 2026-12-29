@@ -73,6 +73,46 @@ internal sealed class AppearanceFeature : IPaletteFeature, ISettingsProvider
     palette.Conversation.TurnEnded += OnTurnEnded;
   }
 
+  public IEnumerable<SlashCommand> SlashCommands => new[]
+  {
+    new SlashCommand("font", "Make the palette's text bigger or smaller", FontCommand)
+    {
+      ArgumentHint = "[bigger|smaller|reset]",
+      Preview = args => FontPreview(args),
+      NeedsIdle = false,
+    },
+  };
+
+  private const int MinSize = -1, MaxSize = 2;   // the same range as Settings > Appearance
+
+  /// <summary>The text size offset a /font argument leads to, or null when it isn't one.</summary>
+  internal static int? FontTarget(int current, string args) => args.Trim().ToLowerInvariant() switch
+  {
+    "" => null,
+    "bigger" or "larger" or "+" or "up" => Math.Min(MaxSize, current + 1),
+    "smaller" or "-" or "down" => Math.Max(MinSize, current - 1),
+    "reset" or "default" or "normal" => 0,
+    _ => null,
+  };
+
+  private string FontPreview(string args)
+  {
+    if (args.Length == 0) return $"Text size is {(_sizeOffset == 0 ? "normal" : (_sizeOffset > 0 ? "+" : "") + _sizeOffset + " pt")}. Type bigger, smaller or reset.";
+    return FontTarget(_sizeOffset, args) is { } target
+      ? (target == _sizeOffset ? "Already at the " + (target == 0 ? "normal size." : "limit.") : $"Set the text size to {(target == 0 ? "normal" : (target > 0 ? "+" : "") + target + " pt")}.")
+      : $"\"{args}\" is not a size change. Type bigger, smaller or reset.";
+  }
+
+  private void FontCommand(string args)
+  {
+    if (args.Length == 0) { _palette?.AppendInfo(FontPreview("")); return; }
+    if (FontTarget(_sizeOffset, args) is not { } target) { _palette?.AppendError(FontPreview(args)); return; }
+    if (target == _sizeOffset) { _palette?.AppendInfo(FontPreview(args)); return; }
+    _sizeOffset = target;
+    Save();
+    Apply();
+  }
+
   // ---- The effective theme ------------------------------------------------------
 
   /// <summary>The chosen theme or skin, with the text size and density applied.</summary>
