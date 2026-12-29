@@ -1,6 +1,6 @@
 # Slash commands
 
-**Status:** in progress. Phase 0 (spike) done; phases 1 to 3 built and tried in a running Civil 3D (2026-12-29, all passed); phase 4 built, not yet tried in Civil 3D. **Goal:** typing `/` in the palette's message box opens a filtered command list, like
+**Status:** done. Phase 0 (spike) done; phases 1 to 3 built and tried in a running Civil 3D (2026-12-29, all passed); phase 4 built and tried in Civil 3D (2026-12-29, passed). Merged to main. **Goal:** typing `/` in the palette's message box opens a filtered command list, like
 Claude Code in the CLI and desktop app, so common actions are one keystroke away and don't each need a toolbar button.
 
 ## What the palette has today
