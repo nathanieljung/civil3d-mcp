@@ -1,6 +1,6 @@
 # Faster palette UI
 
-**Status:** in progress. Phase 0 done and merged. Phase 1 spike (`CLAUDEWEBTEST`, branch `spike/webview2`) run once in Civil 3D 2027 on 2026-12-29; see "Phase 1 results". Next: decide how to live with another add-in's WebView2 (and, if possible, a run on a machine without ProjectWise), then decide on phase 2. **Goal:** the conversation stays quick to stream, scroll and click in a long session (hundreds of
+**Status:** in progress. Phase 0 done and merged. Phase 1 spike (`CLAUDEWEBTEST`, branch `spike/webview2`) run once in Civil 3D 2027 on 2026-12-29; see "Phase 1 results". Decided (2026-12-29): go ahead with phase 2. ProjectWise is always installed on the machines this runs on, so the plugin uses the WebView2 it loads; the code still checks the loaded version and falls back to the RichTextBox view if it is older than 1.0.2478.35. **Goal:** the conversation stays quick to stream, scroll and click in a long session (hundreds of
 tasks, or a resumed conversation), without rewriting the whole palette.
 
 ## What the palette has today
@@ -177,7 +177,7 @@ spike ran fine on it (newer WebView2 assemblies keep the older API). Consequence
   ProjectWise, where the plugin or Dynamo loads first (checklist item 10 there decides whether pinning to Dynamo's
   version is enough). Load order of other add-ins can't be relied on.
 
-Open for the next session: checklist item 10 on a machine without ProjectWise, if one is available;
+Not needed (ProjectWise is always installed): a machine without ProjectWise. Still untried:
 high-DPI and a second monitor if available, and the time to open the palette a second time in a session.
 
 ### Cheap wins inside WinForms (try before any rewrite)
