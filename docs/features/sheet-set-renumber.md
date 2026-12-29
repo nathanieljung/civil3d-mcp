@@ -306,4 +306,11 @@ the tool doesn't understand. We use the AcSm API instead, which reads and writes
    and `Read().OutOfOrder` flagged the new order. Between subsets with a renumber in the same apply
    (`Move("2", subset: "B")`, `Renumber = { Number = "{n}" }`): 7 changes, matched the preview, 1 to 6 with no
    duplicates or out-of-order pairs, IDs kept. The set wasn't open in the SSM, so the check read the saved file. Not
-   yet checked: the moved sheet's custom properties, and a move on a shared cloud set.
+   yet checked: the moved sheet's custom properties.
+15. **Move on the shared cloud set (2026-12-29, Civil 3D 2027, 286 sheets).** Within a four-sheet subset, the last
+   sheet moved before the one ahead of it (no renumber), then back after it, each with a preview and
+   `SheetSets.Watch` running. Each apply matched its preview and saved in one cycle: one
+   `ACSM_DATABASE_MODIFIED_BY_USER`, lock taken, one `ACSM_DATABASE_CHANGED`, unlocked 0.75 to 0.9 s later. So the
+   remove-then-insert synced as one change, not two. The sheet kept its ID, nothing was duplicated, the user saw the
+   new order in their SSM, and the set ended exactly where it started (286 sheets, its own duplicates and out-of-order
+   pair unchanged). Not checked: another user's view of the move.
