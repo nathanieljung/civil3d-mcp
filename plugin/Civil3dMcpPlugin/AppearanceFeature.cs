@@ -78,6 +78,7 @@ internal sealed class AppearanceFeature : IPaletteFeature, ISettingsProvider
     new SlashCommand("font", "Make the palette's text bigger or smaller", FontCommand)
     {
       ArgumentHint = "[bigger|smaller|reset]",
+      Choices = SlashChoice.FirstArg("bigger|One step bigger", "smaller|One step smaller", "reset|Normal size"),
       Preview = args => FontPreview(args),
       NeedsIdle = false,
     },

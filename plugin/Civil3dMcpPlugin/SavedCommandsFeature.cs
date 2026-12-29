@@ -54,6 +54,17 @@ internal sealed class SavedCommandsFeature : IPaletteFeature
     new SlashCommand("commands", "Manage your saved commands", CommandsCommand)
     {
       ArgumentHint = "[save|folder|delete name]",
+      Choices = before => before.ToLowerInvariant() switch
+      {
+        "" => new[]
+        {
+          new SlashChoice("save", "Save the last task that changed the drawing"),
+          new SlashChoice("folder", "Open the saved commands folder"),
+          new SlashChoice("delete", "Delete a saved command (asks first)"),
+        },
+        "delete" => SavedCommands.LoadAll().Select(c => new SlashChoice(c.Name, c.Description ?? "")).ToArray(),
+        _ => Array.Empty<SlashChoice>(),
+      },
       Preview = args => args.ToLowerInvariant().Split(' ')[0] switch
       {
         "save" => SavableSteps(LastSavableTurn()).Count > 0 ? "Save the last task that changed the drawing as a command you can run again." : "No task has changed the drawing yet, so there is nothing to save.",

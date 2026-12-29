@@ -79,18 +79,21 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
     {
       ArgumentHint = "[haiku|sonnet|opus|fable|default]",
       Preview = args => ModelPreview(args),
+      Choices = SlashChoice.FirstArg(() => Models.Select(m => new SlashChoice(m.Alias ?? "default", m.Label + ": " + m.Hint))),
       NeedsIdle = false,
     },
     new SlashCommand("autocompact", "Set the context size at which Claude compacts itself", SetAutoCompact)
     {
       ArgumentHint = "[200k|500k|1m|default]",
       Preview = args => AutoCompactPreview(args),
+      Choices = SlashChoice.FirstArg("200k|Compact at 200k tokens", "500k|Compact at 500k tokens", "1m|Compact at 1M tokens", "default|Claude Code's own setting"),
       NeedsIdle = false,
     },
     new SlashCommand("effort", "Choose how long Claude thinks", SetEffort)
     {
       ArgumentHint = "[low|medium|high|xhigh|max|default]",
       Preview = args => EffortPreview(args),
+      Choices = SlashChoice.FirstArg(() => Efforts.Select(e => new SlashChoice(e ?? "default", e == null ? "Claude Code's own setting" : ""))),
       NeedsIdle = false,
     },
   };

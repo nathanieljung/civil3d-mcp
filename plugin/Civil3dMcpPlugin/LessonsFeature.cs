@@ -169,6 +169,7 @@ internal sealed class LessonsFeature : IPaletteFeature, ISettingsProvider
     new SlashCommand("lessons", "Show the lessons file, open it, or compact it", LessonsCommand)
     {
       ArgumentHint = "[open|compact]",
+      Choices = SlashChoice.FirstArg("open|Open the lessons file", "compact|Merge and generalize the lessons"),
       Preview = args => args.ToLowerInvariant() switch
       {
         "open" => "Open the lessons file in your editor.",

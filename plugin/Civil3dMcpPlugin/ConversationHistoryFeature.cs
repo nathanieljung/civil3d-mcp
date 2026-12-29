@@ -49,6 +49,8 @@ internal sealed class ConversationHistoryFeature : IPaletteFeature
     {
       ArgumentHint = "[part of its title]",
       Preview = args => ResumePreview(args),
+      Choices = SlashChoice.FirstArg(() => ResumeCandidates().Take(30)
+        .Select(e => new SlashChoice(ConversationLog.FirstLine(e.Title, 80), $"{e.LastUsed:MMM d}, {e.Turns} message{(e.Turns == 1 ? "" : "s")}" + (e.Drawing.Length > 0 ? ", " + e.Drawing : "")))),
     },
     new SlashCommand("export", "Save this conversation as a Markdown file", _ =>
     {
@@ -61,6 +63,7 @@ internal sealed class ConversationHistoryFeature : IPaletteFeature
     new SlashCommand("copy", "Copy Claude's last reply", CopyCommand)
     {
       ArgumentHint = "[all]",
+      Choices = SlashChoice.FirstArg("all|The whole conversation"),
       Preview = args => args.Equals("all", StringComparison.OrdinalIgnoreCase)
         ? "Copy the whole conversation as Markdown."
         : "Copy Claude's last reply to the clipboard. Add \"all\" for the whole conversation.",
@@ -71,9 +74,18 @@ internal sealed class ConversationHistoryFeature : IPaletteFeature
   /// <summary>The conversation /resume would continue: the most recent other one, or the one the text names.</summary>
   private static HistoryEntry? ResumeTarget(string args)
   {
+    var recent = ResumeCandidates();
+    if (args.Length == 0) return recent.FirstOrDefault();
+    // A title picked from the list: the most recent conversation with it (titles can repeat)
+    return recent.FirstOrDefault(e => ConversationLog.FirstLine(e.Title, 80).Equals(args, StringComparison.OrdinalIgnoreCase))
+           ?? SlashArgs.PickByText(recent, args, e => e.Title);
+  }
+
+  /// <summary>Earlier conversations, most recent first, without the current one.</summary>
+  private static List<HistoryEntry> ResumeCandidates()
+  {
     var current = ClaudeSession.CurrentSessionId;
-    var recent = ConversationHistory.Recent(100).Where(e => e.SessionId != current).ToList();
-    return args.Length == 0 ? recent.FirstOrDefault() : SlashArgs.PickByText(recent, args, e => e.Title);
+    return ConversationHistory.Recent(100).Where(e => e.SessionId != current).ToList();
   }
 
   private static string ResumePreview(string args)

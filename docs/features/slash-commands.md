@@ -1,6 +1,6 @@
 # Slash commands
 
-**Status:** in progress. Phase 0 (spike) done; phases 1 to 3 built and tried in a running Civil 3D (2026-12-29, all passed); phase 4 next. **Goal:** typing `/` in the palette's message box opens a filtered command list, like
+**Status:** in progress. Phase 0 (spike) done; phases 1 to 3 built and tried in a running Civil 3D (2026-12-29, all passed); phase 4 built, not yet tried in Civil 3D. **Goal:** typing `/` in the palette's message box opens a filtered command list, like
 Claude Code in the CLI and desktop app, so common actions are one keystroke away and don't each need a toolbar button.
 
 ## What the palette has today
@@ -81,6 +81,27 @@ Tried in a running Civil 3D (2026-12-29), all passed: the popup's look and keys 
 highlighted command, an unknown `/text` goes out as a message, themes, a narrow palette), the palette commands,
 `/context`, `/cost` and `/compact` with no model turn, the commands that open menus or dialogs (`/history`, `/resume`,
 `/export`, `/copy`, `/commands save`, `/undo`, `/attach`, `/lessons`), and a skill, a saved prompt and a saved command.
+
+## Built (phase 4: argument values)
+
+- `SlashCommand.Choices(before)`: the values offered for the next argument, given the arguments before it. `SlashChoice`
+  is a value and a description; `SlashChoice.FirstArg(...)` covers commands with one argument.
+- `SlashMatcher.CompleteArgs` (unit tested) finds the argument being typed: the end of the text after a space, else each
+  word start from the last one back; the first place where the command offers values wins. So `/skills on hand`
+  matches skill names against "hand", while a conversation title with spaces in `/resume` is matched as a whole. Values
+  are filtered like names (exact, prefix, contains), in the command's order when nothing is typed.
+- The popup lists the values (`SlashRow`: a command or a value). Nothing is highlighted until part of a value is typed
+  or Up or Down is pressed, so `/model` + Enter still does what it did (shows the current model). Tab or a click puts
+  the value in the box with a space after it; Enter runs the highlighted value; the preview line shows what that value
+  would do (the command's own `Preview`).
+- Values: `/model`, `/effort`, `/autocompact`, `/plan`, `/font`, `/lessons`, `/copy`, `/attach`, `/skills` (on, off,
+  refresh, then the skills that are off or on), `/commands` (save, folder, delete, then the saved commands), `/resume`
+  (the 30 most recent titles; a repeated title resumes the most recent conversation with it).
+- Not done: `/settings` sections (their titles exist only once each section's controls are built).
+
+To try in Civil 3D: `/model ` lists the models with no highlight and Enter shows the current model; `/model so` + Enter
+switches to Sonnet; `/skills on ` lists the skills that are off; Tab on a value fills it in; `/resume ` lists recent
+titles and picks the right one.
 
 ## Design
 

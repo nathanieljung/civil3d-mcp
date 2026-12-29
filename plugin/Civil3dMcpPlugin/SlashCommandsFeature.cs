@@ -19,6 +19,7 @@ internal sealed class SlashCommandsFeature : IPaletteFeature
   private ClaudePaletteControl? _palette;
   private SlashPopup? _popup;
   private string? _dismissedFor;   // the text Esc was pressed on: the list stays closed until it changes
+  private SlashCompletion? _completion;   // the argument values the list shows, when it shows values
 
   public int Order => 1;
 
@@ -26,7 +27,7 @@ internal sealed class SlashCommandsFeature : IPaletteFeature
   {
     _palette = palette;
     _popup = new SlashPopup { Font = palette.Font };
-    _popup.Chosen += command => Complete(command);
+    _popup.Chosen += row => Complete(row);
     palette.AddInputPanel(_popup);
 
     palette.InputTextChanged += Refresh;
@@ -100,6 +101,7 @@ internal sealed class SlashCommandsFeature : IPaletteFeature
     {
       ArgumentHint = "[on|off|refresh] [name]",
       Preview = args => SkillsPreview(args),
+      Choices = SkillChoices,
       NeedsIdle = false,
     },
     new SlashCommand("steps", "Open the step viewer for the last task", _ => OpenSteps())
@@ -285,6 +287,31 @@ internal sealed class SlashCommandsFeature : IPaletteFeature
     }
   }
 
+  /// <summary>/skills values: on, off or refresh, then the skills that are off (after "on") or on (after "off").</summary>
+  private static IEnumerable<SlashChoice> SkillChoices(string before)
+  {
+    SlashChoice Item(SkillInfo s) => new(s.BareName, string.IsNullOrWhiteSpace(s.Description) ? "" : ConversationLog.FirstLine(s.Description, 90));
+    switch (before.ToLowerInvariant())
+    {
+      case "":
+        return new[]
+        {
+          new SlashChoice("on", "Turn a skill on"),
+          new SlashChoice("off", "Turn a skill off (alone: every skill)"),
+          new SlashChoice("refresh", "Look for new skills"),
+        };
+      case "on":
+        return SkillCatalog.Known
+          .Where(s => s.Source != SkillInfo.BuiltIn && !SkillCatalog.IsEnabled(s.Name))
+          .OrderBy(s => s.BareName, StringComparer.OrdinalIgnoreCase)
+          .Select(Item).ToList();
+      case "off":
+        return SkillCatalog.Enabled.OrderBy(s => s.BareName, StringComparer.OrdinalIgnoreCase).Select(Item).ToList();
+      default:
+        return Array.Empty<SlashChoice>();
+    }
+  }
+
   private static SkillInfo? FindSkill(string text)
   {
     var known = SkillCatalog.Known;
@@ -370,32 +397,50 @@ internal sealed class SlashCommandsFeature : IPaletteFeature
 
   // ---- The list ---------------------------------------------------------------
 
-  /// <summary>Show, update or hide the list for the text in the box.</summary>
+  /// <summary>
+  /// Show, update or hide the list for the text in the box: the matching commands while the name is typed,
+  /// then the command's values for the argument being typed (nothing highlighted until part of one is typed or
+  /// Up or Down is pressed, so Enter still runs what was typed), else the command alone with its preview.
+  /// </summary>
   private void Refresh()
   {
     if (_palette == null || _popup == null) return;
     var text = _palette.InputText;
     if (_dismissedFor != null && text != _dismissedFor) _dismissedFor = null;
+    _completion = null;
     if (!text.StartsWith('/') || text == _dismissedFor) { Hide(); return; }
 
     var all = AllCommands();
-    List<SlashCommand> items;
+    List<SlashRow> rows;
+    bool highlight = true;
     if (SlashMatcher.IsListing(text))
     {
-      items = SlashMatcher.Filter(all, text);
+      rows = SlashMatcher.Filter(all, text).Select(SlashRow.For).ToList();
     }
     else if (SlashMatcher.TryParse(all, text, out var typed, out _))
     {
-      items = new List<SlashCommand> { typed };   // arguments are being typed: show just that command and its preview
+      var completion = SlashMatcher.CompleteArgs(typed, SlashMatcher.RawArgs(text));
+      if (completion is { Items.Count: > 0 })
+      {
+        _completion = completion;
+        rows = completion.Items.Select(c => SlashRow.For(typed, c)).ToList();
+        highlight = completion.Partial.Trim().Length > 0;
+      }
+      else
+      {
+        rows = new List<SlashRow> { SlashRow.For(typed) };   // free text or a finished command: just its preview
+      }
     }
     else
     {
-      items = new List<SlashCommand>();
+      rows = new List<SlashRow>();
     }
 
-    if (items.Count == 0) { Hide(); return; }
-    _popup.SetItems(items, _popup.Visible ? _popup.Selected?.Name : null, "");
-    _popup.SetDetail(DetailFor(_popup.Selected, text));
+    if (rows.Count == 0) { Hide(); return; }
+    // Values: the highlight follows what is typed (the best match, or none). Commands: it stays where Up or Down put it
+    var keep = _popup.Visible && _completion == null ? _popup.Selected?.Key : null;
+    _popup.SetItems(rows, keep, "", highlight);
+    _popup.SetDetail(DetailFor(_popup.Selected, rows[0].Command, text));
     _popup.Visible = true;
   }
 
@@ -404,17 +449,22 @@ internal sealed class SlashCommandsFeature : IPaletteFeature
     if (_popup is { Visible: true }) _popup.Visible = false;
   }
 
-  private static string ArgsOf(string text)
+  private static string ArgsOf(string text) => SlashMatcher.RawArgs(text).Trim();
+
+  /// <summary>The arguments Enter would run <paramref name="row"/> with: the typed ones, or with its value filled in.</summary>
+  private string ArgsFor(SlashRow? row, string text)
   {
-    int space = text.IndexOfAny(new[] { ' ', '\t' });
-    return space < 0 ? "" : text[(space + 1)..].Trim();
+    if (row?.Choice != null && _completion != null) return _completion.ArgsWith(SlashMatcher.RawArgs(text), row.Choice).Trim();
+    return SlashMatcher.IsListing(text) ? "" : ArgsOf(text);
   }
 
-  private static string DetailFor(SlashCommand? command, string text)
+  /// <summary>The preview line: what Enter does now (the highlighted row, else the typed command as typed).</summary>
+  private string DetailFor(SlashRow? row, SlashCommand typed, string text)
   {
+    var command = row?.Command ?? (_completion != null ? typed : null);
     if (command == null) return "";
     string? preview = null;
-    try { preview = command.Preview?.Invoke(ArgsOf(text)); } catch { }
+    try { preview = command.Preview?.Invoke(ArgsFor(row, text)); } catch { }
     return string.IsNullOrWhiteSpace(preview) ? command.Description : preview;
   }
 
@@ -423,37 +473,43 @@ internal sealed class SlashCommandsFeature : IPaletteFeature
   /// <summary>Keys for the open list. Returns true when the list used the key.</summary>
   private bool OnKey(Keys key)
   {
-    if (_palette == null || _popup is not { Visible: true } || _popup.Selected is not { } selected) return false;
+    if (_palette == null || _popup is not { Visible: true } || _popup.Items.Count == 0) return false;
+    var text = _palette.InputText;
+    var typed = _popup.Items[0].Command;
 
     switch (key)
     {
       case Keys.Down:
-        _popup.Move(+1);
-        _popup.SetDetail(DetailFor(_popup.Selected, _palette.InputText));
-        return true;
       case Keys.Up:
-        _popup.Move(-1);
-        _popup.SetDetail(DetailFor(_popup.Selected, _palette.InputText));
+        _popup.Move(key == Keys.Down ? +1 : -1);
+        _popup.SetDetail(DetailFor(_popup.Selected, typed, text));
         return true;
       case Keys.Tab:
-        Complete(selected);
+        Complete(_popup.Selected ?? _popup.Items[0]);
         return true;
       case Keys.Escape:
-        _dismissedFor = _palette.InputText;
+        _dismissedFor = text;
         Hide();
         return true;
       case Keys.Enter:
-        Run(selected, SlashMatcher.IsListing(_palette.InputText) ? "" : ArgsOf(_palette.InputText));
+        if (_popup.Selected is not { } row) return false;   // values listed, none chosen: Send runs what was typed
+        Run(row.Command, ArgsFor(row, text));
         return true;
     }
     return false;
   }
 
-  /// <summary>Put the command's name in the box, ready for arguments. A command without arguments runs on Enter.</summary>
-  private void Complete(SlashCommand command)
+  /// <summary>
+  /// Tab or a click: put the command's name, or the value, in the box, ready for the next argument.
+  /// A finished command runs on Enter.
+  /// </summary>
+  private void Complete(SlashRow row)
   {
     if (_palette == null) return;
-    _palette.InputText = "/" + command.Name + " ";
+    var text = _palette.InputText;
+    _palette.InputText = row.Choice != null && _completion != null
+      ? "/" + row.Command.Name + " " + _completion.ArgsWith(SlashMatcher.RawArgs(text), row.Choice) + " "
+      : "/" + row.Command.Name + " ";
     _palette.FocusInput();
   }
 
