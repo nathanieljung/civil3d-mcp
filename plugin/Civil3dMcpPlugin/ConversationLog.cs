@@ -203,6 +203,7 @@ internal sealed partial class ConversationLog
     if (_live != null) return;
     _turns.Clear();
     _box.Clear();
+    (_box as ConversationBox)?.InvalidateOverlay();
   }
 
   // ---- Turn lifecycle ------------------------------------------------------
@@ -460,14 +461,33 @@ internal sealed partial class ConversationLog
 
   public void SetAll(bool expanded)
   {
-    foreach (var turn in _turns)
+    var turns = _turns.Where(t => t.Groups.Any(g => g.CanExpand && g.Expanded != expanded)).ToList();
+    if (turns.Count == 0) return;
+
+    // One frozen redraw for all the turns: freezing, keeping the view and repainting per turn
+    // made this take about a minute in a 150-task conversation (PaletteBench)
+    var scroll = GetScroll();
+    SetRedraw(false);
+    _batch++;
+    try
     {
-      var changed = turn.Groups.Where(g => g.CanExpand && g.Expanded != expanded).ToList();
-      if (changed.Count == 0) continue;
-      foreach (var g in changed) g.Expanded = expanded;
-      Render(turn, keepView: true);
+      foreach (var turn in turns)
+      {
+        foreach (var g in turn.Groups.Where(g => g.CanExpand)) g.Expanded = expanded;
+        Render(turn, keepView: true);
+      }
+    }
+    finally
+    {
+      _batch--;
+      _box.Select(Math.Min(_box.TextLength, turns[0].Start), 0);
+      SetScroll(scroll);
+      SetRedraw(true);
+      _box.Invalidate();
     }
   }
+
+  private int _batch;   // above 0: Render leaves freezing, the view and repainting to the caller
 
   private (Turn Turn, Group? Group, ToolStep? Step, TurnAction? Action)? HitTest(Point location)
   {
@@ -839,8 +859,9 @@ internal sealed partial class ConversationLog
     var runs = BuildRuns(turn);
     bool wasAtEnd = turn.Start + turn.Length >= _box.TextLength;
 
-    var scroll = GetScroll();
-    SetRedraw(false);
+    bool batch = _batch > 0;   // SetAll freezes drawing and keeps the view once for all its turns
+    var scroll = batch ? Point.Empty : GetScroll();
+    if (!batch) SetRedraw(false);
     int newLength = runs.Sum(r => r.Text.Length);
     try
     {
@@ -866,7 +887,8 @@ internal sealed partial class ConversationLog
       }
 
       // Restore the view before drawing resumes, so the jump never shows
-      if (keepView || !wasAtEnd)
+      if (batch) { }
+      else if (keepView || !wasAtEnd)
       {
         _box.Select(turn.Start, 0);
         SetScroll(scroll);
@@ -879,13 +901,18 @@ internal sealed partial class ConversationLog
     }
     finally
     {
-      SetRedraw(true);
-      _box.Invalidate();
+      if (!batch)
+      {
+        SetRedraw(true);
+        _box.Invalidate();
+      }
     }
   }
 
   private void Replace(int start, int length, IReadOnlyList<Run> runs)
   {
+    // Text before the end moves: the code overlay measures its shapes again
+    (_box as ConversationBox)?.InvalidateOverlay();
     // A read-only RichTextBox ignores replacing a selection with "", so lift it for the edit
     _box.ReadOnly = false;
     try
@@ -911,6 +938,71 @@ internal sealed partial class ConversationLog
   }
 
   private void InsertRunsCore(int position, IReadOnlyList<Run> runs)
+  {
+    if (runs.Count > 1 && TryInsertRtf(position, runs)) return;
+    InsertRunsOneByOne(position, runs);
+  }
+
+  private static float? _screenDpi;
+  private bool _rtfFailed;   // the one-call insert misbehaved once: stay on the per-run path
+
+  /// <summary>False forces the per-run path (PaletteBench compares the two).</summary>
+  internal static bool UseRtfInsert = true;
+
+  /// <summary>
+  /// Insert the runs as one RTF fragment (one RichEdit call instead of about seven per run).
+  /// False, with nothing inserted, when the inserted length doesn't match the runs.
+  /// </summary>
+  private bool TryInsertRtf(int position, IReadOnlyList<Run> runs)
+  {
+    if (_rtfFailed || !UseRtfInsert) return false;
+    try
+    {
+      _screenDpi ??= ScreenDpi();
+      var code = Fonts.Resolve(Theme.Current.CodeFontFamily, "Consolas");
+      var page = _box.BackColor;
+      var rtfRuns = new List<RtfRun>(runs.Count);
+      int expected = 0;
+      foreach (var run in runs)
+      {
+        var family = run.Symbol ? "Segoe UI Symbol" : run.Mono ? code : _box.Font.FontFamily.Name;
+        var size = (run.Mono ? Theme.Current.CodeFontSize * _box.Font.Size / Theme.Current.FontSize : _box.Font.Size) * run.Scale;
+        rtfRuns.Add(new RtfRun(run.Text, run.Color, run.Back ?? page, family, size, run.Bold, run.Italic, run.Underline, run.Strike,
+          RtfFragment.Twips(run.Indent, _screenDpi.Value), RtfFragment.Twips(run.Hang, _screenDpi.Value)));
+        expected += run.Text.Replace("\r", "").Length;
+      }
+
+      int before = _box.TextLength;
+      _box.Select(position, 0);
+      _box.SelectedRtf = RtfFragment.Build(rtfRuns);
+      int inserted = _box.TextLength - before;
+      if (inserted == expected) return true;
+
+      // Not what was asked for (an extra paragraph mark, say): take it out and use the per-run path
+      PluginLogWrite($"Conversation: one-call insert gave {inserted} characters for {expected}; using the per-run path from now on.");
+      if (inserted > 0) { _box.Select(position, inserted); _box.SelectedText = ""; }
+      _rtfFailed = true;
+      return false;
+    }
+    catch (Exception ex)
+    {
+      PluginLogWrite("Conversation: one-call insert failed, using the per-run path: " + ex.Message);
+      _rtfFailed = true;
+      return false;
+    }
+  }
+
+  private static float ScreenDpi()
+  {
+    using var g = Graphics.FromHwnd(IntPtr.Zero);
+    return g.DpiX;
+  }
+
+  /// <summary>Logging is the plugin's; the bench and tests compile this file without it.</summary>
+  internal static Action<string>? Log;
+  private static void PluginLogWrite(string message) => Log?.Invoke(message);
+
+  private void InsertRunsOneByOne(int position, IReadOnlyList<Run> runs)
   {
     foreach (var run in runs)
     {
@@ -985,6 +1077,7 @@ internal sealed partial class ConversationLog
       _box.BackColor = now.Background;
       _box.ForeColor = now.Text;
       _box.Rtf = rtf;
+      (_box as ConversationBox)?.InvalidateOverlay();
       _box.Select(Math.Min(selStart, _box.TextLength), selLength);
     }
     finally

@@ -1,6 +1,6 @@
 # Faster palette UI
 
-**Status:** scoped. **Goal:** the conversation stays quick to stream, scroll and click in a long session (hundreds of
+**Status:** in progress (phase 0 built on `feat/faster-palette-ui`, not yet tried in Civil 3D). **Goal:** the conversation stays quick to stream, scroll and click in a long session (hundreds of
 tasks, or a resumed conversation), without rewriting the whole palette.
 
 ## What the palette has today
@@ -61,6 +61,62 @@ WebView2, checked on this machine:
 Still unknown: where the time actually goes; whether a WebView2 control inside a `PaletteSet` has focus, keyboard or
 DPI problems in AutoCAD (forum threads mention focus issues with palettes); how long WebView2 takes to start the first
 time in a session.
+
+## Phase 0 results (2026-12-29)
+
+`plugin/PaletteBench` hosts the real `ConversationBox` and `ConversationLog` (compiled from the plugin's source, like
+the tests) and plays a synthetic session at full speed: thinking, 3 to 6 tool calls with results and approvals, a
+progress note streamed in 8-character pieces before each call, and a streamed Markdown recap with a table, a code
+block and inline code. It times every call, the paint it causes and the message pump, early (tasks 1 to 50) and late
+(the last 50), then whole-log operations. `--micro` times single RichEdit calls; `--snapshot` saves a picture of the
+box (PrintWindow) and its RTF; `--per-run` forces the old insert path; `--focus-log` puts the focus in the
+conversation. Run it from `plugin/PaletteBench`: `dotnet run -c Release -- --tasks 150 --out results.md`.
+
+What it found, in order of size:
+
+1. **The code overlay** (rounded frames for code) ran in full on every `WM_PAINT`, and streaming scrolls (so
+   repaints) on every piece. Each frame drawn straight to the window cost about 2 ms, and every visible one was redrawn
+   even when only a strip had scrolled into view. A note piece took 96 ms with it, 6 ms without. Fixed: shapes are
+   measured once in document coordinates and kept until text before the end changes (`InvalidateOverlay`, called by
+   `Replace`, `Clear` and `ApplyTheme`; also on a width or font change or shorter text), only the update region is
+   redrawn, and drawing goes to an off-screen buffer copied once. Note pieces: 7 to 18 ms.
+2. **Focus in the conversation** makes every RichEdit edit 10 to 35 times slower (`SelectionColor` 1.4 ms against
+   0.04 ms; `SelectedText` 3.5 against 0.55). Not a hook DLL (none is loaded) and not drawing or RichEdit
+   notifications (freezing and `EM_SETEVENTMASK 0` changed nothing); hiding the window or moving the focus did. A click
+   on a work line, step or link left the focus there. Fixed: after such a click the focus goes back to the message box
+   (not after a click on plain text, and not when the click opened the step viewer).
+3. **Turn re-draws** made about seven RichEdit calls per run, with a new `Font` per run. Now a turn is built as one
+   RTF fragment (`RtfFragment`, unit tested) and inserted with one `SelectedRtf`; if the inserted length is ever not
+   the runs' length, it is taken out, the per-run path is used from then on and the plugin log says so. The pictures
+   and RTF of both paths match (the RTF differs only in font table bookkeeping).
+4. **Expand all / collapse all** re-drew turn by turn, each freezing drawing, keeping the view and repainting. Now one
+   frozen pass.
+5. `DetectUrls` made no measurable difference; left on.
+
+150 tasks (170,000 characters), focus in the message box, ms:
+
+| | main | overlay fix | + one-call insert | + batched expand all |
+|---|---:|---:|---:|---:|
+| Whole run | 751 s | 197 s | 202 s | 204 s |
+| Note piece, late p95 | 283 | 18 | 12 | 26 |
+| End of turn, late p50 | 202 | 183 | 15 | 11 |
+| Tool call, late p50 | 16 | 15 | 9 | 9 |
+| Re-draw first turn | 258 | 154 | 10 | |
+| Expand all | 58,239 | 62,928 | 2,589 | 1,720 |
+| Theme change | 318 | 195 | 255 | 379 |
+| Longest message pump stall | 31,682 | 3 | 2 | |
+
+Run to run, single figures vary by about 2x on this machine; the large changes are well outside that. Late figures no
+longer grow with the log. GDI handles stay flat (41 to 73). Not measured by the bench: the focus fix (it doesn't
+click) and real stream timing (it plays at full speed).
+
+Left as is: the theme change (about 0.3 s at 150 tasks, rare), and the off-screen copy reading the window back
+(about 4 ms per paint that has code in it; avoidable only by painting RichEdit into our own buffer).
+
+Conclusion: the RichTextBox log is fast enough with these fixes; speed alone doesn't call for WebView2. The reason
+to move is how it looks: the overlay exists only because RichTextBox can't draw rounded, padded code, and the same
+limit applies to tables, images, hover states and animation. No more effects painted over the RichTextBox; phase 1
+(the hosting spike) decides whether the conversation moves to WebView2.
 
 ## Design
 
