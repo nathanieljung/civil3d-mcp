@@ -51,6 +51,15 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="$(RoslynVersion)" />
   </ItemGroup>
 
+  <!--
+    WebView2 (the CLAUDEWEBTEST spike, docs/features/faster-palette-ui.md phase 1). The same version
+    Civil 3D 2027 ships in C3D\Dynamo\Core: .NET loads one version per process, so whichever of the
+    plugin and Dynamo loads it first decides it for both.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2478.35" />
+  </ItemGroup>
+
   <!-- Skills the palette installs into %USERPROFILE%\.claude\skills and turns on the first time it runs -->
   <ItemGroup>
     <Content Include="DefaultSkills\**\*" CopyToOutputDirectory="PreserveNewest" />

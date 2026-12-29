@@ -127,6 +127,31 @@ a `ConversationBox` and feed it a recorded stream: a synthetic 500-task log (too
 tables and code blocks) and a captured real `claude -p` stream played back at real speed and at full speed. Recommendation:
 build this harness; it is also the regression check for every change below.
 
+### Phase 1 spike: `CLAUDEWEBTEST` (built 2026-12-29, Civil 3D 2027 only)
+
+`WebViewSpike.cs` opens a separate "Claude WebView2 test" palette: a WebView2 (package 1.0.2478.35, the version in
+`C3D\Dynamo\Core`, user data in `%LOCALAPPDATA%\Civil3dMcp\webview2`) showing a mock conversation styled from the
+current theme (CSS variables), a message box and buttons under it, and a diagnostics line (also in the plugin log):
+runtime version, environment and control start times, time to the page, and which WebView2 assemblies loaded from
+where. "Stream 3,000 deltas" posts small messages from C# the way a real view would get its updates; the page reports
+how long it took to draw them. Clicking a step sends a message back, and the cursor returns to the message box.
+
+Checklist (each a pass, a fail or a note):
+
+1. Start-up: `CLAUDEWEBTEST` in a fresh session (first time) and again (second palette open); the times in the line.
+2. Assemblies: WebView2.Core and WinForms both 1.0.2478.35; where from (the plugin's folder or Dynamo's).
+3. Typing: in the message box, Enter, Shift+Enter, Backspace, arrows, Ctrl+A, Ctrl+V; nothing reaches AutoCAD's
+   command line. Then click in the page and type: where do keys go?
+4. Copy: select text in the page, Ctrl+C and the right-click menu; paste into Notepad.
+5. Clicks: open and close the groups, click a step (its name shows in the line, the cursor goes back to the box).
+6. Look: sharp text and borders at your display scaling; rounded code, the table, hover highlight, the pulsing dot.
+7. Stream: "Stream 3,000 deltas"; the times in the line; does the palette or AutoCAD stall?
+8. Docking: dock left and right, float, auto-hide, resize narrow and wide; the page keeps up and stays sharp.
+9. Two screens with different scaling, if available: drag the floating palette across.
+10. Dynamo: with the test palette open, start Dynamo and open a graph; then the other order (Dynamo first, then
+    `CLAUDEWEBTEST`) in a fresh session.
+11. Close the palette and reopen it; close Civil 3D: no error, no hang.
+
 ### Cheap wins inside WinForms (try before any rewrite)
 
 - Batch UI updates: the reader thread appends events to a queue, and one `Post` drains it (about every 30 to 50 ms).
@@ -159,7 +184,7 @@ build this harness; it is also the regression check for every change below.
 | Phase | Scope | Why this order |
 |---|---|---|
 | 0. Profile and cheap wins | Harness with a synthetic 500-task log and a replayed real stream; measure time per delta, per `Render`, per paint, GDI handle count, and UI thread stalls (`Stopwatch` around `Render`, `RenderRecap`, `WndProc`; PerfView or `dotnet-trace` on the harness). Then try batching, the incremental delta checks, the paint cache, the font cache and `DetectUrls` off, one at a time | Tells whether the RichTextBox is the problem at all; the cheap wins may be enough |
-| 1. WebView2 spike | A WebView2 inside the palette in Civil 3D 2027 and 2025, matching the shipped versions, with a user data folder under `%LOCALAPPDATA%`; check focus, typing in the input row, copy, DPI, docking and first start time; open Dynamo afterwards | The risks are all in hosting, not in the HTML |
+| 1. WebView2 spike | A WebView2 inside the palette in Civil 3D 2027 (2025 dropped 2026-12-29), matching the shipped version, with a user data folder under `%LOCALAPPDATA%`; check focus, typing in the input row, copy, DPI, docking and first start time; open Dynamo afterwards | The risks are all in hosting, not in the HTML |
 | 2. Conversation view | Messages, `MdRun` to HTML, click handling, theme, hover for `ViewImageFeature`, fallback to the RichTextBox | Only if phase 0 shows the log is still slow |
 | 3. Step viewer | Optional: the same view for `StepViewer`'s result and code panes | Separate window, less used |
 
