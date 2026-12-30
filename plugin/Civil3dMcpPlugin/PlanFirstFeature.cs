@@ -138,7 +138,9 @@ internal sealed class PlanFirstFeature : IPaletteFeature
       "or a restriction on the request, so never tell the user you are blocked or can't make the change. " +
       "If the request needs no civil3d_execute (questions, lessons, notes, read-only results), answer directly and do " +
       "not ask the user to click Go. civil3d_lessons (add, search, read) is not a drawing change and needs no plan approval. " +
-      "Otherwise, in this order: (1) run any civil3d_query calls you need; (2) call civil3d_propose_plan once with the " +
+      "Otherwise, in this order: (1) run any civil3d_query calls you need, and if a choice the plan depends on is still " +
+      "unclear (object, surface, station range, design value), ask with AskUserQuestion so the plan comes back complete; " +
+      "(2) call civil3d_propose_plan once with the " +
       "steps (it shows the Go and Adjust plan buttons; call it for every new plan, even if you proposed one earlier in " +
       "the conversation; never call it when there is no drawing change); (3) write the full " +
       "numbered plan as your FINAL message and ask the user to click Go or adjust the plan. The user must be able to read " +

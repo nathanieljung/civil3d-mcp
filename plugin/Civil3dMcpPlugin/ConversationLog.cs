@@ -366,6 +366,7 @@ internal sealed partial class ConversationLog
       "civil3d_query" => ("civil3d_query", "Read the drawing"),
       "civil3d_execute" => ("civil3d_execute", "Changed the drawing"),
       "civil3d_skills" => ("civil3d_skills", "Looked up code skills"),
+      AskQuestions.ToolName => (AskQuestions.ToolName, "Asked you"),
       _ when shortName.Contains(": ") => ("server:" + shortName[..shortName.IndexOf(": ")], "Used " + shortName[..shortName.IndexOf(": ")]),
       _ => (shortName, shortName),
     };
@@ -374,6 +375,9 @@ internal sealed partial class ConversationLog
     var prefix = $"→ {shortName}";
     var text = summary.StartsWith(prefix, StringComparison.Ordinal) ? summary[prefix.Length..].TrimStart(':', ' ') : summary;
     if (text.Length == 0) text = shortName.Contains(": ") ? shortName[(shortName.IndexOf(": ") + 2)..] : shortName;
+    // A question shows what was asked, then (once answered) the answer
+    if (shortName == AskQuestions.ToolName && AskQuestions.Parse(input) is { Count: > 0 } asked)
+      text = string.Join(" / ", asked.Select(q => q.Text));
 
     GetGroup(turn, key, label).Steps.Add(new ToolStep { Text = text, ToolName = toolName, ToolUseId = toolUseId, Input = input });
     Render(turn);
@@ -392,6 +396,7 @@ internal sealed partial class ConversationLog
     step.Clock.Stop();
     step.Result = result;
     step.IsError = isError;
+    if (step.ShortName == AskQuestions.ToolName && !isError) step.Text = AskQuestions.Summary(result);
     Render(turn, keepView: !turn.Live);
     StepsChanged?.Invoke(turn);
   }

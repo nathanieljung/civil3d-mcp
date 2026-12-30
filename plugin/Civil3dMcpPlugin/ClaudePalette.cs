@@ -442,6 +442,8 @@ internal sealed partial class ClaudePaletteControl : UserControl
   {
     var text = _input.Text.Trim();
     if (text.Length == 0) return;
+    // While Claude's question is open, what's typed is the answer to it
+    if (!newConversation && AnswerQuestion(text)) { _input.Clear(); return; }
     // Slash commands first: some (like /stop) run while Claude works, and they keep their text when they can't
     if (!newConversation && BeforeSubmit?.Invoke(text) == true) return;
     if (IsBusy || ClaudeSession.IsRunning)
@@ -473,7 +475,9 @@ internal sealed partial class ClaudePaletteControl : UserControl
     }
     else
     {
-      // The turn is over: draw it with its recap and footer
+      // The turn is over (or was stopped): a question still open can't be answered any more
+      CloseQuestions();
+      // Draw the turn with its recap and footer
       _conversation.EndTurn();
       _spinnerTimer.Stop();
       _turnClock.Stop();
