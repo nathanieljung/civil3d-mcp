@@ -69,6 +69,8 @@ internal sealed class WebConversationView : UserControl, IConversationPage
 
   private WebConversationView()
   {
+    // Fill the palette's conversation area (a UserControl starts at 150 x 150)
+    Dock = DockStyle.Fill;
     BackColor = Theme.Current.Background;
     _web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Theme.Current.Background, AllowExternalDrop = false };
     Controls.Add(_web);
