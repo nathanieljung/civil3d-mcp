@@ -130,8 +130,8 @@ internal sealed partial class ConversationLog
   /// <summary>One turn as HTML. Things that can be clicked carry data-act: g:&lt;group&gt;, s:&lt;step order&gt;, a:&lt;action&gt;.</summary>
   internal string TurnHtml(Turn turn)
   {
-    // The prompt and the work lines hang on a rail (the page draws it): the prompt is its first
-    // station, each work line a station after it; the recap follows below the rail
+    // The whole turn hangs on a rail (the page draws it): the prompt is its first station, each work
+    // line a station after it, the recap runs beside it, and the first footer line is the end station
     var html = new StringBuilder("<div class=\"rail\">");
     if (turn.Prompt.Length > 0)
       html.Append("<div class=\"prompt\"><span class=\"ptext\">").Append(Enc(turn.Prompt)).Append("</span></div>");
@@ -171,15 +171,15 @@ internal sealed partial class ConversationLog
     }
 
     foreach (var error in turn.Errors) html.Append("<div class=\"error\">").Append(Lines(error)).Append("</div>");
-    html.Append("</div>");
 
     turn.TextShown = turn.Text.ToString().Trim();
     html.Append("<div class=\"recap\">").Append(MarkdownRenderer.RenderHtml(turn.TextShown)).Append("</div>");
 
     if (!turn.Live)
     {
-      foreach (var (text, color) in turn.Footer)
-        html.Append($"<div class=\"foot {RoleClass(color)}\">").Append(Lines(text)).Append("</div>");
+      // The first footer line ("done in 31.0s") is the rail's end station; a live turn's rail stays open
+      for (int i = 0; i < turn.Footer.Count; i++)
+        html.Append($"<div class=\"foot {RoleClass(turn.Footer[i].Color)}{(i == 0 ? " end" : "")}\">").Append(Lines(turn.Footer[i].Text)).Append("</div>");
       if (turn.Actions.Count > 0)
       {
         html.Append("<div class=\"actions\">");
@@ -193,7 +193,7 @@ internal sealed partial class ConversationLog
         html.Append("</div>");
       }
     }
-    return html.ToString();
+    return html.Append("</div>").ToString();
   }
 
   // ---- From the page ---------------------------------------------------------------

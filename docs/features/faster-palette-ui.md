@@ -213,7 +213,9 @@ high-DPI and a second monitor if available, and the time to open the palette a s
 - Design (2026-12-30): colors and fonts are the palette theme's only, so skins carry over. Each turn hangs on a rail,
   like stations on an alignment: the prompt (in the user's color, semibold, no "You" label or box) is the first
   station, each work line a station after it, and a running group's station pulses (the only motion not caused by a
-  click). The recap follows below at full reading width (76 characters at most), aligned with the prompt text. The
+  click). The recap runs beside the rail at full reading width (76 characters at most), and the first footer line
+  ("done in 31.0s") is the end station; a running turn has none, so its rail stays open. Links and buttons sit after
+  the end, off the rail. Each piece draws its own stretch of line, so rail pieces are spaced with padding, not margins. The
   first button under a turn is filled (Go), later ones outlined (Adjust plan). Prompts longer than six lines (pasted
   handoff notes) are trimmed, with "Show all". No fade-ins; reduced motion is respected; keyboard focus is visible.
 

@@ -30,16 +30,22 @@
   .line.error { color: var(--error); } .line.info { color: var(--info); }
   .turn { margin: 0 0 22px; }
 
-  /* The rail: the prompt is the first station, each work line a station after it */
+  /* The rail: the prompt is the first station, each work line a station after it, the reply runs beside it and the
+     first footer line ("done in 31.0s") is the end station. A running turn has no end station: its rail stays open.
+     Each piece draws its own stretch of the line, so the pieces are spaced with padding, never margins (a gap). */
   .rail { position: relative; padding-left: var(--gutter); }
-  .rail::before { content: ""; position: absolute; left: 4px; top: .75em; bottom: .7em; width: 1px; background: var(--rail); }
-  .rail:has(> :only-child)::before { display: none; }
   .rail > * { position: relative; }
-  .rail > *::before { content: ""; position: absolute; left: calc(-1 * var(--gutter) + 2px); top: .55em; width: 5px; height: 5px;
+  .rail > *::after { content: ""; position: absolute; left: calc(-1 * var(--gutter) + 4px); top: 0; bottom: 0; width: 1px; background: var(--rail); }
+  .rail > :first-child::after { top: .75em; }
+  .rail > :only-child::after, .rail > .end ~ *::after { display: none; }
+  .rail > .end::after { bottom: auto; height: calc(8px + .7em); }
+  .rail > *::before { content: ""; position: absolute; z-index: 1; left: calc(-1 * var(--gutter) + 2px); top: .55em; width: 5px; height: 5px;
     border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 1px var(--rail); }
+  .rail > .recap::before, .rail > .actions::before, .rail > .foot:not(.end)::before { display: none; }
+  .rail > .end::before { top: calc(8px + .4em); width: 7px; height: 7px; left: calc(-1 * var(--gutter) + 1px); background: var(--detail); box-shadow: none; }
 
   /* The user's message: the turn's heading, in the user's color, at the first station */
-  .prompt { color: var(--user); font-weight: 600; line-height: 1.4; margin: 0 0 5px; }
+  .prompt { color: var(--user); font-weight: 600; line-height: 1.4; padding-bottom: 5px; }
   .rail > .prompt::before { left: calc(-1 * var(--gutter)); top: .38em; width: 9px; height: 9px; background: var(--user); box-shadow: none; }
   .ptext { white-space: pre-wrap; overflow-wrap: anywhere; }
   .prompt.clamped .ptext { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
@@ -56,7 +62,7 @@
   /* A running group: its station pulses (the page's only motion that isn't a response to a click) */
   .rail > .group.running::before { background: var(--spinner); box-shadow: 0 0 0 1px var(--spinner); animation: pulse 1.1s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
-  .steps { margin: 1px 0 5px .9em; }
+  .steps { padding: 1px 0 5px .9em; }
   .step { color: var(--detail); padding: 1px 6px; margin-left: -6px; border-radius: 4px; overflow-wrap: anywhere; }
   .step.tool { cursor: pointer; }
   .step.tool:hover { background: var(--hover); color: var(--text); }
@@ -68,11 +74,12 @@
   .step.thought { font-style: italic; }
   .step.note { padding-top: 2px; padding-bottom: 2px; }
   .step.note > :first-child { margin-top: 0; } .step.note > :last-child { margin-bottom: 0; }
-  .rail > .error { color: var(--error); font-size: .93em; margin: 2px 0; overflow-wrap: anywhere; }
+  .rail > .error { color: var(--error); font-size: .93em; padding: 2px 0; overflow-wrap: anywhere; }
   .rail > .error::before { background: var(--error); box-shadow: none; }
 
   /* Claude's reply: full reading width, aligned with the prompt's text */
-  .recap { margin: 8px 0 0 var(--gutter); max-width: 76ch; overflow-wrap: anywhere; }
+  .recap { padding-top: 8px; max-width: calc(76ch + var(--gutter)); overflow-wrap: anywhere; }
+  .recap > :last-child { margin-bottom: 0; }
   .recap:empty { display: none; }
   p { margin: 0 0 .6em; }
   .h { font-weight: 600; line-height: 1.3; margin: .9em 0 .35em; }
@@ -109,9 +116,10 @@
   th.r, td.r { text-align: right; font-variant-numeric: tabular-nums; } th.c, td.c { text-align: center; }
 
   /* After the turn: "done in 31.0s", then links and buttons. The first button leads; the rest are outlined. */
-  .foot { margin: 4px 0 0 var(--gutter); font-size: .86em; color: var(--detail); }
+  .foot { padding-top: 2px; font-size: .86em; color: var(--detail); }
+  .foot.end { padding-top: 8px; }
   .foot.info { color: var(--info); } .foot.error { color: var(--error); }
-  .actions { margin: 6px 0 0 var(--gutter); display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: .93em; }
+  .actions { padding-top: 6px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: .93em; }
   .act { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: pointer; }
   .act.off { color: var(--detail); text-decoration: none; cursor: default; }
   .act.btn { text-decoration: none; padding: 3px 14px; border-radius: 5px; background: var(--accent); color: var(--accent-text); font-weight: 600; }
