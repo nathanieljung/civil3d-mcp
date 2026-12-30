@@ -134,7 +134,9 @@ Not done: hovering a `[file: …]` marker in the conversation shows nothing (the
 5. ✕ on a chip removes it; the chips are gone after sending; the prompt shows `[file: …]` markers.
 6. A follow-up message about the file ("what was on page 2?") is answered without attaching it again.
 7. History: reopen that conversation; its first message shows the markers.
-8. Classic view (Settings > Appearance): drops on the conversation still attach.
+
+The classic view (RichTextBox) gets drops the same way as the other controls, but won't be tested (decided
+2026-12-30): if it doesn't take them there, that's accepted.
 
 ## Phases
 
