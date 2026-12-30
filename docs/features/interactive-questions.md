@@ -115,11 +115,15 @@ The user asked for typed fields right after phase 3 (rather than waiting to see 
     "1,250" and checks min and max.
   - text: a box the width of the panel.
   - station range: From and To boxes (`TryParseStation`: "12+34.56", "12+00" or "1234.56"; the end after the start),
-    then Pick in drawing and Next. **Pick in drawing** (asked for by the user while this was built): pick the start,
-    then the end, each on an alignment in plan (`Alignment.StationOffset` at the picked point) or in a profile view,
-    or on a profile shown in one (`ProfileView.FindStationAndElevationAtXY`; for a profile, the view under the point).
-    Both on the same alignment; the stations fill the boxes (in order), to check or change before Next, and the
-    answer ends with `on alignment "<name>"`. Typing in a box afterwards drops the alignment.
+    then Pick in drawing and Next. **Pick in drawing** (asked for by the user while this was built;
+    `DrawingPicker.PickStationRange`) is three clicks: the alignment in plan, or the profile view (a profile line
+    inside a view selects that view); then the start point and the end point (a rubber band from the start). On an
+    alignment a point may be off the line: its station is square to the alignment (`Alignment.StationOffset`). In a
+    profile view it's the station under the point (`ProfileView.FindStationAndElevationAtXY`). A point beyond the
+    alignment's ends or the view's range is refused. The stations fill the boxes (in order), to check or change
+    before Next, and the answer ends with `on alignment "<name>"`. Typing in a box afterwards drops the alignment.
+    (First version: each station was a click on the alignment line itself, so offset points couldn't be picked;
+    changed at the user's request.)
   - pick: Pick in drawing (`DrawingPicker.Pick`: `Editor.GetEntity`, limited to the object type's classes, the focus
     moved to the drawing first); the answer is `<type> "<name>" (handle <h>, layer <l>)`, and picking answers.
   - Typed answers in the message box are checked the same way (a station range as "10+00 to 25+00"); one that isn't
@@ -130,9 +134,10 @@ The user asked for typed fields right after phase 3 (rather than waiting to see 
 To try in Civil 3D (restart first):
 
 1. "Make the pond deeper" (or similar): a number with ft; try a value outside the limits, then a good one.
-2. "Label the corridor between two stations": type a range; then Pick in drawing, start and end on an alignment in plan.
-3. The same with picks in a profile view, and once on the profile line inside the view.
-4. Picks on two different alignments: the panel says so.
+2. "Label the corridor between two stations": type a range; then Pick in drawing: the alignment, then a start
+   point off the alignment and an end point.
+3. The same with a profile view (and once by clicking the profile line inside the view).
+4. A point beyond the alignment's ends, or outside the view: the panel says so.
 5. "Which alignment is the centerline?" style: Pick in drawing with the object type; Esc to cancel a pick.
 6. A typed answer in the message box (a number with a unit, a station range "10+00 to 25+00").
 7. Back after a typed answer: the value is filled back in.

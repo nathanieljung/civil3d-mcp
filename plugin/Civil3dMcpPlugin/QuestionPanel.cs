@@ -84,11 +84,11 @@ internal sealed class QuestionPanel : Panel
   public Func<AskQuestion, (string? Answer, string? Problem)>? Picker { get; set; }
 
   /// <summary>
-  /// Picks one station in the drawing (on an alignment in plan, or in a profile view), with the prompt to show:
-  /// the station and its alignment's name, or why there is none. Null: picking isn't available.
+  /// Picks a station range in the drawing (the alignment or profile view, then the start and end points):
+  /// both stations and the alignment's name, or why there are none. Null: picking isn't available.
   /// </summary>
   [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-  public Func<string, (double? Station, string? Alignment, string? Problem)>? StationPicker { get; set; }
+  public Func<(double? Start, double? End, string? Alignment, string? Problem)>? StationPicker { get; set; }
 
   /// <summary>Put the keyboard in the current question's field, if it has one. False when it has none.</summary>
   public bool FocusField()
@@ -357,18 +357,14 @@ internal sealed class QuestionPanel : Panel
         pickStations.Click += (_, _) =>
         {
           if (StationPicker == null) return;
-          // The start, then the end, each on an alignment in plan or in a profile view; both on the same alignment
-          var (a, alignA, whyA) = StationPicker("Pick the start station (on an alignment in plan, or in a profile view)");
-          if (a == null) { if (whyA != null) ShowProblem(whyA); return; }
-          start.Text = AskQuestions.FormatStation(a.Value);
-          var (b, alignB, whyB) = StationPicker("Pick the end station");
-          if (b == null) { if (whyB != null) ShowProblem(whyB); return; }
-          if (alignA != alignB) { ShowProblem($"The two picks were on different alignments ({alignA}, {alignB}). Pick both on the same one."); return; }
+          // The alignment or profile view, then the start and end points (see DrawingPicker.PickStationRange)
+          var (a, b, alignment, why) = StationPicker();
+          if (a == null || b == null) { if (why != null) ShowProblem(why); return; }
           if (b < a) (a, b) = (b, a);
           start.Text = AskQuestions.FormatStation(a.Value);
           end.Text = AskQuestions.FormatStation(b.Value);
-          _rangeAlignment = alignA;
-          onLine.Text = alignA != null ? "on " + alignA : "";
+          _rangeAlignment = alignment;
+          onLine.Text = alignment != null ? "on " + alignment : "";
           if (_problem != null) _problem.Visible = false;
           Fit();
           go?.Focus();

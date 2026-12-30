@@ -17,7 +17,7 @@ internal sealed partial class Bench
         Font = Form.Font,
         // Stand-ins so the pick buttons draw enabled (there's no drawing here)
         Picker = _ => (null, "No drawing here."),
-        StationPicker = _ => (null, null, "No drawing here."),
+        StationPicker = () => (null, null, null, "No drawing here."),
       };
       Form.Controls.Add(panel);
       var typed = _o.Typed switch

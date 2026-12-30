@@ -21,10 +21,10 @@ internal sealed partial class ClaudePaletteControl
         Font = Font,
         // Picking in the drawing (civil3d_ask): an object, or a station on an alignment or in a profile view
         Picker = q => (DrawingPicker.Pick(q, out var problem), problem),
-        StationPicker = prompt =>
+        StationPicker = () =>
         {
-          var (station, alignment) = DrawingPicker.PickStation(prompt, out var problem);
-          return (station, alignment, problem);
+          var (start, end, alignment) = DrawingPicker.PickStationRange(out var problem);
+          return (start, end, alignment, problem);
         },
       };
       FontChanged += (_, _) => _questionPanel.Font = Font;
