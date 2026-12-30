@@ -53,7 +53,9 @@ internal static class ClaudePalette
 /// </summary>
 internal sealed partial class ClaudePaletteControl : UserControl
 {
-  private readonly ConversationBox _log;
+  private ConversationBox? _log;            // the classic (RichTextBox) view, when the page isn't used
+  private readonly ContextMenuStrip _logMenu = new();
+  private string _pageSelection = "";        // text selected in the page when its menu was asked for
   private readonly PromptBox _input;
   private readonly PaletteButton _send;
   private readonly PaletteButton _stop;
@@ -101,56 +103,55 @@ internal sealed partial class ClaudePaletteControl : UserControl
     var theme = Theme.Current;
     Font = theme.CreateFont();
 
-    _log = new ConversationBox
-    {
-      Dock = DockStyle.Fill,
-      ReadOnly = true,
-      BorderStyle = BorderStyle.None,
-      BackColor = theme.Background,
-      ForeColor = theme.Text,
-      // Set explicitly so a palette font change never resets the conversation's formatting
-      Font = theme.CreateFont(),
-      DetectUrls = true,
-      HideSelection = false,
-    };
-
+    // The conversation: a WebView2 page (docs/features/faster-palette-ui.md, phase 2), or the classic
+    // RichTextBox view when the page is turned off in Settings > Appearance or WebView2 can't start
     ConversationLog.Log ??= PluginLog.Write;
-    _conversation = new ConversationLog(_log);
-    _log.CodeSpans = _conversation.InlineCodeSpans;
-    _log.CodeBlocks = _conversation.CodeBlockSpans;
-
-    // Click a work line ("▸ Read the drawing (4)") to list its steps, or a step to open its code
-    _log.MouseUp += (_, e) =>
+    IConversationPage? page = null;
+    if (AppearanceFeature.ClassicConversation) PluginLog.Write("Conversation: classic view (Settings > Appearance).");
+    else
     {
-      if (e.Button != MouseButtons.Left || _log.SelectionLength > 0) return;
-      // After a click on a line or link, the cursor goes back to the message box: every edit of the
-      // conversation costs 10 to 35 times more while it has the focus (measured with PaletteBench),
-      // so streaming stayed slow until the user clicked back. Not when the click opened a window
-      // (the step viewer has the focus then), and not for clicks on plain text (Ctrl+A, selecting)
-      if (_conversation.ClickAt(e.Location) && _log.Focused) BeginInvoke(new Action(FocusInput));
-    };
-    _log.MouseMove += (_, e) =>
-      _log.Cursor = _conversation.IsOverClickable(e.Location) ? Cursors.Hand : Cursors.IBeam;
+      string? why;
+      try { page = CreatePage(reason => BeginInvoke(new Action(() => FallBackToClassic(reason))), out why); }
+      catch (Exception ex) { why = ex.GetType().Name + ": " + ex.Message; }   // WebView2 assemblies missing
+      if (page == null) PluginLog.Write("Conversation: WebView2 not used, classic view instead: " + why);
+    }
+    if (page != null)
+    {
+      _conversation = new ConversationLog(page);
+      // After a click on a line or link the cursor goes back to the message box, unless the click
+      // opened a window (the step viewer has the focus then)
+      _conversation.PageClicked += () => BeginInvoke(new Action(() => { if (page.Control.ContainsFocus) FocusInput(); }));
+      _conversation.MenuRequested += (point, selection) => { _pageSelection = selection; _logMenu.Show(page.Control, point); };
+    }
+    else
+    {
+      var box = CreateClassicView();
+      _conversation = new ConversationLog(box);
+      box.CodeSpans = _conversation.InlineCodeSpans;
+      box.CodeBlocks = _conversation.CodeBlockSpans;
+    }
 
     _conversation.StepClicked += (turn, step) => StepViewer.ShowStep(_conversation, turn, step);
     _conversation.StepsChanged += turn => StepViewer.TurnChanged(turn);
 
-    var logMenu = new ContextMenuStrip();
+    var logMenu = _logMenu;
     var viewer = new ToolStripMenuItem("Open step viewer", null, (_, _) => StepViewer.ShowStep(_conversation, null, null));
     var expandAll = new ToolStripMenuItem("Expand all steps", null, (_, _) => _conversation.SetAll(expanded: true));
     var collapseAll = new ToolStripMenuItem("Collapse all steps", null, (_, _) => _conversation.SetAll(expanded: false));
-    var copy = new ToolStripMenuItem("Copy", null, (_, _) => _log.Copy());
+    var copy = new ToolStripMenuItem("Copy", null, (_, _) =>
+    {
+      if (_log != null) _log.Copy();
+      else if (_pageSelection.Length > 0) Clipboard.SetText(_pageSelection);
+    });
     logMenu.Items.AddRange(new ToolStripItem[] { viewer, new ToolStripSeparator(), expandAll, collapseAll, new ToolStripSeparator(), copy });
     logMenu.Opening += (_, _) =>
     {
       viewer.Enabled = _conversation.Turns.Any(t => t.ToolSteps.Any());
       expandAll.Enabled = _conversation.AnyCollapsed;
       collapseAll.Enabled = _conversation.AnyExpanded;
-      copy.Enabled = _log.SelectionLength > 0;
+      copy.Enabled = _log != null ? _log.SelectionLength > 0 : _pageSelection.Length > 0;
     };
-    _log.ContextMenuStrip = logMenu;
     PaletteRenderer.Attach(logMenu);
-    ScrollBarTheme.Follow(_log);
 
     _status = new Label { Dock = DockStyle.Fill, Padding = new Padding(4, 5, 4, 0), ForeColor = ToolColor, Text = "Ready", AutoEllipsis = true };
 
@@ -252,7 +253,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
 
     // Inset like Autodesk's panels; the host takes the palette's background color
     _logHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 6, 2, 0) };
-    _logHost.Controls.Add(_log);
+    _logHost.Controls.Add(_conversation.View);
     Controls.Add(_logHost);
     Controls.Add(_top);
     Controls.Add(_toolbar);
@@ -376,7 +377,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
   }
 
   /// <summary>The control the conversation is drawn in, for hover effects (see <see cref="ConversationLog.PromptAt"/>).</summary>
-  public Control ConversationView => _log;
+  public Control ConversationView => _conversation.View;
 
   /// <summary>Add a control (e.g. a chip) to the row just above the input. The row hides when nothing in it is visible.</summary>
   public void AddInputAccessory(Control control) => _accessories.Controls.Add(control);

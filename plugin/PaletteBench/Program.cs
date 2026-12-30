@@ -14,6 +14,7 @@ namespace PaletteBench;
 ///
 ///   dotnet run -c Release -- --tasks 500 --out results.md [--delta 8] [--width 420] [--height 900]
 ///                                        [--no-overlay] [--no-detect-urls] [--label "baseline"]
+///   dotnet run -c Release -- --html preview.html [--tasks 3] [--light]   (the WebView2 view: a static page to open or screenshot)
 /// </summary>
 internal static class Program
 {
@@ -29,7 +30,7 @@ internal static class Program
   }
 }
 
-internal sealed record Options(int Tasks, int Delta, int Width, int Height, bool Overlay, bool DetectUrls, string Out, string Label, bool Micro, bool FocusLog, bool PerRun, string? Snapshot)
+internal sealed record Options(int Tasks, int Delta, int Width, int Height, bool Overlay, bool DetectUrls, string Out, string Label, bool Micro, bool FocusLog, bool PerRun, string? Snapshot, string? Html, bool Light)
 {
   public static Options Parse(string[] args)
   {
@@ -50,11 +51,13 @@ internal sealed record Options(int Tasks, int Delta, int Width, int Height, bool
       args.Contains("--micro"),
       args.Contains("--focus-log"),
       args.Contains("--per-run"),
-      Get("--snapshot", "") is { Length: > 0 } snap ? snap : null);
+      Get("--snapshot", "") is { Length: > 0 } snap ? snap : null,
+      Get("--html", "") is { Length: > 0 } html ? html : null,
+      args.Contains("--light"));
   }
 }
 
-internal sealed class Bench
+internal sealed partial class Bench
 {
   private readonly Options _o;
   private readonly ConversationBox _box;
@@ -90,6 +93,13 @@ internal sealed class Bench
     // The palette's message box: it normally has the keyboard focus, not the conversation
     _input = new TextBox { Dock = DockStyle.Bottom, Multiline = true, Height = 60 };
     if (!o.Micro) Form.Controls.Add(_input);
+    if (o.Html != null)
+    {
+      if (o.Light) Theme.Set(Themes.AutodeskLight);
+      _log = new ConversationLog(_page);
+      Form.Shown += (_, _) => Form.BeginInvoke(new Action(RunHtml));
+      return;
+    }
     _log = new ConversationLog(_box);
     if (o.Overlay)
     {

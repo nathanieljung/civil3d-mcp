@@ -52,10 +52,11 @@
   </ItemGroup>
 
   <!--
-    WebView2 (the CLAUDEWEBTEST spike, docs/features/faster-palette-ui.md phase 1). The same version
-    Civil 3D ships in C3D\Dynamo\Core: .NET loads one version per process, so whichever of the
-    plugin and Dynamo loads it first decides it for both. 2027 ships 1.0.2478.35, 2025 1.0.2045.28
-    (2026 not checked).
+    WebView2 for the conversation view (WebConversationView.cs, docs/features/faster-palette-ui.md).
+    The same version Civil 3D ships in C3D\Dynamo\Core: .NET loads one version per process, so
+    whichever add-in loads it first decides it for everyone (on machines with ProjectWise, that's
+    ProjectWise's newer copy). Only API in this version is used. 2027 ships 1.0.2478.35, 2025
+    1.0.2045.28 (2026 not checked). Keep WebConversationView.Minimum in step.
   -->
   <PropertyGroup>
     <WebView2Version>1.0.2045.28</WebView2Version>
@@ -63,6 +64,11 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="$(WebView2Version)" />
+  </ItemGroup>
+
+  <!-- The conversation page (loaded with NavigateToString, so nothing is served from disk) -->
+  <ItemGroup>
+    <EmbeddedResource Include="ConversationPage.html" LogicalName="Civil3DMcpPlugin.ConversationPage.html" />
   </ItemGroup>
 
   <!-- Skills the palette installs into %USERPROFILE%\.claude\skills and turns on the first time it runs -->

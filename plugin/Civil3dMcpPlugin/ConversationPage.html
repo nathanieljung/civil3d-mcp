@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Claude conversation</title>
+<!-- The conversation view of the Claude palette (ConversationLog.Web.cs, WebConversationView.cs).
+     Colors and fonts come from the palette theme as custom properties in #theme; C# replaces
+     the placeholder below before loading the page, and sends {t:"theme"} on a theme change. -->
+<style id="theme">/*THEME*/</style>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: var(--size) / 1.45 var(--font); }
+  body { overflow-y: scroll; overflow-x: hidden; }
+  ::selection { background: var(--selection); color: var(--selection-text); }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 22%, var(--bg)); border-radius: 5px; border: 2px solid var(--bg); }
+  ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text) 38%, var(--bg)); }
+
+  main { padding: 4px 10px 18px 6px; }
+  .line { margin: 2px 0 6px; white-space: normal; }
+  .turn { margin: 0 0 14px; animation: in .18s ease-out; }
+  @keyframes in { from { opacity: 0; transform: translateY(3px); } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+  /* The user's message */
+  .prompt { margin: 10px 0 6px; padding: 5px 9px 6px; border-radius: 8px;
+    background: color-mix(in srgb, var(--user) 9%, var(--bg)); border-left: 3px solid var(--user); }
+  .prompt .you { display: block; color: var(--user); font-weight: 600; font-size: 85%; margin-bottom: 1px; }
+  .prompt .ptext { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  /* Work lines: "Read the drawing (4)", collapsed to one line each */
+  .group { margin: 1px 0; }
+  .gh { color: var(--muted); font-style: italic; padding: 1px 6px 1px 4px; border-radius: 5px; display: inline-block; max-width: 100%; }
+  .group.can > .gh { cursor: pointer; }
+  .group.can > .gh::before { content: "›"; display: inline-block; width: 1em; text-align: center; font-style: normal;
+    transition: transform .15s ease; }
+  .group.can.open > .gh::before { transform: rotate(90deg); }
+  .group:not(.can) > .gh { padding-left: calc(1em + 4px); }
+  .group.can > .gh:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
+  .group.running > .gh::after, .step.running .status::before {
+    content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--spinner);
+    margin: 0 0 1px 7px; vertical-align: middle; animation: pulse 1s ease-in-out infinite; }
+  .step.running .status::before { margin: 0 5px 1px 0; }
+  @keyframes pulse { 50% { opacity: .2; } }
+  .steps { margin: 1px 0 4px calc(1em + 4px); border-left: 1px solid color-mix(in srgb, var(--detail) 35%, transparent); padding-left: 8px; }
+  .step { color: var(--detail); padding: 1px 6px; border-radius: 5px; overflow-wrap: anywhere; }
+  .step.tool { cursor: pointer; }
+  .step.tool:hover { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
+  .step.bad, .step.bad:hover { color: var(--error); }
+  .step .status { margin-left: 7px; opacity: .85; font-size: 92%; }
+  .step .open { margin-left: 8px; color: var(--link); font-size: 88%; opacity: 0; transition: opacity .12s; }
+  .step.tool:hover .open { opacity: 1; }
+  .step.thought { white-space: normal; font-style: italic; }
+  .step.note > :first-child { margin-top: 0; }
+  .step.note > :last-child { margin-bottom: 0; }
+
+  .error { color: var(--error); margin: 4px 0; overflow-wrap: anywhere; }
+  .line.error, .line.info, .line.detail, .line.muted { margin: 2px 0 6px; }
+  .info { color: var(--info); }
+  .detail { color: var(--detail); }
+  .muted { color: var(--muted); }
+  .line.detail { font-style: italic; }
+
+  /* Claude's reply */
+  .recap { overflow-wrap: anywhere; }
+  .recap:empty { display: none; }
+  .recap, .step.note { margin-top: 6px; }
+  p { margin: 0 0 8px; }
+  .h { font-weight: 600; margin: 10px 0 5px; line-height: 1.25; }
+  .h1 { font-size: 135%; } .h2 { font-size: 118%; } .h3 { font-size: 105%; }
+  .li { display: grid; grid-template-columns: auto 1fr; column-gap: 6px; margin: 1px 0 1px calc(var(--lvl) * 1.3em); }
+  .li + p, .li + .h, .li + .code, .li + .table { margin-top: 8px; }
+  .mk { color: var(--muted); min-width: .8em; }
+  .mk.num { font-variant-numeric: tabular-nums; }
+  .mk.task { font-family: "Segoe UI Symbol", var(--font); }
+  .mk.task.done { color: var(--info); }
+  blockquote { margin: 4px 0 8px; padding: 1px 0 1px 10px; border-left: 3px solid color-mix(in srgb, var(--muted) 50%, transparent);
+    color: var(--muted); font-style: italic; }
+  hr { border: 0; border-top: 1px solid color-mix(in srgb, var(--detail) 45%, transparent); margin: 10px 0; }
+  a { color: var(--link); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  .badlink { text-decoration: underline dotted; }
+  code { font: var(--code-size) var(--code-font); background: var(--code); padding: 0 4px; border-radius: 4px;
+    border: 1px solid color-mix(in srgb, var(--text) 14%, var(--code)); }
+  .code { position: relative; margin: 6px 0 10px; border-radius: 7px; background: var(--code);
+    border: 1px solid color-mix(in srgb, var(--text) 14%, var(--code)); }
+  .code .lang { font-size: 82%; color: var(--detail); padding: 4px 10px 0; }
+  .code pre { margin: 0; padding: 6px 10px 8px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .code pre code { background: none; border: 0; padding: 0; font: var(--code-size) / 1.4 var(--code-font); }
+  .code .copy { position: absolute; top: 4px; right: 5px; font: 82% var(--font); color: var(--detail); background: var(--bg);
+    border: 1px solid color-mix(in srgb, var(--text) 18%, var(--code)); border-radius: 5px; padding: 1px 7px; cursor: pointer;
+    opacity: 0; transition: opacity .12s; user-select: none; }
+  .code:hover .copy { opacity: 1; }
+  .code .copy:hover { color: var(--text); }
+  .sx-keyword { color: var(--sx-keyword); } .sx-string { color: var(--sx-string); } .sx-comment { color: var(--sx-comment); font-style: italic; }
+  .sx-number { color: var(--sx-number); } .sx-type { color: var(--sx-type); }
+  .table { overflow-x: auto; margin: 6px 0 10px; }
+  table { border-collapse: collapse; font-size: 95%; }
+  th, td { padding: 3px 12px 3px 0; text-align: left; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, var(--detail) 30%, transparent); }
+  th { font-weight: 600; border-bottom-color: color-mix(in srgb, var(--detail) 60%, transparent); }
+  th.r, td.r { text-align: right; font-variant-numeric: tabular-nums; } th.c, td.c { text-align: center; }
+  tbody tr:hover td { background: color-mix(in srgb, var(--text) 4%, transparent); }
+
+  /* After the turn: "done in 31.0s", then links and buttons ("Undo turn", "Go") */
+  .foot { font-size: 90%; margin: 2px 0; }
+  .foot.detail { font-style: italic; }
+  .actions { margin: 6px 0 2px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+  .act { color: var(--link); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  .act.off { color: var(--detail); text-decoration: none; cursor: default; }
+  .act.btn { text-decoration: none; font-weight: 600; padding: 3px 12px; border-radius: 6px;
+    background: var(--accent); color: var(--accent-text); transition: background .12s; }
+  .act.btn:hover { background: var(--accent-hover); }
+  .act.btn.off { background: var(--button); color: var(--detail); font-weight: normal; }
+</style>
+</head>
+<body>
+<main id="log"></main>
+<script>
+"use strict";
+const log = document.getElementById('log');
+const post = m => window.chrome.webview.postMessage(m);
+const dpr = () => window.devicePixelRatio || 1;
+
+// Follow the end of the conversation while the user is there; stay put once they scroll up
+let stick = true;
+const atEnd = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 40;
+addEventListener('scroll', () => { stick = atEnd(); }, { passive: true });
+const follow = () => { if (stick) window.scrollTo(0, document.documentElement.scrollHeight); };
+
+function section(n, create) {
+  let s = document.getElementById('t' + n);
+  if (!s && create) {
+    s = document.createElement('section');
+    s.id = 't' + n; s.className = 'turn'; s.dataset.n = n;
+    log.appendChild(s);
+  }
+  return s;
+}
+
+window.chrome.webview.addEventListener('message', e => {
+  const m = e.data;
+  switch (m.t) {
+    case 'turn': {
+      const s = section(m.n, true);
+      s.innerHTML = m.html;
+      s.classList.toggle('live', !!m.live);
+      if (!m.keep) follow();
+      break;
+    }
+    case 'recap': {
+      const r = section(m.n, false)?.querySelector(':scope > .recap');
+      if (r) { r.innerHTML = m.html; follow(); }
+      break;
+    }
+    case 'line': {
+      const d = document.createElement('div');
+      d.className = 'line ' + m.cls; d.innerHTML = m.html;
+      log.appendChild(d); follow();
+      break;
+    }
+    case 'clear': log.innerHTML = ''; stick = true; break;
+    case 'theme': document.getElementById('theme').textContent = m.css; break;
+  }
+});
+
+// Clicks: work lines, steps and links under a turn go to C#; web links open in the browser
+document.addEventListener('click', e => {
+  if (e.button !== 0) return;
+  const copy = e.target.closest('.code .copy');
+  if (copy) { post({ t: 'copy', text: copy.parentElement.querySelector('pre').innerText }); copy.textContent = 'Copied'; setTimeout(() => copy.textContent = 'Copy', 1200); return; }
+  const a = e.target.closest('a[href]');
+  if (a) { e.preventDefault(); post({ t: 'link', url: a.getAttribute('href') }); return; }
+  const sel = window.getSelection();
+  if (sel && !sel.isCollapsed && sel.toString().length > 0) return;   // selecting text, not clicking
+  const hit = e.target.closest('[data-act]');
+  const turn = hit && hit.closest('section.turn');
+  if (turn) post({ t: 'click', n: +turn.dataset.n, act: hit.dataset.act });
+});
+
+// The palette's own menu (step viewer, expand all, copy) in place of the browser's
+document.addEventListener('contextmenu', e => {
+  e.preventDefault();
+  post({ t: 'menu', x: Math.round(e.clientX * dpr()), y: Math.round(e.clientY * dpr()), sel: window.getSelection().toString() });
+});
+
+// Hover over a prompt: which character, for features that show something there (the attached view)
+let hovered = '';
+function hover(n, i, rect) {
+  const key = n ? n + ':' + i : '';
+  if (key === hovered) return;
+  hovered = key;
+  if (!n) { post({ t: 'hover', n: 0, i: 0, x: 0, y: 0, w: 0, h: 0 }); return; }
+  const k = dpr();
+  post({ t: 'hover', n, i, x: Math.round(rect.left * k), y: Math.round(rect.top * k), w: Math.round(rect.width * k), h: Math.round(rect.height * k) });
+}
+document.addEventListener('mousemove', e => {
+  const p = e.target.closest && e.target.closest('.ptext');
+  if (!p) { hover(0); return; }
+  const range = document.caretRangeFromPoint(e.clientX, e.clientY);
+  if (!range || !p.contains(range.startContainer)) { hover(0); return; }
+  const box = p.getBoundingClientRect();
+  const caret = range.getBoundingClientRect();
+  const top = caret.height > 0 ? caret.top : e.clientY - 8;
+  const height = caret.height > 0 ? caret.height : 16;
+  hover(+p.closest('section.turn').dataset.n, range.startOffset, { left: box.left, top, width: box.right - box.left, height });
+}, { passive: true });
+document.addEventListener('mouseleave', () => hover(0));
+addEventListener('scroll', () => hover(0), { passive: true });
+
+post({ t: 'ready' });
+</script>
+</body>
+</html>

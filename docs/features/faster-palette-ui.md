@@ -1,6 +1,6 @@
 # Faster palette UI
 
-**Status:** in progress. Phase 0 done and merged. Phase 1 spike (`CLAUDEWEBTEST`, branch `spike/webview2`) run once in Civil 3D 2027 on 2026-12-29; see "Phase 1 results". Decided (2026-12-29): go ahead with phase 2. ProjectWise is always installed on the machines this runs on, so the plugin uses the WebView2 it loads; the code still checks the loaded version and falls back to the RichTextBox view if it is older than 1.0.2478.35. **Goal:** the conversation stays quick to stream, scroll and click in a long session (hundreds of
+**Status:** in progress. Phase 0 done and merged. Phase 1 spike (`CLAUDEWEBTEST`, since removed) run once in Civil 3D 2027 on 2026-12-29; see "Phase 1 results". Phase 2 (the conversation in WebView2) built on `spike/webview2` (2026-12-30), not yet tried in Civil 3D; see "Phase 2: what was built". ProjectWise is always installed on the machines this runs on, so the plugin uses the WebView2 it loads; the code checks the loaded version and falls back to the RichTextBox view if it is older than the package it is built against. **Goal:** the conversation stays quick to stream, scroll and click in a long session (hundreds of
 tasks, or a resumed conversation), without rewriting the whole palette.
 
 ## What the palette has today
@@ -180,6 +180,43 @@ spike ran fine on it (newer WebView2 assemblies keep the older API). Consequence
 Not needed (ProjectWise is always installed): a machine without ProjectWise. Still untried:
 high-DPI and a second monitor if available, and the time to open the palette a second time in a session.
 
+### Phase 2: what was built (2026-12-30, not yet tried in Civil 3D)
+
+- `ConversationLog` keeps the model, events and feature API. `ConversationLog.Web.cs` adds a second view: an
+  `IConversationPage` (posts JSON, raises messages back), so the log, the bench and the tests don't need WebView2.
+  Each turn is one HTML fragment (`TurnHtml`), sent whole when its structure changes (`{t:"turn"}`); while Claude
+  writes, only the recap is sent again, at most every 40 ms (`{t:"recap"}`). Lines outside a turn are `{t:"line"}`;
+  a theme change is one `{t:"theme"}` with CSS custom properties, then every turn re-sent (footer colors are classes).
+- `MarkdownRenderer.RenderHtml` (`MarkdownRenderer.Html.cs`, unit tested in `MarkdownHtmlTests`) uses the same line
+  rules and inline pattern as the RichTextBox renderer, but draws real HTML: tables (with alignment and inline markup),
+  `pre` code blocks with syntax classes, a language label and a Copy button, hanging list items, quotes, headings.
+  Every piece of text is HTML-encoded; only http and https links become links. Chosen over turning `MdRun`s into HTML:
+  the runs carry RichTextBox workarounds (padded code lines, box-drawing tables, cards for wide tables).
+- `ConversationPage.html` (embedded resource, loaded with `NavigateToString`, Content-Security-Policy with no
+  network): styles and a small script. Clicks on anything with `data-act` (`g:` group, `s:` step order, `a:` action)
+  post `{t:"click"}`; links post `{t:"link"}` and C# opens the browser; right-click posts `{t:"menu"}` and the palette
+  shows its own menu (Copy uses the page's selection); hovering a prompt posts the character index and line
+  (`{t:"hover"}`), which `ConversationLog.PromptHover` raises for both views (`ViewImageFeature` uses it now). The page
+  follows the end of the log while the user is there and stays put once they scroll up.
+- `WebConversationView` hosts it: user data in `%LOCALAPPDATA%\Civil3dMcp\webview2`; browser accelerator keys
+  (F5, Ctrl+P), default menus, autofill, external drops and every navigation after the page are off; DevTools only with
+  `CIVIL3D_MCP_WEBVIEW_DEVTOOLS=1`. Messages are queued until the page says it is ready. Start-up times and the loaded
+  assembly version go to the plugin log ("Conversation page: ...").
+- Fallback: the classic view is used when Settings > Appearance > "Classic conversation view" is ticked (read when the
+  palette opens, so after a restart; saved as `conversationView` in `palette-appearance.json`), when the loaded WebView2
+  is older than the package (`WebConversationView.Minimum`, keep in step with the csproj), when no runtime is installed
+  or the assemblies don't load, and when the page fails after the palette opened (turns are re-drawn in the RichTextBox,
+  with an error line; lines before the first turn are not).
+- `PaletteBench --html preview.html [--tasks 3] [--light]` plays tasks through the web half with a recording page
+  and writes the page with the messages replayed, to check the look in a browser or a headless Edge screenshot.
+- `CLAUDEWEBTEST` and `WebViewSpike.cs` are removed.
+
+To try in Civil 3D: restart (new code loads at start), open the palette, and check: the plugin log's "Conversation
+page" lines; streaming a long reply with a table and code; clicking work lines, steps (step viewer opens and keeps the
+focus), links, Undo turn and Go / Adjust plan; right-click menu (expand all, collapse all, copy); hovering
+"[view attached]" in a prompt; switching theme; resuming a conversation; Ctrl+C and Ctrl+A in the page; then the
+classic view after ticking the setting and restarting.
+
 ### Cheap wins inside WinForms (try before any rewrite)
 
 - Batch UI updates: the reader thread appends events to a queue, and one `Post` drains it (about every 30 to 50 ms).
@@ -213,7 +250,7 @@ high-DPI and a second monitor if available, and the time to open the palette a s
 |---|---|---|
 | 0. Profile and cheap wins | Harness with a synthetic 500-task log and a replayed real stream; measure time per delta, per `Render`, per paint, GDI handle count, and UI thread stalls (`Stopwatch` around `Render`, `RenderRecap`, `WndProc`; PerfView or `dotnet-trace` on the harness). Then try batching, the incremental delta checks, the paint cache, the font cache and `DetectUrls` off, one at a time | Tells whether the RichTextBox is the problem at all; the cheap wins may be enough |
 | 1. WebView2 spike | A WebView2 inside the palette in Civil 3D 2027 (2025 dropped 2026-12-29), matching the shipped version, with a user data folder under `%LOCALAPPDATA%`; check focus, typing in the input row, copy, DPI, docking and first start time; open Dynamo afterwards | The risks are all in hosting, not in the HTML |
-| 2. Conversation view | Messages, `MdRun` to HTML, click handling, theme, hover for `ViewImageFeature`, fallback to the RichTextBox | Only if phase 0 shows the log is still slow |
+| 2. Conversation view | Messages, Markdown to HTML, click handling, theme, hover for `ViewImageFeature`, fallback to the RichTextBox (built 2026-12-30) | For looks (phase 0 made the RichTextBox fast enough) |
 | 3. Step viewer | Optional: the same view for `StepViewer`'s result and code panes | Separate window, less used |
 
 ## Open questions

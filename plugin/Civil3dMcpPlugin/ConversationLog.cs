@@ -39,27 +39,45 @@ internal sealed partial class ConversationLog
   private const string NotesKey = "∴notes";
   private const string CodeLink = "‹code›";
 
-  private readonly RichTextBox _box;
+  // The RichTextBox view, or null while the conversation is drawn in a page (_page, see ConversationLog.Web.cs)
+  private RichTextBox _box = null!;
   private readonly List<Turn> _turns = new();
   private Turn? _live;
 
   public ConversationLog(RichTextBox box)
   {
-    _box = box;
+    _recapTimer.Tick += (_, _) => OnRecapTimer();
     // Tables are drawn as a grid or as cards depending on the width: re-draw them when the
     // palette is resized, once the resizing pauses
     _resizeTimer.Tick += (_, _) => { _resizeTimer.Stop(); RedrawTablesForWidth(); };
-    _recapTimer.Tick += (_, _) => OnRecapTimer();
+    AttachBox(box);
+  }
+
+  private void AttachBox(RichTextBox box)
+  {
+    _box = box;
     _box.SizeChanged += (_, _) => { _resizeTimer.Stop(); _resizeTimer.Start(); };
     _box.Disposed += (_, _) => { _resizeTimer.Dispose(); _recapTimer.Dispose(); };
+    _box.MouseMove += (_, e) => PromptHover?.Invoke(PromptAt(e.Location));
+    _box.MouseLeave += (_, _) => PromptHover?.Invoke(null);
+    _box.MouseWheel += (_, _) => PromptHover?.Invoke(null);
   }
+
+  /// <summary>
+  /// The prompt under the mouse changed: the turn, the character index within its prompt and the
+  /// hovered line (client coordinates of <see cref="View"/>), or null when off every prompt.
+  /// </summary>
+  public event Action<(Turn Turn, int Index, Rectangle Line)?>? PromptHover;
+
+  /// <summary>The control the conversation is drawn in (the page's host, or the RichTextBox).</summary>
+  public Control View => _page?.Control ?? _box;
 
   private readonly System.Windows.Forms.Timer _resizeTimer = new() { Interval = 250 };
   private int _tableWidth = -1;   // the width (in code-font characters) tables were last drawn for
 
   private void RedrawTablesForWidth()
   {
-    if (_box.IsDisposed) return;
+    if (_page != null || _box.IsDisposed) return;
     int width = TableWidthInChars();
     if (width == _tableWidth) return;
     _tableWidth = width;
@@ -202,6 +220,7 @@ internal sealed partial class ConversationLog
   {
     if (_live != null) return;
     _turns.Clear();
+    if (_page != null) { PagePost(new { t = "clear" }); return; }
     _box.Clear();
     (_box as ConversationBox)?.InvalidateOverlay();
   }
@@ -211,7 +230,7 @@ internal sealed partial class ConversationLog
   public void BeginTurn(string prompt)
   {
     if (_live != null) EndTurn();
-    var turn = new Turn { Prompt = prompt, Start = _box.TextLength, Number = _turns.Count + 1 };
+    var turn = new Turn { Prompt = prompt, Start = _page != null ? 0 : _box.TextLength, Number = _turns.Count + 1 };
     _turns.Add(turn);
     _live = turn;
     Render(turn);
@@ -298,6 +317,9 @@ internal sealed partial class ConversationLog
     var turn = EnsureLive();
     if (turn.ThinkingClock.IsRunning) EndThinking();
     turn.Text.Append(delta.Replace("\r\n", "\n"));
+
+    // The page re-draws the recap a few dozen times a second at most, whatever the text holds
+    if (_page != null) { ScheduleRecap(); return; }
 
     // Fast path: streamed text usually just extends what's drawn, at the end of the log
     var shown = turn.Text.ToString().Trim();
@@ -409,6 +431,7 @@ internal sealed partial class ConversationLog
   /// <summary>Handle a click: toggle a work line or open a step. Returns false if nothing was hit.</summary>
   public bool ClickAt(Point location)
   {
+    if (_page != null) return false;   // the page reports its own clicks (OnPageMessage)
     switch (HitTest(location))
     {
       case (Turn turn, _, _, TurnAction action):
@@ -438,7 +461,7 @@ internal sealed partial class ConversationLog
   /// </summary>
   public (Turn Turn, int Index, Rectangle Line)? PromptAt(Point location)
   {
-    if (_turns.Count == 0 || _box.TextLength == 0) return null;
+    if (_page != null || _turns.Count == 0 || _box.TextLength == 0) return null;
     int index = _box.GetCharIndexFromPosition(location);
     var pos = _box.GetPositionFromCharIndex(index);
     int lineHeight = _box.Font.Height + 4;
@@ -463,6 +486,15 @@ internal sealed partial class ConversationLog
   {
     var turns = _turns.Where(t => t.Groups.Any(g => g.CanExpand && g.Expanded != expanded)).ToList();
     if (turns.Count == 0) return;
+    if (_page != null)
+    {
+      foreach (var turn in turns)
+      {
+        foreach (var g in turn.Groups.Where(g => g.CanExpand)) g.Expanded = expanded;
+        Render(turn, keepView: true);
+      }
+      return;
+    }
 
     // One frozen redraw for all the turns: freezing, keeping the view and repainting per turn
     // made this take about a minute in a 150-task conversation (PaletteBench)
@@ -491,7 +523,7 @@ internal sealed partial class ConversationLog
 
   private (Turn Turn, Group? Group, ToolStep? Step, TurnAction? Action)? HitTest(Point location)
   {
-    if (_turns.Count == 0) return null;
+    if (_page != null || _turns.Count == 0) return null;
     int index = _box.GetCharIndexFromPosition(location);
 
     // GetCharIndexFromPosition snaps to the nearest character: make sure the
@@ -537,7 +569,7 @@ internal sealed partial class ConversationLog
     return _live!;
   }
 
-  private bool IsLast(Turn turn) => turn.Start + turn.Length == _box.TextLength;
+  private bool IsLast(Turn turn) => _page != null ? _turns.Count > 0 && _turns[^1] == turn : turn.Start + turn.Length == _box.TextLength;
 
   private static Group GetGroup(Turn turn, string key, string label)
   {
@@ -810,7 +842,7 @@ internal sealed partial class ConversationLog
   private void OnRecapTimer()
   {
     _recapTimer.Stop();
-    if (!_recapPending || _live == null || _box.IsDisposed) return;
+    if (!_recapPending || _live == null || View.IsDisposed) return;
     _recapPending = false;
     RenderRecap(_live);
   }
@@ -818,6 +850,7 @@ internal sealed partial class ConversationLog
   /// <summary>Re-draw only a live turn's recap, which is the end of the log (falls back to the whole turn).</summary>
   private void RenderRecap(Turn turn)
   {
+    if (_page != null) { PageRecap(turn); return; }
     if (turn.RecapOffset < 0 || !turn.Live || !IsLast(turn)) { Render(turn); return; }
     var runs = RecapRuns(turn, turn.RecapOffset);
     int start = turn.Start + turn.RecapOffset;
@@ -856,6 +889,7 @@ internal sealed partial class ConversationLog
   private void Render(Turn turn, bool keepView = false)
   {
     if (turn == _live) _recapPending = false;   // this draws the latest text too
+    if (_page != null) { PageTurn(turn, keepView); return; }
     var runs = BuildRuns(turn);
     bool wasAtEnd = turn.Start + turn.Length >= _box.TextLength;
 
@@ -1034,6 +1068,7 @@ internal sealed partial class ConversationLog
 
   private void AppendPlain(string text, Color color, bool bold = false, bool italic = false)
   {
+    if (_page != null) { PageLine(text, color); return; }
     InsertRuns(_box.TextLength, new[] { new Run(text.Replace("\r\n", "\n"), color, bold, italic) });
     _box.Select(_box.TextLength, 0);
     _box.ScrollToCaret();
@@ -1051,7 +1086,7 @@ internal sealed partial class ConversationLog
   /// </summary>
   public void ApplyTheme(PaletteTheme old, PaletteTheme now)
   {
-    if (_box.IsDisposed) return;
+    if (View.IsDisposed) return;
     var map = new Dictionary<int, Color>();
     var from = old.ConversationRoles; var to = now.ConversationRoles;
     for (int i = 0; i < from.Length; i++) map.TryAdd(from[i].ToArgb() & 0xFFFFFF, to[i]);
@@ -1062,6 +1097,8 @@ internal sealed partial class ConversationLog
     foreach (var turn in _turns)
       for (int i = 0; i < turn.Footer.Count; i++)
         if (map.TryGetValue(turn.Footer[i].Color.ToArgb() & 0xFFFFFF, out var c)) turn.Footer[i] = (turn.Footer[i].Text, c);
+
+    if (_page != null) { PageTheme(now); return; }
 
     var rtf = RtfTheme.Remap(_box.Rtf ?? "", map,
       Fonts.Resolve(old.FontFamily), Fonts.Resolve(now.FontFamily), old.FontSize, now.FontSize);

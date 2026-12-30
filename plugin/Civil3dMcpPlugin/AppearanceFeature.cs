@@ -41,6 +41,12 @@ internal sealed class AppearanceFeature : IPaletteFeature, ISettingsProvider
   private bool _compact;
   private string? _sharedFolder;
 
+  /// <summary>
+  /// Draw the conversation in the classic RichTextBox instead of the WebView2 page. Read when the
+  /// palette opens, so a change takes effect the next time Civil 3D starts.
+  /// </summary>
+  public static bool ClassicConversation { get; private set; }
+
   private readonly Dictionary<string, (string Path, SkinFile.Result Result)> _skins = new(StringComparer.OrdinalIgnoreCase);
   private readonly List<FileSystemWatcher> _watchers = new();
   private System.Threading.Timer? _reloadTimer;
@@ -370,6 +376,10 @@ internal sealed class AppearanceFeature : IPaletteFeature, ISettingsProvider
     grid.Controls.Add(densityBox, 1, 1);
     panel.Controls.Add(grid);
 
+    var classic = new CheckBox { Text = "Classic conversation view", AutoSize = true, Checked = ClassicConversation, Margin = new Padding(0, 4, 0, 0) };
+    panel.Controls.Add(classic);
+    panel.Controls.Add(Hint("The conversation as plain rich text, as before the new view. Use it if the new view misbehaves. Takes effect when Civil 3D restarts."));
+
     // Skins: folder, a starting file, Claude
     var links = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 6, 0, 2) };
     LinkLabel Link(string text, Action<Control> act)
@@ -423,6 +433,11 @@ internal sealed class AppearanceFeature : IPaletteFeature, ISettingsProvider
         if (picked.Button != null) { _choice = picked.Choice; _skin = picked.Skin; }
         _sizeOffset = TextSizes[Math.Max(0, sizeBox.SelectedIndex)].Offset;
         _compact = densityBox.SelectedIndex == 1;
+        if (classic.Checked != ClassicConversation)
+        {
+          ClassicConversation = classic.Checked;
+          _palette?.AppendInfo($"The {(ClassicConversation ? "classic" : "new")} conversation view starts the next time Civil 3D does.");
+        }
         var folder = sharedBox.Text.Trim();
         bool folderChanged = !string.Equals(folder, _sharedFolder ?? "", StringComparison.OrdinalIgnoreCase);
         _sharedFolder = folder.Length > 0 ? folder : null;
@@ -447,6 +462,7 @@ internal sealed class AppearanceFeature : IPaletteFeature, ISettingsProvider
       if (root["textSize"] is JsonValue z && z.TryGetValue<int>(out var size)) _sizeOffset = Math.Clamp(size, -1, 2);
       if (root["density"] is JsonValue d && d.TryGetValue<string>(out var density)) _compact = density == "Compact";
       if (root["sharedSkins"] is JsonValue f && f.TryGetValue<string>(out var folder) && folder.Length > 0) _sharedFolder = folder;
+      if (root["conversationView"] is JsonValue cv && cv.TryGetValue<string>(out var view)) ClassicConversation = view == "Classic";
     }
     catch
     {
@@ -465,6 +481,7 @@ internal sealed class AppearanceFeature : IPaletteFeature, ISettingsProvider
         ["textSize"] = _sizeOffset,
         ["density"] = _compact ? "Compact" : "Comfortable",
         ["sharedSkins"] = _sharedFolder,
+        ["conversationView"] = ClassicConversation ? "Classic" : "Web",
       };
       File.WriteAllText(SettingsPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }

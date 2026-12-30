@@ -63,10 +63,7 @@ internal sealed class ViewImageFeature : IPaletteFeature
       if (turn.Prompt.StartsWith(Marker, StringComparison.Ordinal)) turn.Data[TurnImageKey] = _sentPicture;
       _sentPicture = null;
     };
-    var log = palette.ConversationView;
-    log.MouseMove += (_, e) => HoverLog(palette, e.Location);
-    log.MouseLeave += (_, _) => _logTip.Hide();
-    log.MouseWheel += (_, _) => _logTip.Hide();
+    palette.Conversation.PromptHover += hit => HoverLog(palette, hit);
   }
 
   public IEnumerable<SlashCommand> SlashCommands => new[]
@@ -89,11 +86,11 @@ internal sealed class ViewImageFeature : IPaletteFeature
   };
 
   /// <summary>Over "[view attached]" of a sent message: show the picture that was sent.</summary>
-  private void HoverLog(ClaudePaletteControl palette, Point location)
+  private void HoverLog(ClaudePaletteControl palette, (ConversationLog.Turn Turn, int Index, Rectangle Line)? prompt)
   {
     try
     {
-      if (palette.Conversation.PromptAt(location) is { } hit
+      if (prompt is { } hit
           && hit.Index < Marker.Length
           && hit.Turn.Prompt.StartsWith(Marker, StringComparison.Ordinal)
           && hit.Turn.Data.TryGetValue(TurnImageKey, out var value) && value is Image picture)
