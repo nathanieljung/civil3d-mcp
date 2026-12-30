@@ -22,10 +22,11 @@ public static class CommandDispatcher
       "getCivil3DHealth" => await GetHealthAsync(),
       // Only sent by the approval tool in CLAUDE-command sessions
       "requestApproval" => ApprovalService.RequestApproval(parameters),
+      "askUser" => ApprovalService.AskTyped(parameters),
 
       _ => throw new JsonRpcDispatchException(
         "CIVIL3D.INVALID_INPUT",
-        $"Unknown method '{method}'. Available: executeCode, getCivil3DHealth, requestApproval"
+        $"Unknown method '{method}'. Available: executeCode, getCivil3DHealth, requestApproval, askUser"
       ),
     };
   }

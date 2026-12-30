@@ -5,6 +5,7 @@ import { registerSkillsTool } from "./skillsTool.js";
 import { registerApprovalTool } from "./approvalTool.js";
 import { registerLessonsTool } from "./lessonsTool.js";
 import { registerProposePlanTool } from "./proposePlanTool.js";
+import { registerAskTool } from "./askTool.js";
 
 /**
  * Register the 3 meta-tools for code execution architecture.
@@ -25,5 +26,7 @@ export async function registerTools(server: McpServer) {
   // Only for headless sessions launched by the plugin's CLAUDE command.
   if (process.env.CIVIL3D_APPROVAL_TOOL === "1") {
     registerApprovalTool(server);
+    // Questions with typed answers, shown in the palette's question panel
+    registerAskTool(server);
   }
 }

@@ -1,7 +1,6 @@
 # Interactive questions
 
-**Status:** done. Phases 1 to 3 built and checked in Civil 3D 2027 (2026-12-30), merged to main; see "Built".
-Phase 4 (`civil3d_ask` with typed fields) only if options plus free text prove too narrow. Phase 0 (the command-line spike) was skipped: its edge cases are tried in the palette instead. **Goal:** when Claude needs missing information (which alignment, which surface, a station range, a
+**Status:** done. Phases 1 to 4 built and checked in Civil 3D 2027 (2026-12-30); see "Built" and "Phase 4: typed fields". Phase 0 (the command-line spike) was skipped: its edge cases are tried in the palette instead. **Goal:** when Claude needs missing information (which alignment, which surface, a station range, a
 choice between two approaches), the palette shows a small form with the choices instead of a chat reply that ends the turn.
 The user answers and the same turn carries on.
 
@@ -95,6 +94,58 @@ To try in Civil 3D (restart first):
 
 Results (2026-12-30, Civil 3D 2027): every check passed. The user asked for a way back to an earlier question:
 Back added and tried in Civil 3D: it works. Merged to main.
+
+## Phase 4: typed fields (2026-12-30)
+
+The user asked for typed fields right after phase 3 (rather than waiting to see whether options were too narrow).
+
+- `civil3d_ask` (`src/tools/askTool.ts`, palette sessions only, pre-approved in `--allowedTools`: it changes nothing):
+  up to 4 questions, each with a `type`: `number` (with `unit`, `min`, `max`), `text`, `station_range`, `pick` (with an
+  optional `objectType`: Alignment, Profile, Surface, FeatureLine, Corridor, CogoPoint, Parcel, Pipe, Structure,
+  Polyline, Line, BlockReference, Text) or `choice`. It sends an `askUser` RPC; the plugin
+  (`ApprovalService.AskTyped`) shares the wait with AskUserQuestion (`WaitForAnswers`) and returns
+  `AskQuestions.TypedResult`: the same `"question"="answer"` line Claude Code writes for AskUserQuestion (so the
+  "Asked you" line shows it the same way), then the answers as JSON.
+- The prompt: AskUserQuestion for a choice between options, `civil3d_ask` for a value or an object to pick.
+- Panel fields (`QuestionPanel.BuildField`), with Next (Submit on the last question), Enter in a box, and a red line
+  for a problem:
+  - number: a box with the unit beside it and the limits after the button; `CheckNumber` accepts "12.5", "12.5 ft",
+    "1,250" and checks min and max.
+  - text: a box the width of the panel.
+  - station range: From and To boxes (`TryParseStation`: "12+34.56", "12+00" or "1234.56"; the end after the start),
+    then Pick in drawing and Next. **Pick in drawing** (asked for by the user while this was built;
+    `DrawingPicker.PickStationRange`) is three clicks: the alignment in plan, or the profile view (a profile line
+    inside a view selects that view); then the start point and the end point (a rubber band from the start). On an
+    alignment a point may be off the line: its station is square to the alignment (`Alignment.StationOffset`). In a
+    profile view it's the station under the point (`ProfileView.FindStationAndElevationAtXY`). A point beyond the
+    alignment's ends or the view's range is refused. The stations fill the boxes (in order), to check or change
+    before Next, and the answer ends with `on alignment "<name>"`. Typing in a box afterwards drops the alignment.
+    (First version: each station was a click on the alignment line itself, so offset points couldn't be picked;
+    changed at the user's request.)
+  - pick: Pick in drawing (`DrawingPicker.Pick`: `Editor.GetEntity`, limited to the object type's classes, the focus
+    moved to the drawing first); the answer is `<type> "<name>" (handle <h>, layer <l>)`, and picking answers.
+  - Typed answers in the message box are checked the same way (a station range as "10+00 to 25+00"); one that isn't
+    valid stays in the box with the problem shown. Back fills an earlier answer back in.
+- Tests: `AskQuestionsTypedTests` (parsing, numbers, stations, the result), `ClaudeLaunchTests`, and the server's
+  `civil3d_ask` tests. `PaletteBench --question p.png --typed number|station|pick|text` draws the fields.
+
+To try in Civil 3D (restart first):
+
+1. "Make the pond deeper" (or similar): a number with ft; try a value outside the limits, then a good one.
+2. "Label the corridor between two stations": type a range; then Pick in drawing: the alignment, then a start
+   point off the alignment and an end point.
+3. The same with a profile view (and once by clicking the profile line inside the view).
+4. A point beyond the alignment's ends, or outside the view: the panel says so.
+5. "Which alignment is the centerline?" style: Pick in drawing with the object type; Esc to cancel a pick.
+6. A typed answer in the message box (a number with a unit, a station range "10+00 to 25+00").
+7. Back after a typed answer: the value is filled back in.
+
+Results (2026-12-30, Civil 3D 2027, two test prompts sent to the palette, answers checked against the drawing with
+civil3d_query): every check passed. Numbers with limits (refused out of range, accepted with and without the unit),
+text in the panel and in the message box, object picks with and without a type (Esc cancels), multi-select, Skip on one
+of two questions, and Back keeping typed and picked answers. Station ranges: typed (a reversed range refused, text kept),
+and picked in three clicks on an alignment with offset points, in a profile view and from a profile line, with the
+stations inside the alignment's and the view's ranges; a point beyond them refused.
 
 ## Design
 

@@ -61,7 +61,7 @@ public class ClaudeLaunchTests
   {
     var allowed = ValueAfter(Args(new[] { M365 }), "--allowedTools").Split(',');
     // (ToolSearch only loads tool definitions while a connector is on; the call it leads to still asks)
-    Assert.Equal(new[] { "mcp__civil3d__civil3d_query", "mcp__civil3d__civil3d_skills", "mcp__civil3d__civil3d_lessons", "ToolSearch" }, allowed);
+    Assert.Equal(new[] { "mcp__civil3d__civil3d_query", "mcp__civil3d__civil3d_skills", "mcp__civil3d__civil3d_lessons", "mcp__civil3d__civil3d_ask", "ToolSearch" }, allowed);   // civil3d_ask only asks
     // Drawing changes and connector tools must always reach the approval dialog
     Assert.DoesNotContain("mcp__civil3d__civil3d_execute", allowed);
     Assert.DoesNotContain(allowed, a => a.Contains("claude_ai"));
@@ -241,7 +241,7 @@ public class ClaudeLaunchTests
     launch.ApproveReads = true;
 
     var allowed = ValueAfter(Args(launch: launch), "--allowedTools").Split(',');
-    Assert.Equal(new[] { "mcp__civil3d__civil3d_skills", "mcp__civil3d__civil3d_lessons" }, allowed);
+    Assert.Equal(new[] { "mcp__civil3d__civil3d_skills", "mcp__civil3d__civil3d_lessons", "mcp__civil3d__civil3d_ask" }, allowed);
   }
 
   [Fact]

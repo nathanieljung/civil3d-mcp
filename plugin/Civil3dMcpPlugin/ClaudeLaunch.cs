@@ -62,8 +62,8 @@ internal static class ClaudeLaunch
       // changes, every connector tool, any other skill) goes through the approval dialog
       "--allowedTools", string.Join(",",
         (launch.ApproveReads
-            ? new[] { Tool("civil3d_skills"), Tool("civil3d_lessons") }
-            : new[] { Tool("civil3d_query"), Tool("civil3d_skills"), Tool("civil3d_lessons") })
+            ? new[] { Tool("civil3d_skills"), Tool("civil3d_lessons"), Tool(AskQuestions.TypedToolName) }
+            : new[] { Tool("civil3d_query"), Tool("civil3d_skills"), Tool("civil3d_lessons"), Tool(AskQuestions.TypedToolName) })
           .Concat(skills.Select(s => $"Skill({s.Name})"))
           // Tool search only loads tool definitions; the connector call it leads to still asks
           .Concat(UsesToolSearch(connectors) ? new[] { ToolSearch } : Array.Empty<string>())
@@ -172,9 +172,10 @@ internal static class ClaudeLaunch
       "Load one with the Skill tool when the request matches it. You have no file or shell tools, so skip skill " +
       "steps that need them and tell the user what you skipped. ") +
     "When a choice the work depends on is unclear and you can't find it with civil3d_query (which of several " +
-    "alignments or surfaces, a station range, a design value, one approach or another), ask with AskUserQuestion: " +
-    "one call with up to 4 questions, each with the likely choices as options; the user answers in the palette and " +
-    "the turn carries on. Don't ask what a query can find, and don't ask to confirm a change (the approval dialog " +
+    "alignments or surfaces, a station range, a design value, one approach or another), ask: AskUserQuestion for a " +
+    "choice between options, civil3d_ask when the answer is a value (a number with a unit, a station range, free " +
+    "text) or an object the user picks in the drawing. One call with up to 4 questions; the user answers in the " +
+    "palette and the turn carries on. Don't ask what a query can find, and don't ask to confirm a change (the approval dialog " +
     "does that). If the user skips a question, go on with your best judgment and say what you assumed. " +
     "Record Civil 3D lessons only with civil3d_lessons; never write notes or files under a .claude folder. " +
     "The palette has buttons only the user can use: Undo turn (reverts this message's drawing changes), Save as command " +

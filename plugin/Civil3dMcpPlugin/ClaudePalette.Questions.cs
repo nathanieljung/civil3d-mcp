@@ -1,6 +1,6 @@
 namespace Civil3DMcpPlugin;
 
-/// <summary>Claude's questions (AskUserQuestion) in the panel above the message box.</summary>
+/// <summary>Claude's questions (AskUserQuestion and civil3d_ask) in the panel above the message box.</summary>
 internal sealed partial class ClaudePaletteControl
 {
   private QuestionPanel? _questionPanel;
@@ -16,7 +16,17 @@ internal sealed partial class ClaudePaletteControl
   {
     if (_questionPanel == null)
     {
-      _questionPanel = new QuestionPanel { Font = Font };
+      _questionPanel = new QuestionPanel
+      {
+        Font = Font,
+        // Picking in the drawing (civil3d_ask): an object, or a station on an alignment or in a profile view
+        Picker = q => (DrawingPicker.Pick(q, out var problem), problem),
+        StationPicker = () =>
+        {
+          var (start, end, alignment) = DrawingPicker.PickStationRange(out var problem);
+          return (start, end, alignment, problem);
+        },
+      };
       FontChanged += (_, _) => _questionPanel.Font = Font;
       AddInputPanel(_questionPanel);
     }
@@ -26,17 +36,22 @@ internal sealed partial class ClaudePaletteControl
       SetActivity(null);
       done(answers);
     });
-    FocusInput();
+    // A typed question's box takes the keyboard; otherwise the message box (for an answer of one's own)
+    if (!_questionPanel.FocusField()) FocusInput();
   }
 
   /// <summary>Close any open question without an answer (the turn is over or was stopped).</summary>
   public void CloseQuestions() => _questionPanel?.Close();
 
-  /// <summary>Text sent from the message box while a question is open is the answer to it.</summary>
-  private bool AnswerQuestion(string text)
+  /// <summary>
+  /// Text sent from the message box while a question is open is the answer to it. True when a question
+  /// is open; <paramref name="accepted"/> says whether the text was a valid answer (if not, it stays in the box).
+  /// </summary>
+  private bool AnswerQuestion(string text, out bool accepted)
   {
+    accepted = false;
     if (!IsAsking) return false;
-    _questionPanel!.AnswerWithText(text);
+    accepted = _questionPanel!.AnswerWithText(text);
     return true;
   }
 }

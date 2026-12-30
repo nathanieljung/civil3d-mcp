@@ -443,7 +443,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
     var text = _input.Text.Trim();
     if (text.Length == 0) return;
     // While Claude's question is open, what's typed is the answer to it
-    if (!newConversation && AnswerQuestion(text)) { _input.Clear(); return; }
+    if (!newConversation && AnswerQuestion(text, out bool accepted)) { if (accepted) _input.Clear(); return; }
     // Slash commands first: some (like /stop) run while Claude works, and they keep their text when they can't
     if (!newConversation && BeforeSubmit?.Invoke(text) == true) return;
     if (IsBusy || ClaudeSession.IsRunning)

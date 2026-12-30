@@ -17,6 +17,7 @@
     <Compile Include="..\Civil3dMcpPlugin\ConversationLog.cs" Link="Plugin\ConversationLog.cs" />
     <Compile Include="..\Civil3dMcpPlugin\ConversationLog.Web.cs" Link="Plugin\ConversationLog.Web.cs" />
     <Compile Include="..\Civil3dMcpPlugin\AskQuestions.cs" Link="Plugin\AskQuestions.cs" />
+    <Compile Include="..\Civil3dMcpPlugin\AskQuestions.Typed.cs" Link="Plugin\AskQuestions.Typed.cs" />
     <Compile Include="..\Civil3dMcpPlugin\QuestionPanel.cs" Link="Plugin\QuestionPanel.cs" />
     <Compile Include="..\Civil3dMcpPlugin\ThemedControls.cs" Link="Plugin\ThemedControls.cs" />
     <Compile Include="..\Civil3dMcpPlugin\MarkdownRenderer.cs" Link="Plugin\MarkdownRenderer.cs" />
