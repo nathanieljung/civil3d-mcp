@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
     Civil 3D version to build for (default 2027). 2027 runs on .NET 10; 2025 and 2026 on .NET 8:
-      dotnet build -c Release                          (Civil 3D 2027)
-      dotnet build -c Release -p:Civil3DVersion=2025   (Civil 3D 2025)
+      dotnet build -c Release                          (Civil 3D 2027, built and tested)
+      dotnet build -c Release -p:Civil3DVersion=2025   (Civil 3D 2025/2026, kept for contributors, untested)
     The Autodesk DLLs are referenced from the Civil 3D install folder. To use copies instead
     (e.g. C_References), pass -p:Civil3DReferencesPath=<folder with all five DLLs>.
   -->
@@ -49,6 +49,26 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="$(RoslynVersion)" />
+  </ItemGroup>
+
+  <!--
+    WebView2 for the conversation view (WebConversationView.cs, docs/features/faster-palette-ui.md).
+    The same version Civil 3D ships in C3D\Dynamo\Core: .NET loads one version per process, so
+    whichever add-in loads it first decides it for everyone (on machines with ProjectWise, that's
+    ProjectWise's newer copy). Only API in this version is used. 2027 ships 1.0.2478.35, 2025
+    1.0.2045.28 (2026 not checked). Keep WebConversationView.Minimum in step.
+  -->
+  <PropertyGroup>
+    <WebView2Version>1.0.2045.28</WebView2Version>
+    <WebView2Version Condition="$(Civil3DVersion) &gt;= 2027">1.0.2478.35</WebView2Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="$(WebView2Version)" />
+  </ItemGroup>
+
+  <!-- The conversation page (loaded with NavigateToString, so nothing is served from disk) -->
+  <ItemGroup>
+    <EmbeddedResource Include="ConversationPage.html" LogicalName="Civil3DMcpPlugin.ConversationPage.html" />
   </ItemGroup>
 
   <!-- Skills the palette installs into %USERPROFILE%\.claude\skills and turns on the first time it runs -->

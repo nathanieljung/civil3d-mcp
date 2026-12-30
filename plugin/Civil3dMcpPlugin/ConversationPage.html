@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Claude conversation</title>
+<!-- The conversation view of the Claude palette (ConversationLog.Web.cs, WebConversationView.cs).
+     Colors and fonts come from the palette theme as custom properties in #theme; C# replaces
+     the placeholder below before loading the page, and sends {t:"theme"} on a theme change. -->
+<style id="theme">/*THEME*/</style>
+<style>
+  /* Type scale (about 1.2): body at the theme size; work lines 0.93; meta 0.86; headings 1.2 and 1.44.
+     Colors are the palette theme's only (#theme), so skins and Civil 3D's dark and light themes carry over. */
+  * { box-sizing: border-box; }
+  :root { --rail: color-mix(in srgb, var(--detail) 45%, transparent); --hover: color-mix(in srgb, var(--text) 7%, transparent);
+    --edge: color-mix(in srgb, var(--text) 13%, var(--code)); --gutter: 18px; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: var(--size) / 1.5 var(--font); }
+  body { overflow-y: scroll; overflow-x: hidden; }
+  ::selection { background: var(--selection); color: var(--selection-text); }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 20%, var(--bg)); border-radius: 5px; border: 2px solid var(--bg); }
+  ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text) 36%, var(--bg)); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+  main { padding: 6px 12px 20px 8px; }
+  /* Notes outside a task (the welcome line, connector changes) */
+  .line { margin: 0 0 10px; color: var(--detail); font-size: .93em; }
+  .line.error { color: var(--error); } .line.info { color: var(--info); }
+  .turn { margin: 0 0 22px; }
+
+  /* The rail: the prompt is the first station, each work line a station after it, the reply runs beside it and the
+     first footer line ("done in 31.0s") is the end station. A running turn has no end station: its rail stays open.
+     Each piece draws its own stretch of the line, so the pieces are spaced with padding, never margins (a gap). */
+  .rail { position: relative; padding-left: var(--gutter); }
+  .rail > * { position: relative; }
+  .rail > *::after { content: ""; position: absolute; left: calc(-1 * var(--gutter) + 4px); top: 0; bottom: 0; width: 1px; background: var(--rail); }
+  .rail > :first-child::after { top: .75em; }
+  .rail > .prompt:first-child::after { top: calc(var(--prompt-dot, .38em) + 4.5px); }
+  .rail > :only-child::after, .rail > .end ~ *::after { display: none; }
+  .rail > .end::after { bottom: auto; height: calc(8px + .7em); }
+  .rail > *::before { content: ""; position: absolute; z-index: 1; left: calc(-1 * var(--gutter) + 2px); top: .55em; width: 5px; height: 5px;
+    border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 1px var(--rail); }
+  .rail > .recap::before, .rail > .actions::before, .rail > .foot:not(.end)::before { display: none; }
+  .rail > .end::before { top: calc(8px + .4em); width: 7px; height: 7px; left: calc(-1 * var(--gutter) + 1px); background: var(--detail); box-shadow: none; }
+
+  /* The user's message: the turn's heading, in the user's color, at the first station */
+  .prompt { color: var(--user); font-weight: 600; line-height: 1.4; padding-bottom: 5px; }
+  /* Its top on the top of the first line's capitals: --prompt-dot is measured from the theme font (capTop below) */
+  .rail > .prompt::before { left: calc(-1 * var(--gutter)); top: var(--prompt-dot, .38em); width: 9px; height: 9px; background: var(--user); box-shadow: none; }
+  .ptext { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .prompt.clamped .ptext { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+  .more { display: inline-block; margin-top: 1px; font-weight: normal; font-size: .86em; color: var(--link); cursor: pointer; }
+  .more:hover { text-decoration: underline; }
+
+  /* Work lines: "Read the drawing (4)", one line each until opened */
+  .group { margin: 0; font-size: .93em; line-height: 1.4; }
+  .gh { color: var(--muted); padding: 1px 6px 1px 2px; margin-left: -2px; border-radius: 4px; display: inline-block; max-width: 100%; }
+  .group.can > .gh { cursor: pointer; }
+  .group.can > .gh::before { content: "›"; display: inline-block; width: .9em; color: var(--detail); transition: transform .15s ease; }
+  .group.can.open > .gh::before { transform: rotate(90deg); }
+  .group.can > .gh:hover { background: var(--hover); color: var(--text); }
+  /* A running group: its station pulses (the page's only motion that isn't a response to a click) */
+  .rail > .group.running::before { background: var(--spinner); box-shadow: 0 0 0 1px var(--spinner); animation: pulse 1.1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .steps { padding: 1px 0 5px .9em; }
+  .step { color: var(--detail); padding: 1px 6px; margin-left: -6px; border-radius: 4px; overflow-wrap: anywhere; }
+  .step.tool { cursor: pointer; }
+  .step.tool:hover { background: var(--hover); color: var(--text); }
+  .step.bad, .step.bad:hover { color: var(--error); }
+  .step .status { margin-left: 8px; font-size: .92em; opacity: .85; }
+  .step.running .status { color: var(--spinner); opacity: 1; }
+  .step .open { margin-left: 8px; color: var(--link); font-size: .92em; visibility: hidden; }
+  .step.tool:hover .open { visibility: visible; }
+  .step.thought { font-style: italic; }
+  .step.note { padding-top: 2px; padding-bottom: 2px; }
+  .step.note > :first-child { margin-top: 0; } .step.note > :last-child { margin-bottom: 0; }
+  .rail > .error { color: var(--error); font-size: .93em; padding: 2px 0; overflow-wrap: anywhere; }
+  .rail > .error::before { background: var(--error); box-shadow: none; }
+
+  /* Claude's reply: full reading width, aligned with the prompt's text */
+  .recap { padding-top: 8px; max-width: calc(76ch + var(--gutter)); overflow-wrap: anywhere; }
+  .recap > :last-child { margin-bottom: 0; }
+  .recap:empty { display: none; }
+  p { margin: 0 0 .6em; }
+  .h { font-weight: 600; line-height: 1.3; margin: .9em 0 .35em; }
+  .recap > .h:first-child { margin-top: 0; }
+  .h1 { font-size: 1.44em; } .h2 { font-size: 1.2em; } .h3, .h4, .h5, .h6 { font-size: 1em; }
+  .li { display: grid; grid-template-columns: 1.1em 1fr; column-gap: 4px; margin: 1px 0 1px calc(var(--lvl) * 1.1em); }
+  .li:has(> .num) { grid-template-columns: 1.5em 1fr; }
+  .li + p, .li + .h, .li + .code, .li + .table { margin-top: .6em; }
+  .mk { color: var(--detail); }
+  .mk.num { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .mk.task { font-family: "Segoe UI Symbol", var(--font); }
+  .mk.task.done { color: var(--info); }
+  blockquote { margin: .4em 0 .7em; padding: 0 0 0 10px; border-left: 2px solid var(--rail); color: var(--muted); }
+  hr { border: 0; border-top: 1px solid var(--rail); margin: 1em 0; }
+  a { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: pointer; }
+  .badlink { text-decoration: underline dotted; }
+  code { font: var(--code-size) var(--code-font); background: var(--code); padding: 0 3px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--edge); }
+  .code { position: relative; margin: .5em 0 .8em; border-radius: 6px; background: var(--code); box-shadow: inset 0 0 0 1px var(--edge); }
+  .code .lang { font-size: .86em; color: var(--detail); padding: 5px 10px 0; }
+  .code pre { margin: 0; padding: 7px 10px 9px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .code .lang + pre { padding-top: 2px; }
+  .code pre code { background: none; box-shadow: none; padding: 0; font: var(--code-size) / 1.45 var(--code-font); }
+  .code .copy { position: absolute; top: 4px; right: 5px; font: .86em var(--font); color: var(--detail); background: var(--code);
+    border: 1px solid var(--edge); border-radius: 4px; padding: 0 7px; cursor: pointer; visibility: hidden; user-select: none; }
+  .code:hover .copy, .code .copy:focus-visible { visibility: visible; }
+  .code .copy:hover { color: var(--text); }
+  .sx-keyword { color: var(--sx-keyword); } .sx-string { color: var(--sx-string); } .sx-comment { color: var(--sx-comment); font-style: italic; }
+  .sx-number { color: var(--sx-number); } .sx-type { color: var(--sx-type); }
+  .table { overflow-x: auto; margin: .5em 0 .8em; }
+  table { border-collapse: collapse; font-size: .93em; }
+  th, td { padding: 3px 14px 3px 0; text-align: left; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, var(--detail) 25%, transparent); }
+  th { font-weight: 600; color: var(--muted); border-bottom-color: var(--rail); }
+  th:last-child, td:last-child { padding-right: 2px; }
+  th.r, td.r { text-align: right; font-variant-numeric: tabular-nums; } th.c, td.c { text-align: center; }
+
+  /* After the turn: "done in 31.0s", then links and buttons. The first button leads; the rest are outlined. */
+  .foot { padding-top: 2px; font-size: .86em; color: var(--detail); }
+  .foot.end { padding-top: 8px; }
+  .foot.info { color: var(--info); } .foot.error { color: var(--error); }
+  .actions { padding-top: 6px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: .93em; }
+  .act { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: pointer; }
+  .act.off { color: var(--detail); text-decoration: none; cursor: default; }
+  .act.btn { text-decoration: none; padding: 3px 14px; border-radius: 5px; background: var(--accent); color: var(--accent-text); font-weight: 600; }
+  .act.btn:hover { background: var(--accent-hover); }
+  .act.btn ~ .act.btn { background: transparent; color: var(--text); font-weight: normal; box-shadow: inset 0 0 0 1px var(--button-border); }
+  .act.btn ~ .act.btn:hover { background: var(--hover); }
+  .act.btn + .act.btn { margin-left: -6px; }
+  .act.btn.off, .act.btn ~ .act.btn.off { background: var(--button); color: var(--detail); font-weight: normal; box-shadow: none; }
+</style>
+</head>
+<body>
+<main id="log"></main>
+<script>
+"use strict";
+const log = document.getElementById('log');
+const post = m => window.chrome.webview.postMessage(m);
+const dpr = () => window.devicePixelRatio || 1;
+
+// Follow the end of the conversation while the user is there; stay put once they scroll up
+let stick = true;
+const atEnd = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 40;
+addEventListener('scroll', () => { stick = atEnd(); }, { passive: true });
+const follow = () => { if (stick) window.scrollTo(0, document.documentElement.scrollHeight); };
+
+function section(n, create) {
+  let s = document.getElementById('t' + n);
+  if (!s && create) {
+    s = document.createElement('section');
+    s.id = 't' + n; s.className = 'turn'; s.dataset.n = n;
+    log.appendChild(s);
+  }
+  return s;
+}
+
+// Where the capitals of a prompt's first line start, from the theme font's own metrics, so the prompt's
+// station dot can sit with its top on them (fonts differ too much for one em value)
+function capTop() {
+  const probe = document.createElement('div');
+  probe.className = 'prompt'; probe.style.cssText = 'position:absolute;visibility:hidden;left:-9999px';
+  probe.textContent = 'H';
+  document.body.appendChild(probe);
+  const cs = getComputedStyle(probe);
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const m = ctx.measureText('H');
+  const line = parseFloat(cs.lineHeight);
+  const top = (line - (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent)) / 2 + (m.fontBoundingBoxAscent - m.actualBoundingBoxAscent);
+  probe.remove();
+  if (isFinite(top) && top >= 0) document.documentElement.style.setProperty('--prompt-dot', (Math.round(top * 2) / 2) + 'px');
+}
+capTop();
+document.fonts.ready.then(capTop);
+
+// Long prompts (a pasted handoff note) show six lines until "Show all"; the choice survives re-draws
+const shownInFull = new Set();
+function clampPrompt(s, n) {
+  const p = s.querySelector('.prompt');
+  if (!p || shownInFull.has(n)) return;
+  p.classList.add('clamped');
+  const t = p.querySelector('.ptext');
+  if (t.scrollHeight <= t.clientHeight + 2) { p.classList.remove('clamped'); return; }
+  const more = document.createElement('span');
+  more.className = 'more'; more.textContent = 'Show all'; more.tabIndex = 0;
+  more.addEventListener('click', ev => { ev.stopPropagation(); shownInFull.add(n); p.classList.remove('clamped'); more.remove(); });
+  p.appendChild(document.createElement('br')); p.appendChild(more);
+}
+
+window.chrome.webview.addEventListener('message', e => {
+  const m = e.data;
+  switch (m.t) {
+    case 'turn': {
+      const s = section(m.n, true);
+      s.innerHTML = m.html;
+      s.classList.toggle('live', !!m.live);
+      clampPrompt(s, m.n);
+      if (!m.keep) follow();
+      break;
+    }
+    case 'recap': {
+      const r = section(m.n, false)?.querySelector(':scope > .recap');
+      if (r) { r.innerHTML = m.html; follow(); }
+      break;
+    }
+    case 'line': {
+      const d = document.createElement('div');
+      d.className = 'line ' + m.cls; d.innerHTML = m.html;
+      log.appendChild(d); follow();
+      break;
+    }
+    case 'clear': log.innerHTML = ''; stick = true; shownInFull.clear(); break;
+    case 'theme': document.getElementById('theme').textContent = m.css; capTop(); break;
+  }
+});
+
+// Clicks: work lines, steps and links under a turn go to C#; web links open in the browser
+document.addEventListener('click', e => {
+  if (e.button !== 0) return;
+  const copy = e.target.closest('.code .copy');
+  if (copy) { post({ t: 'copy', text: copy.parentElement.querySelector('pre').innerText }); copy.textContent = 'Copied'; setTimeout(() => copy.textContent = 'Copy', 1200); return; }
+  const a = e.target.closest('a[href]');
+  if (a) { e.preventDefault(); post({ t: 'link', url: a.getAttribute('href') }); return; }
+  const sel = window.getSelection();
+  if (sel && !sel.isCollapsed && sel.toString().length > 0) return;   // selecting text, not clicking
+  const hit = e.target.closest('[data-act]');
+  const turn = hit && hit.closest('section.turn');
+  if (turn) post({ t: 'click', n: +turn.dataset.n, act: hit.dataset.act });
+});
+
+// The palette's own menu (step viewer, expand all, copy) in place of the browser's
+document.addEventListener('contextmenu', e => {
+  e.preventDefault();
+  post({ t: 'menu', x: Math.round(e.clientX * dpr()), y: Math.round(e.clientY * dpr()), sel: window.getSelection().toString() });
+});
+
+// Hover over a prompt: which character, for features that show something there (the attached view)
+let hovered = '';
+function hover(n, i, rect) {
+  const key = n ? n + ':' + i : '';
+  if (key === hovered) return;
+  hovered = key;
+  if (!n) { post({ t: 'hover', n: 0, i: 0, x: 0, y: 0, w: 0, h: 0 }); return; }
+  const k = dpr();
+  post({ t: 'hover', n, i, x: Math.round(rect.left * k), y: Math.round(rect.top * k), w: Math.round(rect.width * k), h: Math.round(rect.height * k) });
+}
+document.addEventListener('mousemove', e => {
+  const p = e.target.closest && e.target.closest('.ptext');
+  if (!p) { hover(0); return; }
+  const range = document.caretRangeFromPoint(e.clientX, e.clientY);
+  if (!range || !p.contains(range.startContainer)) { hover(0); return; }
+  const box = p.getBoundingClientRect();
+  const caret = range.getBoundingClientRect();
+  const top = caret.height > 0 ? caret.top : e.clientY - 8;
+  const height = caret.height > 0 ? caret.height : 16;
+  hover(+p.closest('section.turn').dataset.n, range.startOffset, { left: box.left, top, width: box.right - box.left, height });
+}, { passive: true });
+document.addEventListener('mouseleave', () => hover(0));
+addEventListener('scroll', () => hover(0), { passive: true });
+
+post({ t: 'ready' });
+</script>
+</body>
+</html>

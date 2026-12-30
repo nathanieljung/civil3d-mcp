@@ -84,10 +84,13 @@ npm install && npm run build
 ```
 
 ### 2. Build Plugin
+
+**Supported versions:** Civil 3D 2027 is the version built and tested here. The .NET 8 build for 2025 and 2026 is kept but untested; if you run one of those, fixes and test reports are welcome.
+
 ```bash
 cd plugin/Civil3dMcpPlugin
 dotnet build -c Release                          # Civil 3D 2027 (.NET 10) → bin/Release/net10.0-windows
-dotnet build -c Release -p:Civil3DVersion=2025   # Civil 3D 2025 (.NET 8)  → bin/Release/net8.0-windows
+dotnet build -c Release -p:Civil3DVersion=2025   # Civil 3D 2025/2026 (.NET 8, untested) → bin/Release/net8.0-windows
 
 # Once (and again only when the loader changes): the loader, built into the same folder
 cd ../Civil3dMcpLoader

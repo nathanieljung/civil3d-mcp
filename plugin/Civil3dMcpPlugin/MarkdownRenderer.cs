@@ -34,7 +34,7 @@ internal readonly record struct MdRun(string Text, MdKind Kind = MdKind.Text, bo
 /// Unfinished markup (while a reply streams in) is shown as plain text until it is closed.
 /// Pure text work, so it is unit tested.
 /// </summary>
-internal static class MarkdownRenderer
+internal static partial class MarkdownRenderer
 {
   /// <summary>Code block lines are padded to the longest line, up to this, so the shading forms a block.</summary>
   private const int MaxCodePad = 72;

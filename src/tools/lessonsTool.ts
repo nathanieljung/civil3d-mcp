@@ -259,7 +259,8 @@ function projectRefusal(info: string): string {
 }
 
 const RULES_HEADING = "## General rules";
-const MAX_RULES = 12;
+// Rules go into every palette launch, but they are short and cached; 12 filled up fast (2026-12-30)
+const MAX_RULES = 40;
 
 /** The file with one more bullet under "## General rules" (created after the title when missing). */
 export function addRule(markdown: string, rule: string): string {

@@ -15,8 +15,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\Civil3dMcpPlugin\ConversationLog.cs" Link="Plugin\ConversationLog.cs" />
+    <Compile Include="..\Civil3dMcpPlugin\ConversationLog.Web.cs" Link="Plugin\ConversationLog.Web.cs" />
     <Compile Include="..\Civil3dMcpPlugin\ThemedControls.cs" Link="Plugin\ThemedControls.cs" />
     <Compile Include="..\Civil3dMcpPlugin\MarkdownRenderer.cs" Link="Plugin\MarkdownRenderer.cs" />
+    <Compile Include="..\Civil3dMcpPlugin\MarkdownRenderer.Html.cs" Link="Plugin\MarkdownRenderer.Html.cs" />
     <Compile Include="..\Civil3dMcpPlugin\PaletteTheme.cs" Link="Plugin\PaletteTheme.cs" />
     <Compile Include="..\Civil3dMcpPlugin\RtfTheme.cs" Link="Plugin\RtfTheme.cs" />
     <Compile Include="..\Civil3dMcpPlugin\SkinFile.cs" Link="Plugin\SkinFile.cs" />
@@ -25,5 +27,8 @@
     <Compile Include="..\Civil3dMcpPlugin\PaletteControls.cs" Link="Plugin\PaletteControls.cs" />
     <Compile Include="..\Civil3dMcpPlugin\ClaudePaths.cs" Link="Plugin\ClaudePaths.cs" />
     <Compile Include="..\Civil3dMcpPlugin\RtfFragment.cs" Link="Plugin\RtfFragment.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\Civil3dMcpPlugin\ConversationPage.html" Link="ConversationPage.html" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
