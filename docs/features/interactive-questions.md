@@ -66,7 +66,8 @@ Still unknown:
   ", ", and turns Claude Code's tool result into the step's line.
 - `QuestionPanel`, above the message box (an input panel like the slash popup): "Claude asks (1 of 3)", the question in
   bold, a button per option with its description beside it (and as the tooltip). One choice: a click answers and moves
-  on. Several: clicks toggle (picked buttons fill), then Submit. Skip skips only the question on screen (it goes back as "(skipped: use your best judgment and say what
+  on. Several: clicks toggle (picked buttons fill), then Submit. Back (from the second question on) returns to the previous one with its earlier answer shown picked; choosing
+  again replaces it. Skip skips only the question on screen (it goes back as "(skipped: use your best judgment and say what
   you assumed)"); Skip all, shown when more questions follow, skips the rest; skipping every question is a deny. A hint that an answer of your own goes in the
   message box: Enter there answers the open question instead of sending a message. The status line says "Waiting for
   your answer". Stop, and the end of the turn, close it unanswered.
@@ -91,6 +92,9 @@ To try in Civil 3D (restart first):
 6. Plan first on: an unclear request gets questions before the plan.
 7. Multi-select, if Claude asks one ("which layers"): pick two, Submit.
 8. Leave a question open for a few minutes, then answer (it waits up to 50 min).
+
+Results (2026-12-30, Civil 3D 2027): every check passed. The user asked for a way back to an earlier question:
+Back added (not yet tried in Civil 3D).
 
 ## Design
 

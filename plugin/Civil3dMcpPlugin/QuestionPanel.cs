@@ -7,7 +7,8 @@ namespace Civil3DMcpPlugin;
 /// <summary>
 /// Claude's questions (AskUserQuestion), shown above the message box one at a time: the question,
 /// step dots when there are several, a full-width row per choice (click to answer; with several
-/// allowed, click to pick and then Submit), Skip (this question; the others still come) and Skip
+/// allowed, click to pick and then Submit), Back (to the previous question, its answer shown picked),
+/// Skip (this question; the others still come) and Skip
 /// all. An answer of the user's own goes in the message box (<see cref="AnswerWithText"/>). Not a
 /// dialog, so the conversation can be scrolled and the drawing used while answering.
 /// </summary>
@@ -24,7 +25,6 @@ internal sealed class QuestionPanel : Panel
   private readonly Dictionary<string, string> _answers = new();
   private readonly HashSet<string> _picked = new();
   private int _index;
-  private int _skipped;   // questions skipped so far: all of them means the whole set was skipped
   private Action<Dictionary<string, string>?>? _done;
 
   public QuestionPanel()
@@ -58,7 +58,6 @@ internal sealed class QuestionPanel : Panel
     _answers.Clear();
     _picked.Clear();
     _index = 0;
-    _skipped = 0;
     _done = done;
     Build();
     Visible = true;
@@ -77,16 +76,39 @@ internal sealed class QuestionPanel : Panel
   private void Answer(string answer)
   {
     _answers[_questions[_index].Text] = answer;
-    _picked.Clear();
-    if (++_index < _questions.Count) { Build(); return; }
-    Finish(_skipped == _questions.Count ? null : new Dictionary<string, string>(_answers));
+    if (++_index < _questions.Count) { ShowCurrent(); return; }
+    // Every question skipped: the whole set was skipped
+    bool allSkipped = _questions.All(q => _answers.GetValueOrDefault(q.Text) == AskQuestions.Skipped);
+    Finish(allSkipped ? null : new Dictionary<string, string>(_answers));
   }
 
   /// <summary>Skip this question, or (<paramref name="rest"/>) it and every one after it.</summary>
   private void Skip(bool rest)
   {
-    do { _skipped++; Answer(AskQuestions.Skipped); }
+    do Answer(AskQuestions.Skipped);
     while (rest && IsOpen);
+  }
+
+  /// <summary>Back to the previous question, with its earlier answer shown picked.</summary>
+  private void Back()
+  {
+    if (_index == 0) return;
+    _index--;
+    ShowCurrent();
+  }
+
+  /// <summary>Draw the current question, with any earlier answer to it (after Back) shown picked.</summary>
+  private void ShowCurrent()
+  {
+    _picked.Clear();
+    var q = _questions[_index];
+    if (_answers.TryGetValue(q.Text, out var earlier) && earlier != AskQuestions.Skipped)
+    {
+      var labels = q.Options.Select(o => o.Label).ToHashSet();
+      foreach (var choice in q.MultiSelect ? earlier.Split(", ") : new[] { earlier })
+        if (labels.Contains(choice)) _picked.Add(choice);
+    }
+    Build();
   }
 
   private void Finish(Dictionary<string, string>? answers)
@@ -177,6 +199,7 @@ internal sealed class QuestionPanel : Panel
       right.Controls.Add(link);
     }
     bool more = _index < _questions.Count - 1;
+    if (_index > 0) Quiet("Back", "Go back to the previous question", Back);
     Quiet("Skip", more ? "Don't answer this one and go to the next question" : "Don't answer: Claude carries on with its best judgment", () => Skip(rest: false));
     if (more) Quiet("Skip all", "Don't answer this or the remaining questions", () => Skip(rest: true));
     foot.Controls.Add(right, 1, 0);
