@@ -66,11 +66,77 @@ internal sealed class QuestionPanel : Panel
   /// <summary>Close without answers (Stop, the turn ended, a timeout).</summary>
   public void Close() => Finish(null);
 
-  /// <summary>The user's own answer to the current question, typed in the message box.</summary>
-  public void AnswerWithText(string text)
+  /// <summary>
+  /// The user's own answer to the current question, typed in the message box. False (with the problem
+  /// shown) when it isn't a valid answer to a typed question, so the text stays in the box.
+  /// </summary>
+  public bool AnswerWithText(string text)
   {
-    if (!IsOpen || text.Trim().Length == 0) return;
-    Answer(text.Trim());
+    if (!IsOpen || text.Trim().Length == 0) return false;
+    var (answer, problem) = Check(_questions[_index], text.Trim(), null, null);
+    if (problem != null) { ShowProblem(problem); return false; }
+    Answer(answer!);
+    return true;
+  }
+
+  /// <summary>Picks an object in the drawing for a pick question: the answer, or why there is none. Null: picking isn't available.</summary>
+  [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+  public Func<AskQuestion, (string? Answer, string? Problem)>? Picker { get; set; }
+
+  /// <summary>
+  /// Picks one station in the drawing (on an alignment in plan, or in a profile view), with the prompt to show:
+  /// the station and its alignment's name, or why there is none. Null: picking isn't available.
+  /// </summary>
+  [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+  public Func<string, (double? Station, string? Alignment, string? Problem)>? StationPicker { get; set; }
+
+  /// <summary>Put the keyboard in the current question's field, if it has one. False when it has none.</summary>
+  public bool FocusField()
+  {
+    if (_field is not { } field || !field.CanFocus) return false;
+    field.Focus();
+    return true;
+  }
+
+  private TextBox? _field;          // the current typed question's (first) box
+  private Label? _problem;          // why the last typed answer wasn't accepted
+  private string? _rangeAlignment;  // the alignment the current station range was picked on
+
+  private void ShowProblem(string text)
+  {
+    if (_problem == null) return;
+    _problem.Text = text;
+    _problem.Visible = true;
+    Fit();
+  }
+
+  private static readonly System.Text.RegularExpressions.Regex RangeSplit = new(@"\s+to\s+|\s*[\u2013\u2014]\s*|\s+-\s+");
+  private const string OnAlignment = " on alignment ";
+
+  /// <summary>
+  /// A typed answer checked for its question's kind: the answer text Claude gets, or the problem. For a
+  /// station range, <paramref name="to"/> is the second box (null: both stations in <paramref name="text"/>,
+  /// "10+00 to 25+00"), and <paramref name="alignment"/> the alignment they were picked on, if they were.
+  /// </summary>
+  private static (string? Answer, string? Problem) Check(AskQuestion q, string text, string? to, string? alignment)
+  {
+    switch (q.Kind)
+    {
+      case AskKind.Number:
+        var (value, problem) = AskQuestions.CheckNumber(text, q);
+        return value is { } v ? (AskQuestions.NumberAnswer(v, q), null) : (null, problem);
+      case AskKind.StationRange:
+        if (to == null)
+        {
+          var parts = RangeSplit.Split(text.Trim(), 2);
+          if (parts.Length < 2) return (null, "Enter both stations, like 10+00 to 25+00.");
+          (text, to) = (parts[0], parts[1]);
+        }
+        var (range, why) = AskQuestions.CheckStationRange(text, to);
+        return range != null && alignment != null ? (range + OnAlignment + "\"" + alignment + "\"", null) : (range, why);
+      default:
+        return text.Trim().Length > 0 ? (text.Trim(), null) : (null, "Type an answer first.");
+    }
   }
 
   private void Answer(string answer)
@@ -147,8 +213,13 @@ internal sealed class QuestionPanel : Panel
     if (_questions.Count > 1) head.Controls.Add(new StepDots(_questions.Count, _index) { Margin = new Padding(10, 4, 0, 0) }, 1, 0);
     _stack.Controls.Add(head);
 
+    _field = null;
+    _problem = null;
+    bool last = _index == _questions.Count - 1;
+    if (q.Kind != AskKind.Choice) BuildField(q, t, last ? "Submit" : "Next");
+
     PaletteButton? submit = null;
-    foreach (var option in q.Options)
+    foreach (var option in q.Kind == AskKind.Choice ? q.Options : Array.Empty<AskOption>())
     {
       var row = new OptionRow(option, q.MultiSelect) { Font = Font, Picked = _picked.Contains(option.Label), Margin = new Padding(0, 0, 0, 5) };
       row.Click += (_, _) =>
@@ -166,8 +237,9 @@ internal sealed class QuestionPanel : Panel
     foot.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
     foot.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
     var left = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = Padding.Empty };
-    int textTop = q.MultiSelect ? 6 : 2;
-    if (q.MultiSelect)
+    bool multi = q.Kind == AskKind.Choice && q.MultiSelect;
+    int textTop = multi ? 6 : 2;
+    if (multi)
     {
       submit = new PaletteButton
       {
@@ -179,7 +251,12 @@ internal sealed class QuestionPanel : Panel
     }
     left.Controls.Add(new Label
     {
-      Text = q.Options.Count > 0 ? "or type your own answer below" : "Type your answer in the box below and press Enter",
+      Text = q.Kind switch
+      {
+        AskKind.Choice => "or type your own answer below",
+        AskKind.Pick => "or type its name below",
+        _ => "",
+      },
       AutoSize = true, UseMnemonic = false, ForeColor = t.TextDetail, Margin = new Padding(0, textTop, 0, 0),
     });
     foot.Controls.Add(left, 0, 0);
@@ -209,6 +286,148 @@ internal sealed class QuestionPanel : Panel
     Fit();
   }
 
+  /// <summary>
+  /// The input for a typed question: a box (a number with its unit; free text full width), From and To boxes
+  /// with Pick in drawing (a station range), or Pick in drawing (an object); then <paramref name="action"/>
+  /// (Next or Submit), and a line for what's wrong with the answer. Enter in a box does the same as the
+  /// button. An earlier answer (after Back) is filled in.
+  /// </summary>
+  private void BuildField(AskQuestion q, PaletteTheme t, string action)
+  {
+    _answers.TryGetValue(q.Text, out var earlier);
+    if (earlier == AskQuestions.Skipped) earlier = null;
+    _rangeAlignment = null;
+    var row = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 0, 0, 4) };
+    // Boxes and buttons the same height, so a row reads as one line
+    int boxHeight = Font.Height + 10;
+
+    TextBox Box(int width, string text) => new()
+    {
+      Width = width, Text = text, BorderStyle = BorderStyle.FixedSingle, BackColor = t.Field, ForeColor = t.Text, Font = Font,
+      AutoSize = false, Height = boxHeight, Margin = new Padding(0, 0, 8, 0),
+    };
+    Label Caption(string text, Color? color = null) => new()
+    {
+      Text = text, AutoSize = true, ForeColor = color ?? t.TextMuted, UseMnemonic = false, Margin = new Padding(0, (boxHeight - Font.Height) / 2, 8, 0),
+    };
+    PaletteButton Button(string text, bool primary) => new()
+    {
+      Text = text, Primary = primary, AutoSize = false, Font = Font, Margin = new Padding(0, 0, 8, 0),
+      Size = new Size(TextRenderer.MeasureText(text, Font).Width + 26, boxHeight),
+    };
+
+    TextBox? second = null;
+    PaletteButton? go = null;
+    switch (q.Kind)
+    {
+      case AskKind.Number:
+        _field = Box(120, earlier ?? "");
+        row.Controls.Add(_field);
+        if (q.Unit.Length > 0) row.Controls.Add(Caption(q.Unit));
+        var limits = q.Min is { } min && q.Max is { } max ? $"{AskQuestions.Format(min)} to {AskQuestions.Format(max)}"
+          : q.Min is { } lo ? $"at least {AskQuestions.Format(lo)}" : q.Max is { } hi ? $"at most {AskQuestions.Format(hi)}" : "";
+        go = Button(action, true);
+        row.Controls.Add(go);
+        if (limits.Length > 0) row.Controls.Add(Caption(limits, t.TextDetail));
+        break;
+
+      case AskKind.StationRange:
+        string from = "", to = "";
+        if (earlier != null)
+        {
+          var text = earlier;
+          int on = text.IndexOf(OnAlignment, StringComparison.Ordinal);
+          if (on >= 0) { _rangeAlignment = text[(on + OnAlignment.Length)..].Trim('"'); text = text[..on]; }
+          if (RangeSplit.Split(text, 2) is { Length: 2 } parts) (from, to) = (parts[0], parts[1]);
+        }
+        row.Controls.Add(Caption("From"));
+        _field = Box(90, from);
+        row.Controls.Add(_field);
+        row.Controls.Add(Caption("to"));
+        second = Box(90, to);
+        row.Controls.Add(second);
+        row.SetFlowBreak(second, true);   // the stations on one line, Pick in drawing and Next under them
+        second.Margin = new Padding(0, 0, 8, 6);
+        go = Button(action, true);
+        var pickStations = Button("Pick in drawing", false);
+        pickStations.Enabled = StationPicker != null;
+        var start = _field;
+        var end = second;
+        var onLine = Caption(_rangeAlignment != null ? "on " + _rangeAlignment : "", t.TextDetail);
+        pickStations.Click += (_, _) =>
+        {
+          if (StationPicker == null) return;
+          // The start, then the end, each on an alignment in plan or in a profile view; both on the same alignment
+          var (a, alignA, whyA) = StationPicker("Pick the start station (on an alignment in plan, or in a profile view)");
+          if (a == null) { if (whyA != null) ShowProblem(whyA); return; }
+          start.Text = AskQuestions.FormatStation(a.Value);
+          var (b, alignB, whyB) = StationPicker("Pick the end station");
+          if (b == null) { if (whyB != null) ShowProblem(whyB); return; }
+          if (alignA != alignB) { ShowProblem($"The two picks were on different alignments ({alignA}, {alignB}). Pick both on the same one."); return; }
+          if (b < a) (a, b) = (b, a);
+          start.Text = AskQuestions.FormatStation(a.Value);
+          end.Text = AskQuestions.FormatStation(b.Value);
+          _rangeAlignment = alignA;
+          onLine.Text = alignA != null ? "on " + alignA : "";
+          if (_problem != null) _problem.Visible = false;
+          Fit();
+          go?.Focus();
+        };
+        // Typing a station by hand means it's no longer the picked range's
+        void Typed(object? sender, EventArgs e) { if (((TextBox)sender!).Focused) { _rangeAlignment = null; onLine.Text = ""; } }
+        start.TextChanged += Typed;
+        end.TextChanged += Typed;
+        row.Controls.Add(pickStations);
+        row.Controls.Add(go);
+        row.Controls.Add(onLine);
+        break;
+
+      case AskKind.Pick:
+        var kind = q.ObjectType.Length > 0 ? q.ObjectType switch { "FeatureLine" => "feature line", "CogoPoint" => "COGO point", "BlockReference" => "block", var k => k.ToLowerInvariant() } : "";
+        var pick = Button(kind.Length > 0 ? $"Pick {kind} in drawing" : "Pick in drawing", true);
+        pick.Enabled = Picker != null;
+        pick.Click += (_, _) =>
+        {
+          if (Picker == null) return;
+          var (answer, problem) = Picker(q);
+          if (answer != null) Answer(answer);
+          else if (problem != null) ShowProblem(problem);
+        };
+        row.Controls.Add(pick);
+        if (earlier != null) row.Controls.Add(Caption("Picked: " + earlier, t.TextDetail));
+        break;
+
+      default:   // text: the box takes the width (Fit), the button goes after it
+        _field = Box(200, earlier ?? "");
+        _field.Tag = "wide";
+        row.Controls.Add(_field);
+        go = Button(action, true);
+        row.Controls.Add(go);
+        break;
+    }
+
+    void Submit()
+    {
+      var (answer, problem) = Check(q, _field?.Text ?? "", second?.Text, _rangeAlignment);
+      if (problem != null) { ShowProblem(problem); return; }
+      Answer(answer!);
+    }
+    if (go != null) go.Click += (_, _) => Submit();
+    foreach (var box in new[] { _field, second }.OfType<TextBox>())
+      box.KeyDown += (_, e) =>
+      {
+        if (e.KeyCode != Keys.Enter) return;
+        e.SuppressKeyPress = true;
+        if (box == _field && second != null && second.Text.Trim().Length == 0) second.Focus();   // From, then To
+        else Submit();
+      };
+    _stack.Controls.Add(row);
+
+    _problem = new Label { AutoSize = true, Visible = false, ForeColor = t.Error, UseMnemonic = false, Margin = new Padding(0, 0, 0, 4) };
+    _stack.Controls.Add(_problem);
+    if (IsOpen && _field != null && IsHandleCreated) BeginInvoke(new Action(() => { if (_field?.CanFocus == true) _field.Focus(); }));
+  }
+
   /// <summary>Wrap text to the palette's width and fit the panel's height to what it holds.</summary>
   private void Fit()
   {
@@ -216,6 +435,18 @@ internal sealed class QuestionPanel : Panel
     foreach (Control c in _stack.Controls)
     {
       if (c is OptionRow row) { row.FitTo(width); continue; }
+      if (c is Label label) { label.MaximumSize = new Size(width, 0); continue; }
+      if (c is FlowLayoutPanel flow)
+      {
+        flow.MaximumSize = new Size(width, 0);
+        // A free-text box takes the row's width, less its button
+        if (flow.Controls.OfType<TextBox>().FirstOrDefault(b => "wide".Equals(b.Tag)) is { } wide)
+        {
+          int others = flow.Controls.Cast<Control>().Where(x => x != wide).Sum(x => x.PreferredSize.Width + x.Margin.Horizontal);
+          wide.Width = Math.Max(120, width - others - wide.Margin.Horizontal - 2);
+        }
+        continue;
+      }
       if (c is not TableLayoutPanel table) continue;
       table.MinimumSize = table.MaximumSize = new Size(width, 0);
       int side = table.GetControlFromPosition(1, 0) is { } r ? r.PreferredSize.Width + r.Margin.Horizontal : 0;

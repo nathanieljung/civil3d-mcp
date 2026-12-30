@@ -1,7 +1,8 @@
 # Interactive questions
 
-**Status:** done. Phases 1 to 3 built and checked in Civil 3D 2027 (2026-12-30), merged to main; see "Built".
-Phase 4 (`civil3d_ask` with typed fields) only if options plus free text prove too narrow. Phase 0 (the command-line spike) was skipped: its edge cases are tried in the palette instead. **Goal:** when Claude needs missing information (which alignment, which surface, a station range, a
+**Status:** in progress. Phases 1 to 3 built and checked in Civil 3D 2027 (2026-12-30), merged to main; see "Built".
+Phase 4 (`civil3d_ask`, typed fields) built on `feat/typed-questions` (2026-12-30), not yet tried in Civil 3D; see
+"Phase 4: typed fields". Phase 0 (the command-line spike) was skipped: its edge cases are tried in the palette instead. **Goal:** when Claude needs missing information (which alignment, which surface, a station range, a
 choice between two approaches), the palette shows a small form with the choices instead of a chat reply that ends the turn.
 The user answers and the same turn carries on.
 
@@ -95,6 +96,46 @@ To try in Civil 3D (restart first):
 
 Results (2026-12-30, Civil 3D 2027): every check passed. The user asked for a way back to an earlier question:
 Back added and tried in Civil 3D: it works. Merged to main.
+
+## Phase 4: typed fields (built 2026-12-30, not yet tried in Civil 3D)
+
+The user asked for typed fields right after phase 3 (rather than waiting to see whether options were too narrow).
+
+- `civil3d_ask` (`src/tools/askTool.ts`, palette sessions only, pre-approved in `--allowedTools`: it changes nothing):
+  up to 4 questions, each with a `type`: `number` (with `unit`, `min`, `max`), `text`, `station_range`, `pick` (with an
+  optional `objectType`: Alignment, Profile, Surface, FeatureLine, Corridor, CogoPoint, Parcel, Pipe, Structure,
+  Polyline, Line, BlockReference, Text) or `choice`. It sends an `askUser` RPC; the plugin
+  (`ApprovalService.AskTyped`) shares the wait with AskUserQuestion (`WaitForAnswers`) and returns
+  `AskQuestions.TypedResult`: the same `"question"="answer"` line Claude Code writes for AskUserQuestion (so the
+  "Asked you" line shows it the same way), then the answers as JSON.
+- The prompt: AskUserQuestion for a choice between options, `civil3d_ask` for a value or an object to pick.
+- Panel fields (`QuestionPanel.BuildField`), with Next (Submit on the last question), Enter in a box, and a red line
+  for a problem:
+  - number: a box with the unit beside it and the limits after the button; `CheckNumber` accepts "12.5", "12.5 ft",
+    "1,250" and checks min and max.
+  - text: a box the width of the panel.
+  - station range: From and To boxes (`TryParseStation`: "12+34.56", "12+00" or "1234.56"; the end after the start),
+    then Pick in drawing and Next. **Pick in drawing** (asked for by the user while this was built): pick the start,
+    then the end, each on an alignment in plan (`Alignment.StationOffset` at the picked point) or in a profile view,
+    or on a profile shown in one (`ProfileView.FindStationAndElevationAtXY`; for a profile, the view under the point).
+    Both on the same alignment; the stations fill the boxes (in order), to check or change before Next, and the
+    answer ends with `on alignment "<name>"`. Typing in a box afterwards drops the alignment.
+  - pick: Pick in drawing (`DrawingPicker.Pick`: `Editor.GetEntity`, limited to the object type's classes, the focus
+    moved to the drawing first); the answer is `<type> "<name>" (handle <h>, layer <l>)`, and picking answers.
+  - Typed answers in the message box are checked the same way (a station range as "10+00 to 25+00"); one that isn't
+    valid stays in the box with the problem shown. Back fills an earlier answer back in.
+- Tests: `AskQuestionsTypedTests` (parsing, numbers, stations, the result), `ClaudeLaunchTests`, and the server's
+  `civil3d_ask` tests. `PaletteBench --question p.png --typed number|station|pick|text` draws the fields.
+
+To try in Civil 3D (restart first):
+
+1. "Make the pond deeper" (or similar): a number with ft; try a value outside the limits, then a good one.
+2. "Label the corridor between two stations": type a range; then Pick in drawing, start and end on an alignment in plan.
+3. The same with picks in a profile view, and once on the profile line inside the view.
+4. Picks on two different alignments: the panel says so.
+5. "Which alignment is the centerline?" style: Pick in drawing with the object type; Esc to cancel a pick.
+6. A typed answer in the message box (a number with a unit, a station range "10+00 to 25+00").
+7. Back after a typed answer: the value is filled back in.
 
 ## Design
 

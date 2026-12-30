@@ -37,6 +37,7 @@ describe("registerTools", () => {
       const server = new FakeMcpServer();
       await registerTools(server as any);
       assert.ok(server.tools.has("civil3d_approve"));
+      assert.ok(server.tools.has("civil3d_ask"));
     } finally {
       delete process.env.CIVIL3D_APPROVAL_TOOL;
     }
@@ -204,5 +205,37 @@ describe("civil3d_approve", () => {
   test("never treats a truthy non-boolean as approval", async () => {
     plugin.respond = (req) => FakePlugin.result(req, { approved: "yes" });
     assert.equal((await approve({ tool_name: "x", input: {} })).behavior, "deny");
+  });
+});
+
+describe("civil3d_ask", async () => {
+  const { registerAskTool } = await import("../src/tools/askTool.js");
+  const ask = async (args: any) => {
+    const server = new FakeMcpServer();
+    registerAskTool(server as any);
+    return server.call("civil3d_ask", args);
+  };
+  const questions = [{ question: "Pond depth?", type: "number", unit: "ft", min: 0 }];
+
+  test("forwards the questions to the plugin's panel and returns its answer text", async () => {
+    plugin.respond = (req) => FakePlugin.result(req, { answered: true, text: "Your questions have been answered: \"Pond depth?\"=\"4 ft\"." });
+    const result = await ask({ questions });
+    const request = plugin.requests.at(-1)!;
+    assert.equal(request.method, "askUser");
+    assert.deepEqual(request.params, { questions });
+    assert.match(resultText(result), /"Pond depth\?"="4 ft"/);
+    assert.ok(!result.isError);
+  });
+
+  test("passes on why there's no answer (skipped)", async () => {
+    plugin.respond = (req) => FakePlugin.result(req, { answered: false, reason: "The user skipped the question." });
+    assert.equal(resultText(await ask({ questions })), "The user skipped the question.");
+  });
+
+  test("an error when the panel can't be reached", async () => {
+    plugin.respond = (req) => FakePlugin.error(req, "No palette");
+    const result = await ask({ questions });
+    assert.ok(result.isError);
+    assert.match(resultText(result), /couldn't be shown: No palette/);
   });
 });

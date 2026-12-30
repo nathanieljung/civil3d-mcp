@@ -5,8 +5,15 @@ namespace Civil3DMcpPlugin;
 /// <summary>One choice in a question from Claude.</summary>
 internal sealed record AskOption(string Label, string Description);
 
-/// <summary>One question from Claude's AskUserQuestion tool.</summary>
-internal sealed record AskQuestion(string Text, string Header, IReadOnlyList<AskOption> Options, bool MultiSelect);
+/// <summary>What kind of answer a question wants: a choice (AskUserQuestion), or a typed value (civil3d_ask).</summary>
+internal enum AskKind { Choice, Text, Number, StationRange, Pick }
+
+/// <summary>
+/// One question from Claude: AskUserQuestion's (always a choice) or civil3d_ask's (typed). <see cref="Unit"/>,
+/// <see cref="Min"/> and <see cref="Max"/> are for numbers; <see cref="ObjectType"/> limits a pick ("" = anything).
+/// </summary>
+internal sealed record AskQuestion(string Text, string Header, IReadOnlyList<AskOption> Options, bool MultiSelect,
+  AskKind Kind = AskKind.Choice, string Unit = "", double? Min = null, double? Max = null, string ObjectType = "");
 
 /// <summary>
 /// Claude Code's AskUserQuestion tool, answered in the palette (docs/features/interactive-questions.md).
@@ -15,7 +22,7 @@ internal sealed record AskQuestion(string Text, string Header, IReadOnlyList<Ask
 /// answer goes back as the same input plus <c>answers: { "&lt;question text&gt;": "&lt;answer&gt;" }</c>
 /// (several choices joined with ", "). Pure JSON work, unit tested.
 /// </summary>
-internal static class AskQuestions
+internal static partial class AskQuestions
 {
   public const string ToolName = "AskUserQuestion";
 
@@ -64,7 +71,8 @@ internal static class AskQuestions
   {
     var text = (result ?? "").Trim();
     if (!text.StartsWith(AnsweredPrefix, StringComparison.Ordinal)) return ConversationFirstLine(text);
-    text = text[AnsweredPrefix.Length..].Trim();
+    // The first line only (civil3d_ask adds the answers as JSON below it)
+    text = text[AnsweredPrefix.Length..].Trim().Split('\n')[0];
     // Claude Code adds a sentence for the model after the answers; keep only the "question"="answer" pairs
     int end = text.LastIndexOf('"');
     if (end > 0) text = text[..(end + 1)];

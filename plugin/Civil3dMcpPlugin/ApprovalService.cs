@@ -47,7 +47,27 @@ internal static class ApprovalService
     var questions = AskQuestions.Parse(input);
     if (input == null || questions.Count == 0)
       return new { approved = false, reason = "The question had no text, so it wasn't shown. Ask in your reply instead." };
+    var (answers, reason) = WaitForAnswers(questions);
+    return answers == null
+      ? new { approved = false, reason }
+      : (object)new { approved = true, reason = "", updatedInput = AskQuestions.Answered(input, answers) };
+  }
 
+  /// <summary>civil3d_ask (the "askUser" RPC): typed questions, answered in the same panel.</summary>
+  public static object AskTyped(JsonObject? parameters)
+  {
+    var questions = AskQuestions.ParseTyped(parameters);
+    if (questions.Count == 0) return new { answered = false, reason = "The question had no text, so it wasn't shown. Ask in your reply instead." };
+    var (answers, reason) = WaitForAnswers(questions);
+    return answers == null
+      ? new { answered = false, reason }
+      : (object)new { answered = true, text = AskQuestions.TypedResult(questions, answers) };
+  }
+
+  /// <summary>Show questions in the palette and wait (this RPC thread) for the answers: null with the reason when there are none.</summary>
+  private static (Dictionary<string, string>? Answers, string Reason) WaitForAnswers(List<AskQuestion> questions)
+  {
+    if (!UiThread.IsReady) return (null, "Civil 3D could not show the question. Ask in your reply instead.");
     // One question form at a time, and never on top of an approval dialog
     lock (DialogGate)
     {
@@ -59,17 +79,16 @@ internal static class ApprovalService
         c.ShowQuestions(questions, answers => answered.TrySetResult(answers));
       });
       if (!shown.Wait(TimeSpan.FromSeconds(10)))
-        return new { approved = false, reason = "The Claude palette isn't open, so the question couldn't be shown. Ask in your reply instead." };
+        return (null, "The Claude palette isn't open, so the question couldn't be shown. Ask in your reply instead.");
 
       if (!answered.Task.Wait(QuestionTimeout))
       {
         ClaudePalette.Post(c => c.CloseQuestions());
-        return new { approved = false, reason = $"Nobody answered within {QuestionTimeout.TotalMinutes:0} minutes. Carry on without it if you can, or ask in your reply." };
+        return (null, $"Nobody answered within {QuestionTimeout.TotalMinutes:0} minutes. Carry on without it if you can, or ask in your reply.");
       }
-      var result = answered.Task.Result;
-      return result == null
-        ? new { approved = false, reason = "The user skipped the question. Carry on with your best judgment and say what you assumed, or ask in your reply." }
-        : (object)new { approved = true, reason = "", updatedInput = AskQuestions.Answered(input, result) };
+      return answered.Task.Result is { } answers
+        ? (answers, "")
+        : (null, "The user skipped the question. Carry on with your best judgment and say what you assumed, or ask in your reply.");
     }
   }
 
