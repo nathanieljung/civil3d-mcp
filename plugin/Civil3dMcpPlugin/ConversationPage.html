@@ -37,6 +37,7 @@
   .rail > * { position: relative; }
   .rail > *::after { content: ""; position: absolute; left: calc(-1 * var(--gutter) + 4px); top: 0; bottom: 0; width: 1px; background: var(--rail); }
   .rail > :first-child::after { top: .75em; }
+  .rail > .prompt:first-child::after { top: calc(var(--prompt-dot, .38em) + 4.5px); }
   .rail > :only-child::after, .rail > .end ~ *::after { display: none; }
   .rail > .end::after { bottom: auto; height: calc(8px + .7em); }
   .rail > *::before { content: ""; position: absolute; z-index: 1; left: calc(-1 * var(--gutter) + 2px); top: .55em; width: 5px; height: 5px;
@@ -46,7 +47,8 @@
 
   /* The user's message: the turn's heading, in the user's color, at the first station */
   .prompt { color: var(--user); font-weight: 600; line-height: 1.4; padding-bottom: 5px; }
-  .rail > .prompt::before { left: calc(-1 * var(--gutter)); top: .38em; width: 9px; height: 9px; background: var(--user); box-shadow: none; }
+  /* Its top on the top of the first line's capitals: --prompt-dot is measured from the theme font (capTop below) */
+  .rail > .prompt::before { left: calc(-1 * var(--gutter)); top: var(--prompt-dot, .38em); width: 9px; height: 9px; background: var(--user); box-shadow: none; }
   .ptext { white-space: pre-wrap; overflow-wrap: anywhere; }
   .prompt.clamped .ptext { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
   .more { display: inline-block; margin-top: 1px; font-weight: normal; font-size: .86em; color: var(--link); cursor: pointer; }
@@ -154,6 +156,25 @@ function section(n, create) {
   return s;
 }
 
+// Where the capitals of a prompt's first line start, from the theme font's own metrics, so the prompt's
+// station dot can sit with its top on them (fonts differ too much for one em value)
+function capTop() {
+  const probe = document.createElement('div');
+  probe.className = 'prompt'; probe.style.cssText = 'position:absolute;visibility:hidden;left:-9999px';
+  probe.textContent = 'H';
+  document.body.appendChild(probe);
+  const cs = getComputedStyle(probe);
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const m = ctx.measureText('H');
+  const line = parseFloat(cs.lineHeight);
+  const top = (line - (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent)) / 2 + (m.fontBoundingBoxAscent - m.actualBoundingBoxAscent);
+  probe.remove();
+  if (isFinite(top) && top >= 0) document.documentElement.style.setProperty('--prompt-dot', (Math.round(top * 2) / 2) + 'px');
+}
+capTop();
+document.fonts.ready.then(capTop);
+
 // Long prompts (a pasted handoff note) show six lines until "Show all"; the choice survives re-draws
 const shownInFull = new Set();
 function clampPrompt(s, n) {
@@ -191,7 +212,7 @@ window.chrome.webview.addEventListener('message', e => {
       break;
     }
     case 'clear': log.innerHTML = ''; stick = true; shownInFull.clear(); break;
-    case 'theme': document.getElementById('theme').textContent = m.css; break;
+    case 'theme': document.getElementById('theme').textContent = m.css; capTop(); break;
   }
 });
 
