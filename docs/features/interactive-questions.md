@@ -66,7 +66,8 @@ Still unknown:
   ", ", and turns Claude Code's tool result into the step's line.
 - `QuestionPanel`, above the message box (an input panel like the slash popup): "Claude asks (1 of 3)", the question in
   bold, a button per option with its description beside it (and as the tooltip). One choice: a click answers and moves
-  on. Several: clicks toggle (picked buttons fill), then Submit. Skip, and a hint that an answer of your own goes in the
+  on. Several: clicks toggle (picked buttons fill), then Submit. Skip skips only the question on screen (it goes back as "(skipped: use your best judgment and say what
+  you assumed)"); Skip all, shown when more questions follow, skips the rest; skipping every question is a deny. A hint that an answer of your own goes in the
   message box: Enter there answers the open question instead of sending a message. The status line says "Waiting for
   your answer". Stop, and the end of the turn, close it unanswered.
 - Conversation: an "Asked you" work line; its step shows the question, then `"question" → "answer"` once answered
@@ -78,7 +79,8 @@ To try in Civil 3D (restart first):
    choices; click one; the turn carries on with it, and the "Asked you" line shows the answer.
 2. A question with several questions: answer each in turn ("1 of 2", "2 of 2").
 3. Type your own answer in the message box and press Enter.
-4. Skip: Claude carries on and says what it assumed.
+4. Skip: Claude carries on and says what it assumed. With several questions, Skip moves to the next one and Skip all
+   ends the set (first try: Skip ended the whole set; fixed).
 5. Stop while the panel is open: it closes, nothing hangs.
 6. Plan first on: an unclear request gets questions before the plan.
 7. Multi-select, if Claude asks one ("which layers"): pick two, Submit.

@@ -48,6 +48,9 @@ internal static class AskQuestions
     return result;
   }
 
+  /// <summary>The answer sent for a question the user skipped while answering others.</summary>
+  public const string Skipped = "(skipped: use your best judgment and say what you assumed)";
+
   /// <summary>Several choices as one answer: Claude Code reads them joined with ", ".</summary>
   public static string Join(IEnumerable<string> choices) => string.Join(", ", choices);
 

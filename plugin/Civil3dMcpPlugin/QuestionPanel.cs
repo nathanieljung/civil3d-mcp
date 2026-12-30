@@ -6,7 +6,7 @@ namespace Civil3DMcpPlugin;
 /// <summary>
 /// Claude's questions (AskUserQuestion), shown above the message box one at a time: the question,
 /// a button per option (click to answer; with several allowed, click to pick and then Submit), and
-/// Skip. An answer of the user's own goes in the message box (<see cref="AnswerWithText"/>). Not a
+/// Skip (this question; the others still come) and Skip all. An answer of the user's own goes in the message box (<see cref="AnswerWithText"/>). Not a
 /// dialog, so the conversation can be scrolled and the drawing used while answering.
 /// </summary>
 internal sealed class QuestionPanel : Panel
@@ -20,6 +20,7 @@ internal sealed class QuestionPanel : Panel
   private readonly Dictionary<string, string> _answers = new();
   private readonly HashSet<string> _picked = new();
   private int _index;
+  private int _skipped;   // questions skipped so far: all of them means the whole set was skipped
   private Action<Dictionary<string, string>?>? _done;
 
   public QuestionPanel()
@@ -51,6 +52,7 @@ internal sealed class QuestionPanel : Panel
     _answers.Clear();
     _picked.Clear();
     _index = 0;
+    _skipped = 0;
     _done = done;
     Build();
     Visible = true;
@@ -70,8 +72,15 @@ internal sealed class QuestionPanel : Panel
   {
     _answers[_questions[_index].Text] = answer;
     _picked.Clear();
-    if (++_index >= _questions.Count) Finish(new Dictionary<string, string>(_answers));
-    else Build();
+    if (++_index < _questions.Count) { Build(); return; }
+    Finish(_skipped == _questions.Count ? null : new Dictionary<string, string>(_answers));
+  }
+
+  /// <summary>Skip this question, or (<paramref name="rest"/>) it and every one after it.</summary>
+  private void Skip(bool rest)
+  {
+    do { _skipped++; Answer(AskQuestions.Skipped); }
+    while (rest && IsOpen);
   }
 
   private void Finish(Dictionary<string, string>? answers)
@@ -136,10 +145,17 @@ internal sealed class QuestionPanel : Panel
       submit.Click += (_, _) => { if (_picked.Count > 0) Answer(AskQuestions.Join(q.Options.Select(o => o.Label).Where(_picked.Contains))); };
       actions.Controls.Add(submit);
     }
-    var skip = new LinkLabel { Text = "Skip", AutoSize = true, LinkColor = t.Link, ActiveLinkColor = t.Link, Margin = new Padding(0, 5, 12, 0) };
-    skip.LinkClicked += (_, _) => Finish(null);
-    _tips.SetToolTip(skip, "Don't answer: Claude carries on without it");
-    actions.Controls.Add(skip);
+    LinkLabel Link(string text, string tip, Action click)
+    {
+      var link = new LinkLabel { Text = text, AutoSize = true, LinkColor = t.Link, ActiveLinkColor = t.Link, Margin = new Padding(0, 5, 12, 0) };
+      link.LinkClicked += (_, _) => click();
+      _tips.SetToolTip(link, tip);
+      actions.Controls.Add(link);
+      return link;
+    }
+    bool more = _index < _questions.Count - 1;
+    Link("Skip", more ? "Don't answer this one and go to the next question" : "Don't answer: Claude carries on with its best judgment", () => Skip(rest: false));
+    if (more) Link("Skip all", "Don't answer this or the remaining questions", () => Skip(rest: true));
     actions.Controls.Add(Text_(q.Options.Count > 0 ? "or type your own answer below and press Enter" : "Type your answer below and press Enter",
       t.TextDetail, margin: new Padding(0, 5, 0, 0)));
     _stack.Controls.Add(actions);
