@@ -23,10 +23,13 @@ internal sealed record ConnectorInfo(string Name, string Target, string Status)
   /// <summary>Claude Code's prefix for this server's tools, which also names the whole server in permission rules ("mcp__claude_ai_Microsoft_365").</summary>
   public string ToolPrefix => "mcp__" + Regex.Replace(Name, "[^A-Za-z0-9_-]", "_");
 
-  /// <summary>Rough size of one tool's name, description and schema in the model's context.</summary>
-  public const int TokensPerTool = 300;
+  /// <summary>
+  /// Rough size of one tool's name, description and schema in the model's context, once loaded
+  /// (measured: Microsoft 365's 47 tools took 39.8k, docs/features/connector-tool-search.md).
+  /// </summary>
+  public const int TokensPerTool = 850;
 
-  /// <summary>"≈18k tokens" for a connector with 60 tools, or "" when its tools haven't been counted yet.</summary>
+  /// <summary>"≈51k tokens" for a connector with 60 tools, or "" when its tools haven't been counted yet.</summary>
   public static string CostText(int? toolCount) =>
     toolCount is > 0 and var n ? "≈" + FormatTokens(n * TokensPerTool) + " tokens" : "";
 

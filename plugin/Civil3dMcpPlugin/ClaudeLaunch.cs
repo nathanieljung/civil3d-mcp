@@ -19,6 +19,9 @@ internal static class ClaudeLaunch
     {
       [ToolNames.Civil3dServer] = new JsonObject
       {
+        // Loaded upfront even when tool search defers the connectors' tools: they're used in almost
+        // every turn, and a search step each time would cost more than the 3k tokens they take
+        ["alwaysLoad"] = true,
         ["command"] = node,
         ["args"] = new JsonArray(server),
         ["env"] = new JsonObject
@@ -49,9 +52,10 @@ internal static class ClaudeLaunch
       // Stream thinking and text as they are generated, not one block at a time
       "--include-partial-messages",
       "--mcp-config", configPath,
-      // No built-in tools (shell, file edits, web), only MCP tools; plus the Skill tool
-      // when skills are turned on in the palette
-      "--tools", skills.Count > 0 ? "Skill" : "",
+      // No built-in tools (shell, file edits, web), only MCP tools; plus the Skill tool when skills
+      // are turned on, and tool search while a connector is on (see UsesToolSearch)
+      "--tools", string.Join(",", (skills.Count > 0 ? new[] { "Skill" } : Array.Empty<string>())
+        .Concat(UsesToolSearch(connectors) ? new[] { ToolSearch } : Array.Empty<string>())),
       // Civil 3D reads and the chosen skills run automatically; anything else (drawing
       // changes, every connector tool, any other skill) goes through the approval dialog
       "--allowedTools", string.Join(",",
@@ -59,6 +63,8 @@ internal static class ClaudeLaunch
             ? new[] { Tool("civil3d_skills"), Tool("civil3d_lessons") }
             : new[] { Tool("civil3d_query"), Tool("civil3d_skills"), Tool("civil3d_lessons") })
           .Concat(skills.Select(s => $"Skill({s.Name})"))
+          // Tool search only loads tool definitions; the connector call it leads to still asks
+          .Concat(UsesToolSearch(connectors) ? new[] { ToolSearch } : Array.Empty<string>())
           .Concat(launch.AllowedTools)),
       "--permission-prompt-tool", Tool("civil3d_approve"),
       "--append-system-prompt", string.Join(" ", new[] { SystemPrompt(launch.Drawing, connectors, skills, launch.Product) }.Concat(launch.SystemPrompt)),
@@ -116,6 +122,17 @@ internal static class ClaudeLaunch
     args.AddRange(launch.Args);
     return args;
   }
+
+  /// <summary>Claude Code's built-in tool search, which loads deferred tools when the model asks for them.</summary>
+  public const string ToolSearch = "ToolSearch";
+
+  /// <summary>
+  /// Tool search is on while a connector is on: Claude Code then keeps the connectors' tools out of the
+  /// context until Claude searches for one (Microsoft 365: about 40k tokens upfront without it, a few
+  /// hundred with it). Leaving ToolSearch out of --tools loads every MCP tool upfront, so with only the
+  /// civil3d server (always loaded) it stays off. See docs/features/connector-tool-search.md.
+  /// </summary>
+  public static bool UsesToolSearch(IReadOnlyList<ConnectorInfo> connectors) => connectors.Count > 0;
 
   /// <summary>
   /// What goes to Claude Code's stdin: the plain prompt, or, when features added content

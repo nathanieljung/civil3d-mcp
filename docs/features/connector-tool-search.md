@@ -1,6 +1,7 @@
 # Connector tool search
 
-**Status:** scoped; the command-line half of the test is done. **Goal:** find out how much context Microsoft 365 costs in a
+**Status:** in progress. The command-line half of the test is done; the palette change is built on
+`feat/connector-tool-search` (2026-12-30, see "Built") and waits for the palette checks below. **Goal:** find out how much context Microsoft 365 costs in a
 palette session with Claude Code's tool search on and off, and decide whether the palette should turn it on.
 
 ## What the palette has today
@@ -33,6 +34,19 @@ palette session with Claude Code's tool search on and off, and decide whether th
 - The init event lists all 47 Microsoft 365 tools in both modes, so `RecordToolCounts` keeps working.
 
 Not yet measured: a real turn. `/context` is Claude Code's estimate; the footer figure comes from the API.
+
+## Built (2026-12-30, not yet tried in Civil 3D)
+
+Built as it would ship, so the test plan below runs on the real thing:
+
+- `ClaudeLaunch.UsesToolSearch`: true while any connector is on. Then `ToolSearch` goes in `--tools` (after `Skill`
+  when skills are on) and in `--allowedTools`: it only loads tool definitions, and the connector call it leads to still
+  hits the `permissions.ask` prefix rule, so it still opens the approval dialog. With no connectors nothing changes
+  (`--tools ""`, `--strict-mcp-config`).
+- `BuildMcpConfig` sets `"alwaysLoad": true` on the civil3d server, always (harmless when tool search is off).
+- `ConnectorInfo.TokensPerTool` is 850 (was 300); the Connectors menu shows "≈40k tokens when used", and its tooltip
+  says the tools load only when Claude looks one up.
+- Tests: `ClaudeLaunchTests` (tool search off and on, with skills, `alwaysLoad`), `ConnectorCatalogTests` (estimate).
 
 ## Test plan (what is left)
 

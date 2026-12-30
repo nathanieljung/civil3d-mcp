@@ -60,7 +60,8 @@ public class ClaudeLaunchTests
   public void AutoApprovesOnlyReadOnlyCivil3dTools()
   {
     var allowed = ValueAfter(Args(new[] { M365 }), "--allowedTools").Split(',');
-    Assert.Equal(new[] { "mcp__civil3d__civil3d_query", "mcp__civil3d__civil3d_skills", "mcp__civil3d__civil3d_lessons" }, allowed);
+    // (ToolSearch only loads tool definitions while a connector is on; the call it leads to still asks)
+    Assert.Equal(new[] { "mcp__civil3d__civil3d_query", "mcp__civil3d__civil3d_skills", "mcp__civil3d__civil3d_lessons", "ToolSearch" }, allowed);
     // Drawing changes and connector tools must always reach the approval dialog
     Assert.DoesNotContain("mcp__civil3d__civil3d_execute", allowed);
     Assert.DoesNotContain(allowed, a => a.Contains("claude_ai"));
@@ -136,6 +137,39 @@ public class ClaudeLaunchTests
   {
     Assert.DoesNotContain("--resume", Args());
     Assert.Equal("abc-123", ValueAfter(Args(launch: Launch(resume: "abc-123")), "--resume"));
+  }
+
+  // ---- tool search ----
+
+  [Fact]
+  public void ToolSearch_OffWithOnlyTheCivil3dServer()
+  {
+    var args = Args();
+    Assert.Equal("", ValueAfter(args, "--tools"));
+    Assert.DoesNotContain("ToolSearch", ValueAfter(args, "--allowedTools").Split(','));
+  }
+
+  [Fact]
+  public void ToolSearch_OnWhileAConnectorIsOn_AndRunsWithoutApproval()
+  {
+    var args = Args(connectors: new[] { M365 });
+    Assert.Equal("ToolSearch", ValueAfter(args, "--tools"));
+    Assert.Contains("ToolSearch", ValueAfter(args, "--allowedTools").Split(','));
+    // The connector's own tools still go to the approval dialog
+    Assert.Contains(M365.ToolPrefix, ValueAfter(args, "--settings"));
+  }
+
+  [Fact]
+  public void ToolSearch_WithSkills_BothTools()
+  {
+    Assert.Equal("Skill,ToolSearch", ValueAfter(Args(connectors: new[] { M365 }, skills: new[] { Docx }), "--tools"));
+  }
+
+  [Fact]
+  public void McpConfig_Civil3dToolsAlwaysLoad()
+  {
+    var config = ClaudeLaunch.BuildMcpConfig("node", "index.js", 8123);
+    Assert.True(config["mcpServers"]!["civil3d"]!["alwaysLoad"]!.GetValue<bool>());
   }
 
   // ---- skills ----
