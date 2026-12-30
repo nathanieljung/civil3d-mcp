@@ -20,10 +20,11 @@ internal sealed class ApprovalSettingsFeature : IPaletteFeature, ISettingsProvid
     (ApprovalMode.Off, "Off", "Changes run without asking. Use Undo in Civil 3D to reverse them."),
   };
 
-  private static readonly (ConnectorApproval Mode, string Label)[] ConnectorModes =
+  // A label and a hint under it, like the script modes (a radio button's text doesn't wrap: a long label was cut off)
+  private static readonly (ConnectorApproval Mode, string Label, string Hint)[] ConnectorModes =
   {
-    (ConnectorApproval.Always, "Ask for every connector tool"),
-    (ConnectorApproval.ChangesOnly, "Let reads run (search, list, get); ask before sending, creating, changing or deleting"),
+    (ConnectorApproval.Always, "Ask for every connector tool", "Every connector tool call asks first."),
+    (ConnectorApproval.ChangesOnly, "Let reads run", "Searching, listing and getting run without asking; sending, creating, changing or deleting asks."),
   };
 
   private const string Section = "Require approval";
@@ -156,10 +157,11 @@ internal sealed class ApprovalSettingsFeature : IPaletteFeature, ISettingsProvid
     var connectorList = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, Dock = DockStyle.Fill };
     connectorGroup.Controls.Add(connectorList);
     var connectorButtons = new List<(RadioButton Button, ConnectorApproval Mode)>();
-    foreach (var (mode, label) in ConnectorModes)
+    foreach (var (mode, label, hint) in ConnectorModes)
     {
-      var radio = new RadioButton { Text = label, AutoSize = true, MaximumSize = new Size(380, 0), Checked = mode == ApprovalPolicy.Connectors, Margin = new Padding(0, 2, 0, 2) };
+      var radio = new RadioButton { Text = label, AutoSize = true, Checked = mode == ApprovalPolicy.Connectors, Margin = new Padding(0, 2, 0, 0) };
       connectorList.Controls.Add(radio);
+      connectorList.Controls.Add(Text(hint, hint: true, new Padding(18, 0, 0, 4)));
       connectorButtons.Add((radio, mode));
     }
     panel.Controls.Add(connectorGroup);

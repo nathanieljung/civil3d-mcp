@@ -25,6 +25,31 @@ internal sealed partial class ClaudePaletteControl
     GuardMessageBox();
   }
 
+  private ToolStripDropDownButton? _attach;
+  private readonly Dictionary<ToolStripItem, int> _attachOrder = new();
+
+  /// <summary>
+  /// Add an entry to the toolbar's Attach menu (Current view, Files…), placed by <paramref name="order"/>. The
+  /// button is created with the first entry; what is attached shows as chips above the message box.
+  /// </summary>
+  internal void AddAttachItem(ToolStripMenuItem item, int order)
+  {
+    if (_attach == null)
+    {
+      _attach = new ToolStripDropDownButton("Attach")
+      {
+        ToolTipText = "Send the current view or files with your next message.\n" +
+                      "You can also drop files anywhere on the palette, or paste them into the message box.",
+      };
+      AddToolbarItem(_attach, ToolbarSlot.AttachView);
+    }
+    _attachOrder[item] = order;
+    int index = 0;
+    var items = _attach.DropDownItems;
+    while (index < items.Count && _attachOrder.TryGetValue(items[index], out int other) && other <= order) index++;
+    items.Insert(index, item);
+  }
+
   private bool _healing;
 
   /// <summary>

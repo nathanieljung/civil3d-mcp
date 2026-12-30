@@ -425,8 +425,7 @@ internal sealed class ModelPickerFeature : IPaletteFeature, ISettingsProvider
   private static ToolStripMenuItem Heading(string text, Font font) =>
     new(text) { Enabled = false, Font = new Font(font, FontStyle.Bold) };
 
-  private static ToolStripMenuItem Note(string text) =>
-    new(text) { Enabled = false, Font = new Font("Segoe UI", 8f, FontStyle.Italic) };
+  private static ToolStripItem Note(string text) => new MenuNote(text);
 
   private static string Capitalize(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
 

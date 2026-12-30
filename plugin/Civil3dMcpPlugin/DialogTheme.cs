@@ -28,6 +28,32 @@ internal static class DialogTheme
     form.ControlAdded += (_, e) => { if (e.Control != null) ApplyTree(e.Control, Theme.Current, main); };
   }
 
+  private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ComboBox, object> Drawn = new();
+
+  /// <summary>
+  /// A drop-down list drawn by us in the theme's colors. Left to Windows, the same flat combo came out dark in one
+  /// place and white in another in the same dialog (Settings: Text size and Density white, Model dark).
+  /// </summary>
+  private static void DrawInTheme(ComboBox combo)
+  {
+    if (combo.DropDownStyle != ComboBoxStyle.DropDownList || combo.DrawMode != DrawMode.Normal || Drawn.TryGetValue(combo, out _)) return;
+    Drawn.Add(combo, new object());
+    combo.DrawMode = DrawMode.OwnerDrawFixed;
+    combo.ItemHeight = Math.Max(combo.ItemHeight, combo.Font.Height + 4);
+    combo.DrawItem += (_, e) =>
+    {
+      var t = Theme.Current;
+      bool edit = (e.State & DrawItemState.ComboBoxEdit) != 0;
+      bool selected = (e.State & DrawItemState.Selected) != 0 && !edit;
+      using (var back = new SolidBrush(selected ? t.Selection : t.Field)) e.Graphics.FillRectangle(back, e.Bounds);
+      if (e.Index < 0 || e.Index >= combo.Items.Count) return;
+      var text = combo.GetItemText(combo.Items[e.Index]);
+      var bounds = new Rectangle(e.Bounds.X + 3, e.Bounds.Y, e.Bounds.Width - 3, e.Bounds.Height);
+      TextRenderer.DrawText(e.Graphics, text, combo.Font, bounds, selected ? t.SelectionText : combo.Enabled ? t.Text : t.Disabled,
+        TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+    };
+  }
+
   /// <summary>Theme one control and everything under it.</summary>
   public static void ApplyTree(Control root, PaletteTheme t, Button? primary = null)
   {
@@ -71,6 +97,7 @@ internal static class DialogTheme
         combo.FlatStyle = FlatStyle.Flat;
         combo.BackColor = t.Field;
         combo.ForeColor = t.Text;
+        DrawInTheme(combo);
         break;
       case NumericUpDown number:
         number.BackColor = t.Field;

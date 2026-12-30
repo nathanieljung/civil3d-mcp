@@ -152,8 +152,15 @@ internal sealed class PaletteRenderer : ToolStripProfessionalRenderer
     if (item is ToolStripDropDownItem { DropDown: { } dropDown } && dropDown.Renderer != Instance) Attach(dropDown);
   }
 
+  private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ToolStrip, System.Runtime.CompilerServices.StrongBox<int>> TextLefts = new();
+
+  /// <summary>Where a menu's item text starts (seen when its items were drawn), so a <see cref="MenuNote"/> lines up with it.</summary>
+  public static int? TextLeft(ToolStrip? menu) => menu != null && TextLefts.TryGetValue(menu, out var box) ? box.Value : null;
+
   protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
   {
+    if (e.Item is ToolStripMenuItem && e.ToolStrip is ToolStripDropDownMenu menu)
+      TextLefts.GetOrCreateValue(menu).Value = e.TextRectangle.X;
     var t = Theme.Current;
     bool inMenu = e.ToolStrip is ToolStripDropDown;
     e.TextColor = !e.Item.Enabled ? t.Disabled
@@ -252,6 +259,33 @@ internal sealed class PaletteRenderer : ToolStripProfessionalRenderer
     public override Color GripDark => T.Panel;
     public override Color GripLight => T.Panel;
   }
+}
+
+/// <summary>
+/// A quiet note at the bottom of a menu ("Changes apply to your next message."), lined up with the items' text.
+/// Not a menu item: a menu makes every menu item as tall as its tallest, so a three-line note made each row three
+/// lines tall (Skills, Connectors, Model).
+/// </summary>
+internal sealed class MenuNote : ToolStripLabel
+{
+  private const TextFormatFlags Flags = TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPrefix;
+
+  public MenuNote(string text) : base(text)
+  {
+    Font = Theme.Current.CreateFont(FontStyle.Italic, Theme.Current.FontSize - 1);
+    Margin = new Padding(0, 3, 0, 4);
+  }
+
+  private int Left => PaletteRenderer.TextLeft(Owner) ?? (int)(32 * (Owner?.DeviceDpi ?? 96) / 96.0);
+
+  public override Size GetPreferredSize(Size constrainingSize)
+  {
+    var text = TextRenderer.MeasureText(Text, Font, Size.Empty, Flags);
+    return new Size(Left + text.Width + 12, text.Height + 2);
+  }
+
+  protected override void OnPaint(PaintEventArgs e) =>
+    TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(Left, 1, Math.Max(1, Width - Left), Height), Theme.Current.Disabled, Flags);
 }
 
 /// <summary>Dark or light Windows scroll bars for a control, following the theme.</summary>

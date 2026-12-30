@@ -208,6 +208,22 @@ internal sealed partial class ConversationLog
     AppendPlain(text + "\n", ErrorColor);
   }
 
+  /// <summary>Starts a notice's text (the classic view shows it; the page draws a round mark instead).</summary>
+  internal const string NoticePrefix = "! ";
+
+  /// <summary>
+  /// Something the palette didn't do and why, such as a file it won't attach: plain text with a small mark,
+  /// not red like an error (nothing failed).
+  /// </summary>
+  public void AppendNotice(string text)
+  {
+    if (_live != null) { _live.Footer.Add((NoticePrefix + text, TextColor)); Render(_live); return; }
+    if (_page != null) { PagePost(new { t = "line", cls = "notice", html = NoticeHtml(text) }); return; }
+    AppendPlain(NoticePrefix + text + "\n", TextColor);
+  }
+
+  private static Color TextColor => Theme.Current.Text;
+
   /// <summary>A quiet gray line at the end of the turn, e.g. "done in 4.2s".</summary>
   public void AppendFooter(string text)
   {

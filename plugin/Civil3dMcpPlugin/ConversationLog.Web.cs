@@ -130,6 +130,8 @@ internal sealed partial class ConversationLog
 
   private static string Lines(string text) => Enc(text).Replace("\n", "<br>");
 
+  private static string NoticeHtml(string text) => "<span class=\"mark\">!</span>" + Lines(text);
+
   /// <summary>One turn as HTML. Things that can be clicked carry data-act: g:&lt;group&gt;, s:&lt;step order&gt;, a:&lt;action&gt;.</summary>
   internal string TurnHtml(Turn turn)
   {
@@ -182,7 +184,12 @@ internal sealed partial class ConversationLog
     {
       // The first footer line ("done in 31.0s") is the rail's end station; a live turn's rail stays open
       for (int i = 0; i < turn.Footer.Count; i++)
-        html.Append($"<div class=\"foot {RoleClass(turn.Footer[i].Color)}{(i == 0 ? " end" : "")}\">").Append(Lines(turn.Footer[i].Text)).Append("</div>");
+      {
+        var (text, color) = turn.Footer[i];
+        bool notice = text.StartsWith(NoticePrefix, StringComparison.Ordinal);
+        html.Append($"<div class=\"foot {(notice ? "notice" : RoleClass(color))}{(i == 0 ? " end" : "")}\">")
+            .Append(notice ? NoticeHtml(text[NoticePrefix.Length..]) : Lines(text)).Append("</div>");
+      }
       if (turn.Actions.Count > 0)
       {
         html.Append("<div class=\"actions\">");

@@ -429,8 +429,7 @@ internal sealed class CostFeature : IPaletteFeature, ISettingsProvider
   /// <summary>A line that reads normally but does nothing when clicked.</summary>
   private static ToolStripMenuItem Info(string text) => new(text) { ForeColor = SystemColors.ControlText };
 
-  private static ToolStripMenuItem Note(string text) =>
-    new(text) { Enabled = false, Font = new Font("Segoe UI", 8f, FontStyle.Italic) };
+  private static ToolStripItem Note(string text) => new MenuNote(text);
 
   private static double? Number(JsonNode? node) =>
     node is JsonValue v && v.TryGetValue<double>(out var d) ? d : null;
