@@ -27,7 +27,7 @@ internal sealed class FileAttachFeature : IPaletteFeature
   private int _reading;
   private int _pasted;
   private ClaudePaletteControl? _palette;
-  private ToolStripMenuItem? _button;
+  private ToolStripButton? _button;
 
   // Before the view (50), so a turn refused while a file is still being read doesn't use up the attached view
   public int Order => 45;
@@ -35,13 +35,13 @@ internal sealed class FileAttachFeature : IPaletteFeature
   public void Attach(ClaudePaletteControl palette)
   {
     _palette = palette;
-    _button = new ToolStripMenuItem("Files…")
+    _button = new ToolStripButton("Attach file")
     {
       ToolTipText = "Attach images, PDFs, .xlsx or text files to your next message.\n" +
                     "You can also drop files anywhere on the palette, or paste them (or a picture) into the message box.",
     };
     _button.Click += (_, _) => { Browse(); palette.FocusInput(); };
-    palette.AddAttachItem(_button, 20);
+    palette.AddToolbarItem(_button, ToolbarSlot.AttachFile);
     palette.FilesGiven += Add;
     palette.ImagePasted += AddPicture;
   }
@@ -96,16 +96,16 @@ internal sealed class FileAttachFeature : IPaletteFeature
     {
       var name = Path.GetFileName(path);
       if (_files.Any(f => string.Equals(f.File.Path, path, StringComparison.OrdinalIgnoreCase))) continue;
-      if (Directory.Exists(path)) { palette.AppendNotice($"{name} is a folder. Attach the files in it instead."); continue; }
-      if (!File.Exists(path)) { palette.AppendNotice($"Can't attach {path}: the file doesn't exist."); continue; }
+      if (Directory.Exists(path)) { palette.AppendError($"{name} is a folder. Attach the files in it instead."); continue; }
+      if (!File.Exists(path)) { palette.AppendError($"Can't attach {path}: the file doesn't exist."); continue; }
       var (kind, refusal) = FileAttachments.Classify(path);
-      if (kind is not { } k) { palette.AppendNotice(refusal!); continue; }
+      if (kind is not { } k) { palette.AppendError(refusal!); continue; }
 
       // Too big as it is: say so before reading it (a 300 MB plan set shouldn't be read for nothing)
       long length = new FileInfo(path).Length;
       if (k == AttachKind.Image ? length > MaxImageFileBytes : FileAttachments.Base64Chars(length) > FileAttachments.MaxMessageChars)
       {
-        palette.AppendNotice($"{name} is too big to send ({FileAttachments.Size(length)}; up to about " +
+        palette.AppendError($"{name} is too big to send ({FileAttachments.Size(length)}; up to about " +
           $"{FileAttachments.Size(k == AttachKind.Image ? MaxImageFileBytes : FileAttachments.MaxMessageChars * 3 / 4)} goes with one message)." +
           (k == AttachKind.Pdf ? " Send only the pages you need: print them to a new PDF." : ""));
         continue;
@@ -115,7 +115,7 @@ internal sealed class FileAttachFeature : IPaletteFeature
       Task.Run(() => Prepare(path, k)).ContinueWith(task => palette.BeginInvoke(() =>
       {
         _reading--;
-        if (task.Exception?.GetBaseException() is { } ex) palette.AppendNotice($"Couldn't attach {name}: {Explain(ex)}");
+        if (task.Exception?.GetBaseException() is { } ex) palette.AppendError($"Couldn't attach {name}: {Explain(ex)}");
         else AddReady(task.Result.File, task.Result.Preview);
       }));
     }
@@ -210,7 +210,7 @@ internal sealed class FileAttachFeature : IPaletteFeature
       }
       catch (Exception ex)
       {
-        _palette?.AppendNotice("Couldn't attach the pasted picture: " + ex.Message);
+        _palette?.AppendError("Couldn't attach the pasted picture: " + ex.Message);
       }
     }
   }
@@ -221,7 +221,7 @@ internal sealed class FileAttachFeature : IPaletteFeature
     if (palette == null || palette.IsDisposed) { preview?.Dispose(); return; }
     if (FileAttachments.TooBig(_files.Select(f => f.File), file) is { } problem)
     {
-      palette.AppendNotice(problem);
+      palette.AppendError(problem);
       preview?.Dispose();
       return;
     }
@@ -264,7 +264,7 @@ internal sealed class FileAttachFeature : IPaletteFeature
   {
     if (_button == null) return;
     _button.Checked = _files.Count > 0;
-    _button.Text = _files.Count > 0 ? $"Files… ({_files.Count} attached)" : "Files…";
+    _button.Text = _files.Count > 0 ? $"Attach file ({_files.Count})" : "Attach file";
   }
 
   // ---- Sending ----------------------------------------------------------------------

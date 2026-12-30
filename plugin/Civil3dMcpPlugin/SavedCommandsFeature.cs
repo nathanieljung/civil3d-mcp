@@ -212,5 +212,6 @@ internal sealed class SavedCommandsFeature : IPaletteFeature
     catch { }
   }
 
-  private static ToolStripItem Note(string text) => new MenuNote(text);
+  private static ToolStripMenuItem Note(string text) =>
+    new(text) { Enabled = false, Font = new Font("Segoe UI", 8f, FontStyle.Italic) };
 }

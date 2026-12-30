@@ -221,18 +221,15 @@ internal sealed partial class ClaudePaletteControl : UserControl
     _bottom.Controls.Add(buttons);
 
     // Toolbar above the input, in ToolbarSlot order.
-    // Items that don't fit wrap onto another row.
+    // Items that don't fit go into the overflow (») menu.
     _toolbar = new ToolStrip
     {
       Dock = DockStyle.Bottom,
       GripStyle = ToolStripGripStyle.Hidden,
       Renderer = PaletteRenderer.Instance,
-      // Wrap onto more rows instead of an overflow (») menu: WinForms always lays that menu out as a clipped grid,
-      // and the items behind it (Skills, Connectors, Model, Settings...) were easy to miss
-      LayoutStyle = ToolStripLayoutStyle.Flow,
-      CanOverflow = false,
+      CanOverflow = true,
       ShowItemToolTips = true,
-      Padding = new Padding(2, 1, 2, 1),
+      Padding = new Padding(2, 0, 2, 0),
     };
     // Every toolbar menu (features' too, and the overflow menu) is drawn in the theme
     _toolbar.ItemAdded += (_, e) => { if (e.Item != null) PaletteRenderer.AttachItem(e.Item); };
@@ -721,7 +718,8 @@ internal sealed partial class ClaudePaletteControl : UserControl
     }
   }
 
-  private static ToolStripItem Note(string text) => new MenuNote(text);
+  private static ToolStripMenuItem Note(string text) =>
+    new(text) { Enabled = false, Font = Theme.Current.CreateFont(FontStyle.Italic, Theme.Current.FontSize - 1) };
 
   private enum MenuAction { Refresh, DisableAll }
 
@@ -760,9 +758,6 @@ internal sealed partial class ClaudePaletteControl : UserControl
     _conversation.Clear();
   }
   public void AppendError(string text) => _conversation.AppendError(text);
-
-  /// <summary>Something the palette didn't do and why (e.g. a file it won't attach): plain text with a mark, not an error.</summary>
-  public void AppendNotice(string text) => _conversation.AppendNotice(text);
 
   /// <summary>A tool call, filed under its work line ("Read the drawing", "Used Microsoft 365"…).</summary>
   public void AppendToolCall(string toolName, string summary, string? toolUseId = null, System.Text.Json.Nodes.JsonObject? input = null) =>

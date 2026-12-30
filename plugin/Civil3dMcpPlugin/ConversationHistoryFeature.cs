@@ -189,7 +189,8 @@ internal sealed class ConversationHistoryFeature : IPaletteFeature
     return item;
   }
 
-  private static ToolStripItem Note(string text) => new MenuNote(text);
+  private static ToolStripMenuItem Note(string text) =>
+    new(text) { Enabled = false, Font = new Font("Segoe UI", 8f, FontStyle.Italic) };
 
   private void Run(MenuAction action)
   {

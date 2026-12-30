@@ -27,7 +27,7 @@ internal sealed class ViewImageFeature : IPaletteFeature
 
   private readonly InputChip _chip = new();
   private ClaudePaletteControl? _palette;
-  private ToolStripMenuItem? _button;
+  private ToolStripButton? _button;
 
   /// <summary>The picture waiting to be sent (PNG, base64), or null.</summary>
   private string? _pending;
@@ -44,17 +44,17 @@ internal sealed class ViewImageFeature : IPaletteFeature
     _chip.TextClicked += () => { Capture(); palette.FocusInput(); };
     palette.AddInputAccessory(_chip);
 
-    _button = new ToolStripMenuItem("Current view")
+    _button = new ToolStripButton("Attach view")
     {
       ToolTipText = "Take a picture of the current drawing view to send with your next message.\n" +
-                    "Hover the chip above the input box to see it; click again to remove it.",
+                    "Hover the chip above the input box to see it; click the button again to remove it.",
     };
     _button.Click += (_, _) =>
     {
       if (_pending != null) Clear(); else Capture();
       palette.FocusInput();
     };
-    palette.AddAttachItem(_button, 10);
+    palette.AddToolbarItem(_button, ToolbarSlot.AttachView);
 
     palette.Conversation.TurnStarted += turn =>
     {

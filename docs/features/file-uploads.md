@@ -108,13 +108,11 @@ Phases 1 and 2 together, since drops work:
   without a library (the page tree's `/Count`, else page objects), `.xlsx` to CSV with `ZipArchive` and `XDocument` (one
   titled text document per sheet, blank lines keep row numbers, a `context` line saying values not formulas and dates as
   serial numbers), the blocks, the markers and the system prompt line (names, summary and path of each file).
-- `FileAttachFeature`: Files… in the toolbar's Attach menu (with Current view; one menu since the design check),
-  `/file [path]`, drops anywhere on the palette, and
+- `FileAttachFeature`: the Attach file button (next to Attach view), `/file [path]`, drops anywhere on the palette, and
   Ctrl+V in the message box of files copied in Explorer or of a picture (text on the clipboard wins, so copied Excel cells
   still paste as text). Files are read in the background (cloud drives). One chip per file: name and size, tooltip with
   the path, summary (pages and token estimate) and the note that it is sent again (cached) with later messages; images
-  show a thumbnail. Images over 1568 px or 5 MB are scaled down (JPEG for photos, else PNG). Refusals say why, as a
-  notice (plain text with a round mark, not a red error): drawings,
+  show a thumbnail. Images over 1568 px or 5 MB are scaled down (JPEG for photos, else PNG). Refusals say why: drawings,
   `.xls`, Word, folders, too big (checked before reading), not fitting with the other files. Sending while a file is
   still being read is refused with a message.
 - `ClaudePalette.Files.cs`: drops on every control (and controls added later), the page's drops through a `drop` page
@@ -123,19 +121,12 @@ Phases 1 and 2 together, since drops work:
 - History: a resumed message shows `[file: name]` and `[image]` markers for what went with it.
 - Claude Code passes titled text documents with a `context` field through (checked from the command line).
 
-Seen in Civil 3D (2026-12-30): after files were pasted into the palette and then Ctrl+V was pressed in the drawing,
-the message box's frame was hidden and its window destroyed (`CLAUDELAYOUT` showed `visible False, handle False` for
-`FieldFrame` and `PromptBox`; the rest of the row was fine), and it didn't come back until a restart. The palette never
-hides it, so something outside our code did. The palette now logs the stack when that frame is hidden or destroyed and
-builds it again (`ClaudePalette.Files.cs`, `GuardMessageBox`). Next: the stack from the log, and whether the drawing paste
-alone does it.
-
 Not done: hovering a `[file: …]` marker in the conversation shows nothing (the view's marker shows its picture);
 `.xlsx` dates stay serial numbers.
 
 ### Checklist for Civil 3D
 
-1. Attach > Files…: pick a PDF, an image and an `.xlsx`; three chips, hover each; send "what's in these files?".
+1. Attach file: pick a PDF, an image and an `.xlsx`; three chips, hover each; send "what's in these files?".
 2. Drop a file on the conversation (dashed frame while dragging), on the message box and on the toolbar: a chip each time.
 3. Drop a `.dwg` and the 20 MB PDF: both refused with a message, nothing attached.
 4. Copy two files in Explorer, Ctrl+V in the message box: two chips. Win+Shift+S a snip, Ctrl+V: a pasted image chip.
