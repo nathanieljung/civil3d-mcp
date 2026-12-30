@@ -1,6 +1,6 @@
 # Faster palette UI
 
-**Status:** in progress. Phase 0 done and merged. Phase 1 spike (`CLAUDEWEBTEST`, since removed) run once in Civil 3D 2027 on 2026-12-29; see "Phase 1 results". Phase 2 (the conversation in WebView2) built on `spike/webview2` (2026-12-30), not yet tried in Civil 3D; see "Phase 2: what was built". ProjectWise is always installed on the machines this runs on, so the plugin uses the WebView2 it loads; the code checks the loaded version and falls back to the RichTextBox view if it is older than the package it is built against. **Goal:** the conversation stays quick to stream, scroll and click in a long session (hundreds of
+**Status:** in progress. Phase 0 done and merged. Phase 1 spike (`CLAUDEWEBTEST`, since removed) run once in Civil 3D 2027 on 2026-12-29; see "Phase 1 results". Phase 2 (the conversation in WebView2) built on `spike/webview2` and tried in Civil 3D 2027 (2026-12-30): every check passed; see "Phase 2: what was built". ProjectWise is always installed on the machines this runs on, so the plugin uses the WebView2 it loads; the code checks the loaded version and falls back to the RichTextBox view if it is older than the package it is built against. **Goal:** the conversation stays quick to stream, scroll and click in a long session (hundreds of
 tasks, or a resumed conversation), without rewriting the whole palette.
 
 ## What the palette has today
@@ -180,7 +180,7 @@ spike ran fine on it (newer WebView2 assemblies keep the older API). Consequence
 Not needed (ProjectWise is always installed): a machine without ProjectWise. Still untried:
 high-DPI and a second monitor if available, and the time to open the palette a second time in a session.
 
-### Phase 2: what was built (2026-12-30, not yet tried in Civil 3D)
+### Phase 2: what was built (2026-12-30)
 
 - `ConversationLog` keeps the model, events and feature API. `ConversationLog.Web.cs` adds a second view: an
   `IConversationPage` (posts JSON, raises messages back), so the log, the bench and the tests don't need WebView2.
@@ -210,8 +210,15 @@ high-DPI and a second monitor if available, and the time to open the palette a s
 - `PaletteBench --html preview.html [--tasks 3] [--light]` plays tasks through the web half with a recording page
   and writes the page with the messages replayed, to check the look in a browser or a headless Edge screenshot.
 - `CLAUDEWEBTEST` and `WebViewSpike.cs` are removed.
+- Design (2026-12-30): colors and fonts are the palette theme's only, so skins carry over. Each turn hangs on a rail,
+  like stations on an alignment: the prompt (in the user's color, semibold, no "You" label or box) is the first
+  station, each work line a station after it, and a running group's station pulses (the only motion not caused by a
+  click). The recap follows below at full reading width (76 characters at most), aligned with the prompt text. The
+  first button under a turn is filled (Go), later ones outlined (Adjust plan). Prompts longer than six lines (pasted
+  handoff notes) are trimmed, with "Show all". No fade-ins; reduced motion is respected; keyboard focus is visible.
 
-To try in Civil 3D: restart (new code loads at start), open the palette, and check: the plugin log's "Conversation
+Civil 3D 2027 (2026-12-30): the first try showed the page in a 150-pixel strip (the host wasn't docked to fill);
+fixed. Then every check below passed. To try again after changes: restart (new code loads at start), open the palette, and check: the plugin log's "Conversation
 page" lines; streaming a long reply with a table and code; clicking work lines, steps (step viewer opens and keeps the
 focus), links, Undo turn and Go / Adjust plan; right-click menu (expand all, collapse all, copy); hovering
 "[view attached]" in a prompt; switching theme; resuming a conversation; Ctrl+C and Ctrl+A in the page; then the

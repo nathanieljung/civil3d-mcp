@@ -9,109 +9,117 @@
      the placeholder below before loading the page, and sends {t:"theme"} on a theme change. -->
 <style id="theme">/*THEME*/</style>
 <style>
+  /* Type scale (about 1.2): body at the theme size; work lines 0.93; meta 0.86; headings 1.2 and 1.44.
+     Colors are the palette theme's only (#theme), so skins and Civil 3D's dark and light themes carry over. */
   * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--bg); color: var(--text); font: var(--size) / 1.45 var(--font); }
+  :root { --rail: color-mix(in srgb, var(--detail) 45%, transparent); --hover: color-mix(in srgb, var(--text) 7%, transparent);
+    --edge: color-mix(in srgb, var(--text) 13%, var(--code)); --gutter: 18px; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: var(--size) / 1.5 var(--font); }
   body { overflow-y: scroll; overflow-x: hidden; }
   ::selection { background: var(--selection); color: var(--selection-text); }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-track { background: var(--bg); }
-  ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 22%, var(--bg)); border-radius: 5px; border: 2px solid var(--bg); }
-  ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text) 38%, var(--bg)); }
-
-  main { padding: 4px 10px 18px 6px; }
-  .line { margin: 2px 0 6px; white-space: normal; }
-  .turn { margin: 0 0 14px; animation: in .18s ease-out; }
-  @keyframes in { from { opacity: 0; transform: translateY(3px); } }
+  ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text) 20%, var(--bg)); border-radius: 5px; border: 2px solid var(--bg); }
+  ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text) 36%, var(--bg)); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
-  /* The user's message */
-  .prompt { margin: 10px 0 6px; padding: 5px 9px 6px; border-radius: 8px;
-    background: color-mix(in srgb, var(--user) 9%, var(--bg)); border-left: 3px solid var(--user); }
-  .prompt .you { display: block; color: var(--user); font-weight: 600; font-size: 85%; margin-bottom: 1px; }
-  .prompt .ptext { white-space: pre-wrap; overflow-wrap: anywhere; }
+  main { padding: 6px 12px 20px 8px; }
+  /* Notes outside a task (the welcome line, connector changes) */
+  .line { margin: 0 0 10px; color: var(--detail); font-size: .93em; }
+  .line.error { color: var(--error); } .line.info { color: var(--info); }
+  .turn { margin: 0 0 22px; }
 
-  /* Work lines: "Read the drawing (4)", collapsed to one line each */
-  .group { margin: 1px 0; }
-  .gh { color: var(--muted); font-style: italic; padding: 1px 6px 1px 4px; border-radius: 5px; display: inline-block; max-width: 100%; }
+  /* The rail: the prompt is the first station, each work line a station after it */
+  .rail { position: relative; padding-left: var(--gutter); }
+  .rail::before { content: ""; position: absolute; left: 4px; top: .75em; bottom: .7em; width: 1px; background: var(--rail); }
+  .rail:has(> :only-child)::before { display: none; }
+  .rail > * { position: relative; }
+  .rail > *::before { content: ""; position: absolute; left: calc(-1 * var(--gutter) + 2px); top: .55em; width: 5px; height: 5px;
+    border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 1px var(--rail); }
+
+  /* The user's message: the turn's heading, in the user's color, at the first station */
+  .prompt { color: var(--user); font-weight: 600; line-height: 1.4; margin: 0 0 5px; }
+  .rail > .prompt::before { left: calc(-1 * var(--gutter)); top: .38em; width: 9px; height: 9px; background: var(--user); box-shadow: none; }
+  .ptext { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .prompt.clamped .ptext { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+  .more { display: inline-block; margin-top: 1px; font-weight: normal; font-size: .86em; color: var(--link); cursor: pointer; }
+  .more:hover { text-decoration: underline; }
+
+  /* Work lines: "Read the drawing (4)", one line each until opened */
+  .group { margin: 0; font-size: .93em; line-height: 1.4; }
+  .gh { color: var(--muted); padding: 1px 6px 1px 2px; margin-left: -2px; border-radius: 4px; display: inline-block; max-width: 100%; }
   .group.can > .gh { cursor: pointer; }
-  .group.can > .gh::before { content: "›"; display: inline-block; width: 1em; text-align: center; font-style: normal;
-    transition: transform .15s ease; }
+  .group.can > .gh::before { content: "›"; display: inline-block; width: .9em; color: var(--detail); transition: transform .15s ease; }
   .group.can.open > .gh::before { transform: rotate(90deg); }
-  .group:not(.can) > .gh { padding-left: calc(1em + 4px); }
-  .group.can > .gh:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
-  .group.running > .gh::after, .step.running .status::before {
-    content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--spinner);
-    margin: 0 0 1px 7px; vertical-align: middle; animation: pulse 1s ease-in-out infinite; }
-  .step.running .status::before { margin: 0 5px 1px 0; }
-  @keyframes pulse { 50% { opacity: .2; } }
-  .steps { margin: 1px 0 4px calc(1em + 4px); border-left: 1px solid color-mix(in srgb, var(--detail) 35%, transparent); padding-left: 8px; }
-  .step { color: var(--detail); padding: 1px 6px; border-radius: 5px; overflow-wrap: anywhere; }
+  .group.can > .gh:hover { background: var(--hover); color: var(--text); }
+  /* A running group: its station pulses (the page's only motion that isn't a response to a click) */
+  .rail > .group.running::before { background: var(--spinner); box-shadow: 0 0 0 1px var(--spinner); animation: pulse 1.1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .steps { margin: 1px 0 5px .9em; }
+  .step { color: var(--detail); padding: 1px 6px; margin-left: -6px; border-radius: 4px; overflow-wrap: anywhere; }
   .step.tool { cursor: pointer; }
-  .step.tool:hover { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text); }
+  .step.tool:hover { background: var(--hover); color: var(--text); }
   .step.bad, .step.bad:hover { color: var(--error); }
-  .step .status { margin-left: 7px; opacity: .85; font-size: 92%; }
-  .step .open { margin-left: 8px; color: var(--link); font-size: 88%; opacity: 0; transition: opacity .12s; }
-  .step.tool:hover .open { opacity: 1; }
-  .step.thought { white-space: normal; font-style: italic; }
-  .step.note > :first-child { margin-top: 0; }
-  .step.note > :last-child { margin-bottom: 0; }
+  .step .status { margin-left: 8px; font-size: .92em; opacity: .85; }
+  .step.running .status { color: var(--spinner); opacity: 1; }
+  .step .open { margin-left: 8px; color: var(--link); font-size: .92em; visibility: hidden; }
+  .step.tool:hover .open { visibility: visible; }
+  .step.thought { font-style: italic; }
+  .step.note { padding-top: 2px; padding-bottom: 2px; }
+  .step.note > :first-child { margin-top: 0; } .step.note > :last-child { margin-bottom: 0; }
+  .rail > .error { color: var(--error); font-size: .93em; margin: 2px 0; overflow-wrap: anywhere; }
+  .rail > .error::before { background: var(--error); box-shadow: none; }
 
-  .error { color: var(--error); margin: 4px 0; overflow-wrap: anywhere; }
-  .line.error, .line.info, .line.detail, .line.muted { margin: 2px 0 6px; }
-  .info { color: var(--info); }
-  .detail { color: var(--detail); }
-  .muted { color: var(--muted); }
-  .line.detail { font-style: italic; }
-
-  /* Claude's reply */
-  .recap { overflow-wrap: anywhere; }
+  /* Claude's reply: full reading width, aligned with the prompt's text */
+  .recap { margin: 8px 0 0 var(--gutter); max-width: 76ch; overflow-wrap: anywhere; }
   .recap:empty { display: none; }
-  .recap, .step.note { margin-top: 6px; }
-  p { margin: 0 0 8px; }
-  .h { font-weight: 600; margin: 10px 0 5px; line-height: 1.25; }
-  .h1 { font-size: 135%; } .h2 { font-size: 118%; } .h3 { font-size: 105%; }
-  .li { display: grid; grid-template-columns: auto 1fr; column-gap: 6px; margin: 1px 0 1px calc(var(--lvl) * 1.3em); }
-  .li + p, .li + .h, .li + .code, .li + .table { margin-top: 8px; }
-  .mk { color: var(--muted); min-width: .8em; }
-  .mk.num { font-variant-numeric: tabular-nums; }
+  p { margin: 0 0 .6em; }
+  .h { font-weight: 600; line-height: 1.3; margin: .9em 0 .35em; }
+  .recap > .h:first-child { margin-top: 0; }
+  .h1 { font-size: 1.44em; } .h2 { font-size: 1.2em; } .h3, .h4, .h5, .h6 { font-size: 1em; }
+  .li { display: grid; grid-template-columns: 1.1em 1fr; column-gap: 4px; margin: 1px 0 1px calc(var(--lvl) * 1.1em); }
+  .li:has(> .num) { grid-template-columns: 1.5em 1fr; }
+  .li + p, .li + .h, .li + .code, .li + .table { margin-top: .6em; }
+  .mk { color: var(--detail); }
+  .mk.num { color: var(--muted); font-variant-numeric: tabular-nums; }
   .mk.task { font-family: "Segoe UI Symbol", var(--font); }
   .mk.task.done { color: var(--info); }
-  blockquote { margin: 4px 0 8px; padding: 1px 0 1px 10px; border-left: 3px solid color-mix(in srgb, var(--muted) 50%, transparent);
-    color: var(--muted); font-style: italic; }
-  hr { border: 0; border-top: 1px solid color-mix(in srgb, var(--detail) 45%, transparent); margin: 10px 0; }
-  a { color: var(--link); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  blockquote { margin: .4em 0 .7em; padding: 0 0 0 10px; border-left: 2px solid var(--rail); color: var(--muted); }
+  hr { border: 0; border-top: 1px solid var(--rail); margin: 1em 0; }
+  a { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: pointer; }
   .badlink { text-decoration: underline dotted; }
-  code { font: var(--code-size) var(--code-font); background: var(--code); padding: 0 4px; border-radius: 4px;
-    border: 1px solid color-mix(in srgb, var(--text) 14%, var(--code)); }
-  .code { position: relative; margin: 6px 0 10px; border-radius: 7px; background: var(--code);
-    border: 1px solid color-mix(in srgb, var(--text) 14%, var(--code)); }
-  .code .lang { font-size: 82%; color: var(--detail); padding: 4px 10px 0; }
-  .code pre { margin: 0; padding: 6px 10px 8px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .code pre code { background: none; border: 0; padding: 0; font: var(--code-size) / 1.4 var(--code-font); }
-  .code .copy { position: absolute; top: 4px; right: 5px; font: 82% var(--font); color: var(--detail); background: var(--bg);
-    border: 1px solid color-mix(in srgb, var(--text) 18%, var(--code)); border-radius: 5px; padding: 1px 7px; cursor: pointer;
-    opacity: 0; transition: opacity .12s; user-select: none; }
-  .code:hover .copy { opacity: 1; }
+  code { font: var(--code-size) var(--code-font); background: var(--code); padding: 0 3px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--edge); }
+  .code { position: relative; margin: .5em 0 .8em; border-radius: 6px; background: var(--code); box-shadow: inset 0 0 0 1px var(--edge); }
+  .code .lang { font-size: .86em; color: var(--detail); padding: 5px 10px 0; }
+  .code pre { margin: 0; padding: 7px 10px 9px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .code .lang + pre { padding-top: 2px; }
+  .code pre code { background: none; box-shadow: none; padding: 0; font: var(--code-size) / 1.45 var(--code-font); }
+  .code .copy { position: absolute; top: 4px; right: 5px; font: .86em var(--font); color: var(--detail); background: var(--code);
+    border: 1px solid var(--edge); border-radius: 4px; padding: 0 7px; cursor: pointer; visibility: hidden; user-select: none; }
+  .code:hover .copy, .code .copy:focus-visible { visibility: visible; }
   .code .copy:hover { color: var(--text); }
   .sx-keyword { color: var(--sx-keyword); } .sx-string { color: var(--sx-string); } .sx-comment { color: var(--sx-comment); font-style: italic; }
   .sx-number { color: var(--sx-number); } .sx-type { color: var(--sx-type); }
-  .table { overflow-x: auto; margin: 6px 0 10px; }
-  table { border-collapse: collapse; font-size: 95%; }
-  th, td { padding: 3px 12px 3px 0; text-align: left; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, var(--detail) 30%, transparent); }
-  th { font-weight: 600; border-bottom-color: color-mix(in srgb, var(--detail) 60%, transparent); }
+  .table { overflow-x: auto; margin: .5em 0 .8em; }
+  table { border-collapse: collapse; font-size: .93em; }
+  th, td { padding: 3px 14px 3px 0; text-align: left; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, var(--detail) 25%, transparent); }
+  th { font-weight: 600; color: var(--muted); border-bottom-color: var(--rail); }
+  th:last-child, td:last-child { padding-right: 2px; }
   th.r, td.r { text-align: right; font-variant-numeric: tabular-nums; } th.c, td.c { text-align: center; }
-  tbody tr:hover td { background: color-mix(in srgb, var(--text) 4%, transparent); }
 
-  /* After the turn: "done in 31.0s", then links and buttons ("Undo turn", "Go") */
-  .foot { font-size: 90%; margin: 2px 0; }
-  .foot.detail { font-style: italic; }
-  .actions { margin: 6px 0 2px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
-  .act { color: var(--link); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  /* After the turn: "done in 31.0s", then links and buttons. The first button leads; the rest are outlined. */
+  .foot { margin: 4px 0 0 var(--gutter); font-size: .86em; color: var(--detail); }
+  .foot.info { color: var(--info); } .foot.error { color: var(--error); }
+  .actions { margin: 6px 0 0 var(--gutter); display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: .93em; }
+  .act { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: pointer; }
   .act.off { color: var(--detail); text-decoration: none; cursor: default; }
-  .act.btn { text-decoration: none; font-weight: 600; padding: 3px 12px; border-radius: 6px;
-    background: var(--accent); color: var(--accent-text); transition: background .12s; }
+  .act.btn { text-decoration: none; padding: 3px 14px; border-radius: 5px; background: var(--accent); color: var(--accent-text); font-weight: 600; }
   .act.btn:hover { background: var(--accent-hover); }
-  .act.btn.off { background: var(--button); color: var(--detail); font-weight: normal; }
+  .act.btn ~ .act.btn { background: transparent; color: var(--text); font-weight: normal; box-shadow: inset 0 0 0 1px var(--button-border); }
+  .act.btn ~ .act.btn:hover { background: var(--hover); }
+  .act.btn + .act.btn { margin-left: -6px; }
+  .act.btn.off, .act.btn ~ .act.btn.off { background: var(--button); color: var(--detail); font-weight: normal; box-shadow: none; }
 </style>
 </head>
 <body>
@@ -138,6 +146,20 @@ function section(n, create) {
   return s;
 }
 
+// Long prompts (a pasted handoff note) show six lines until "Show all"; the choice survives re-draws
+const shownInFull = new Set();
+function clampPrompt(s, n) {
+  const p = s.querySelector('.prompt');
+  if (!p || shownInFull.has(n)) return;
+  p.classList.add('clamped');
+  const t = p.querySelector('.ptext');
+  if (t.scrollHeight <= t.clientHeight + 2) { p.classList.remove('clamped'); return; }
+  const more = document.createElement('span');
+  more.className = 'more'; more.textContent = 'Show all'; more.tabIndex = 0;
+  more.addEventListener('click', ev => { ev.stopPropagation(); shownInFull.add(n); p.classList.remove('clamped'); more.remove(); });
+  p.appendChild(document.createElement('br')); p.appendChild(more);
+}
+
 window.chrome.webview.addEventListener('message', e => {
   const m = e.data;
   switch (m.t) {
@@ -145,6 +167,7 @@ window.chrome.webview.addEventListener('message', e => {
       const s = section(m.n, true);
       s.innerHTML = m.html;
       s.classList.toggle('live', !!m.live);
+      clampPrompt(s, m.n);
       if (!m.keep) follow();
       break;
     }
@@ -159,7 +182,7 @@ window.chrome.webview.addEventListener('message', e => {
       log.appendChild(d); follow();
       break;
     }
-    case 'clear': log.innerHTML = ''; stick = true; break;
+    case 'clear': log.innerHTML = ''; stick = true; shownInFull.clear(); break;
     case 'theme': document.getElementById('theme').textContent = m.css; break;
   }
 });
