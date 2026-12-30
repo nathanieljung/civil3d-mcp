@@ -38,6 +38,19 @@ public sealed class ClaudeCommands
   public void ShowPalette() => ClaudePalette.Show();
 
   /// <summary>
+  /// Write the palette's message row layout to the command line and the plugin log: for when the message box is
+  /// gone and /doctor can't be typed.
+  /// </summary>
+  [CommandMethod("CLAUDELAYOUT")]
+  public void PaletteLayout()
+  {
+    var editor = App.DocumentManager.MdiActiveDocument?.Editor;
+    var report = ClaudePalette.LayoutReport() ?? "The palette hasn't been opened.";
+    PluginLog.Write("CLAUDELAYOUT\n" + report);
+    editor?.WriteMessage("\n" + report + "\nAlso written to " + PluginLog.FilePath + "\n");
+  }
+
+  /// <summary>
   /// Open the palette with the cursor in its message box. The prompt is never read from the command
   /// line: GetString takes one line, so text pasted there with several lines sent its first line to
   /// Claude and AutoCAD ran every other line as commands (dialogs, system variables...). Nothing can

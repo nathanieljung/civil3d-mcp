@@ -99,14 +99,29 @@ internal sealed class QuestionPanel : Panel
   }
 
   private TextBox? _field;          // the current typed question's (first) box
-  private Label? _problem;          // why the last typed answer wasn't accepted
+  private Label? _problem;          // the hint under the field, or (red) why the last typed answer wasn't accepted
+  private string _hint = "";        // what _problem says while nothing is wrong
+  private readonly List<FieldBox> _boxes = new();
   private string? _rangeAlignment;  // the alignment the current station range was picked on
 
   private void ShowProblem(string text)
   {
     if (_problem == null) return;
     _problem.Text = text;
+    _problem.ForeColor = Theme.Current.Error;
     _problem.Visible = true;
+    foreach (var box in _boxes) box.Error = true;
+    Fit();
+  }
+
+  /// <summary>Typing again: back to the hint, and the fields lose their red border.</summary>
+  private void ClearProblem()
+  {
+    if (_problem == null || _problem.ForeColor != Theme.Current.Error) return;
+    _problem.Text = _hint;
+    _problem.ForeColor = Theme.Current.TextDetail;
+    _problem.Visible = _hint.Length > 0;
+    foreach (var box in _boxes) box.Error = false;
     Fit();
   }
 
@@ -215,6 +230,8 @@ internal sealed class QuestionPanel : Panel
 
     _field = null;
     _problem = null;
+    _hint = "";
+    _boxes.Clear();
     bool last = _index == _questions.Count - 1;
     if (q.Kind != AskKind.Choice) BuildField(q, t, last ? "Submit" : "Next");
 
@@ -301,11 +318,16 @@ internal sealed class QuestionPanel : Panel
     // Boxes and buttons the same height, so a row reads as one line
     int boxHeight = Font.Height + 10;
 
-    TextBox Box(int width, string text) => new()
+    TextBox Box(int width, string text, string placeholder, string suffix = "")
     {
-      Width = width, Text = text, BorderStyle = BorderStyle.FixedSingle, BackColor = t.Field, ForeColor = t.Text, Font = Font,
-      AutoSize = false, Height = boxHeight, Margin = new Padding(0, 0, 8, 0),
-    };
+      var box = new FieldBox(Font, boxHeight, suffix) { Width = width, Margin = new Padding(0, 0, 8, 0) };
+      box.Text.Text = text;
+      box.Placeholder = placeholder;
+      box.Text.TextChanged += (_, _) => { if (box.Text.Focused) ClearProblem(); };
+      _boxes.Add(box);
+      row.Controls.Add(box);
+      return box.Text;
+    }
     Label Caption(string text, Color? color = null) => new()
     {
       Text = text, AutoSize = true, ForeColor = color ?? t.TextMuted, UseMnemonic = false, Margin = new Padding(0, (boxHeight - Font.Height) / 2, 8, 0),
@@ -321,14 +343,14 @@ internal sealed class QuestionPanel : Panel
     switch (q.Kind)
     {
       case AskKind.Number:
-        _field = Box(120, earlier ?? "");
-        row.Controls.Add(_field);
-        if (q.Unit.Length > 0) row.Controls.Add(Caption(q.Unit));
-        var limits = q.Min is { } min && q.Max is { } max ? $"{AskQuestions.Format(min)} to {AskQuestions.Format(max)}"
-          : q.Min is { } lo ? $"at least {AskQuestions.Format(lo)}" : q.Max is { } hi ? $"at most {AskQuestions.Format(hi)}" : "";
+        // The unit inside the box, the limits on the line under it (where a refused value says why)
+        var unit = q.Unit.Length > 0 ? " " + q.Unit : "";
+        if (earlier != null && unit.Length > 0 && earlier.EndsWith(unit, StringComparison.Ordinal)) earlier = earlier[..^unit.Length];
+        _field = Box(130, earlier ?? "", "", q.Unit);
+        _hint = q.Min is { } min && q.Max is { } max ? $"Between {AskQuestions.Format(min)} and {AskQuestions.Format(max)}{unit}"
+          : q.Min is { } lo ? $"At least {AskQuestions.Format(lo)}{unit}" : q.Max is { } hi ? $"At most {AskQuestions.Format(hi)}{unit}" : "";
         go = Button(action, true);
         row.Controls.Add(go);
-        if (limits.Length > 0) row.Controls.Add(Caption(limits, t.TextDetail));
         break;
 
       case AskKind.StationRange:
@@ -341,13 +363,12 @@ internal sealed class QuestionPanel : Panel
           if (RangeSplit.Split(text, 2) is { Length: 2 } parts) (from, to) = (parts[0], parts[1]);
         }
         row.Controls.Add(Caption("From"));
-        _field = Box(90, from);
-        row.Controls.Add(_field);
+        _field = Box(96, from, "10+00");
         row.Controls.Add(Caption("to"));
-        second = Box(90, to);
-        row.Controls.Add(second);
-        row.SetFlowBreak(second, true);   // the stations on one line, Pick in drawing and Next under them
-        second.Margin = new Padding(0, 0, 8, 6);
+        second = Box(96, to, "25+00");
+        var secondBox = _boxes[^1];
+        row.SetFlowBreak(secondBox, true);   // the stations on one line, Pick in drawing and Next under them
+        secondBox.Margin = new Padding(0, 0, 8, 8);
         go = Button(action, true);
         var pickStations = Button("Pick in drawing", false);
         pickStations.Enabled = StationPicker != null;
@@ -365,7 +386,7 @@ internal sealed class QuestionPanel : Panel
           end.Text = AskQuestions.FormatStation(b.Value);
           _rangeAlignment = alignment;
           onLine.Text = alignment != null ? "on " + alignment : "";
-          if (_problem != null) _problem.Visible = false;
+          ClearProblem();
           Fit();
           go?.Focus();
         };
@@ -394,9 +415,8 @@ internal sealed class QuestionPanel : Panel
         break;
 
       default:   // text: the box takes the width (Fit), the button goes after it
-        _field = Box(200, earlier ?? "");
-        _field.Tag = "wide";
-        row.Controls.Add(_field);
+        _field = Box(200, earlier ?? "", "Type your answer");
+        _boxes[^1].Tag = "wide";
         go = Button(action, true);
         row.Controls.Add(go);
         break;
@@ -419,7 +439,10 @@ internal sealed class QuestionPanel : Panel
       };
     _stack.Controls.Add(row);
 
-    _problem = new Label { AutoSize = true, Visible = false, ForeColor = t.Error, UseMnemonic = false, Margin = new Padding(0, 0, 0, 4) };
+    _problem = new Label
+    {
+      Text = _hint, AutoSize = true, Visible = _hint.Length > 0, ForeColor = t.TextDetail, UseMnemonic = false, Margin = new Padding(1, 0, 0, 4),
+    };
     _stack.Controls.Add(_problem);
     if (IsOpen && _field != null && IsHandleCreated) BeginInvoke(new Action(() => { if (_field?.CanFocus == true) _field.Focus(); }));
   }
@@ -436,7 +459,7 @@ internal sealed class QuestionPanel : Panel
       {
         flow.MaximumSize = new Size(width, 0);
         // A free-text box takes the row's width, less its button
-        if (flow.Controls.OfType<TextBox>().FirstOrDefault(b => "wide".Equals(b.Tag)) is { } wide)
+        if (flow.Controls.OfType<FieldBox>().FirstOrDefault(b => "wide".Equals(b.Tag)) is { } wide)
         {
           int others = flow.Controls.Cast<Control>().Where(x => x != wide).Sum(x => x.PreferredSize.Width + x.Margin.Horizontal);
           wide.Width = Math.Max(120, width - others - wide.Margin.Horizontal - 2);
@@ -542,20 +565,102 @@ internal sealed class QuestionPanel : Panel
       }
     }
 
-    private static GraphicsPath Rounded(RectangleF r, float radius)
+  }
+
+  private static GraphicsPath Rounded(RectangleF r, float radius)
+  {
+    var path = new GraphicsPath();
+    float d = radius * 2;
+    path.AddArc(r.Left, r.Top, d, d, 180, 90);
+    path.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+    path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+    path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+    path.CloseFigure();
+    return path;
+  }
+
+  private static Color Blend(Color a, Color b, double amount) =>
+    Color.FromArgb((int)(a.R * amount + b.R * (1 - amount)), (int)(a.G * amount + b.G * (1 - amount)), (int)(a.B * amount + b.B * (1 - amount)));
+
+  /// <summary>
+  /// A text field drawn like the option rows: rounded, in the theme's field color, the border in the accent color
+  /// while it has the focus and red while its answer is refused. A borderless TextBox inside does the typing; a
+  /// unit (ft) can sit inside on the right, and a placeholder shows while it is empty.
+  /// </summary>
+  private sealed class FieldBox : Control
+  {
+    private const int PadX = 8;
+    private readonly string _suffix;
+    private bool _error, _hover;
+
+    public new TextBox Text { get; }
+
+    public FieldBox(Font font, int height, string suffix)
     {
-      var path = new GraphicsPath();
-      float d = radius * 2;
-      path.AddArc(r.Left, r.Top, d, d, 180, 90);
-      path.AddArc(r.Right - d, r.Top, d, d, 270, 90);
-      path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-      path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
-      path.CloseFigure();
-      return path;
+      _suffix = suffix;
+      SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+      var t = Theme.Current;
+      // The box first: setting Font and Height lays the control out, which places the box
+      Text = new TextBox { BorderStyle = BorderStyle.None, BackColor = t.Field, ForeColor = t.Text, Font = font };
+      Font = font;
+      Height = height;
+      Cursor = Cursors.IBeam;
+      Text.GotFocus += (_, _) => Invalidate();
+      Text.LostFocus += (_, _) => Invalidate();
+      Text.MouseEnter += (_, _) => Hover(true);
+      Text.MouseLeave += (_, _) => Hover(ClientRectangle.Contains(PointToClient(MousePosition)));
+      Text.HandleCreated += (_, _) => SetCue();
+      Controls.Add(Text);
     }
 
-    private static Color Blend(Color a, Color b, double amount) =>
-      Color.FromArgb((int)(a.R * amount + b.R * (1 - amount)), (int)(a.G * amount + b.G * (1 - amount)), (int)(a.B * amount + b.B * (1 - amount)));
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool Error { get => _error; set { _error = value; Invalidate(); } }
+
+    private string _placeholder = "";
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string Placeholder { get => _placeholder; set { _placeholder = value; SetCue(); } }
+
+    // Windows draws the placeholder (a cue banner) in the box while it is empty, even with the focus (wParam 1)
+    private const int EM_SETCUEBANNER = 0x1501;
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
+    private void SetCue() { if (Text.IsHandleCreated) SendMessage(Text.Handle, EM_SETCUEBANNER, (IntPtr)1, _placeholder); }
+
+    private void Hover(bool on) { if (_hover == on) return; _hover = on; Invalidate(); }
+    protected override void OnMouseEnter(EventArgs e) { Hover(true); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { Hover(Text.ClientRectangle.Contains(Text.PointToClient(MousePosition))); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e) { Text.Focus(); Text.SelectionStart = Text.TextLength; base.OnMouseDown(e); }
+
+    private int SuffixWidth => _suffix.Length == 0 ? 0 : TextRenderer.MeasureText(_suffix, Font, Size.Empty, TextFormatFlags.NoPadding).Width;
+
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+      base.OnLayout(e);
+      int h = Text.PreferredHeight;
+      int gap = SuffixWidth > 0 ? SuffixWidth + 6 : 0;
+      Text.SetBounds(PadX, Math.Max(0, (Height - h) / 2 + 1), Math.Max(10, Width - 2 * PadX - gap), h);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+      var g = e.Graphics;
+      var t = Theme.Current;
+      g.Clear(Parent?.BackColor ?? t.Background);
+      g.SmoothingMode = SmoothingMode.AntiAlias;
+      bool focused = Text.Focused;
+      var edge = _error ? t.Error : focused ? t.Accent : _hover ? Blend(t.Text, t.ButtonBorder, 0.25) : t.ButtonBorder;
+      using (var path = Rounded(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 5))
+      {
+        using var fill = new SolidBrush(t.Field);
+        g.FillPath(fill, path);
+        using var pen = new Pen(edge, focused || _error ? 1.5f : 1f);
+        g.DrawPath(pen, path);
+      }
+      if (_suffix.Length > 0)
+        TextRenderer.DrawText(g, _suffix, Font, new Rectangle(Width - PadX - SuffixWidth, 0, SuffixWidth + 2, Height), t.TextMuted,
+          TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+    }
   }
 
   /// <summary>Where the user is in a set of questions: answered, current (accent), still to come.</summary>

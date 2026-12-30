@@ -167,6 +167,8 @@ internal sealed class SlashCommandsFeature : IPaletteFeature
   {
     if (_palette == null) return;
     _palette.AppendInfo("Checking…");
+    var layout = _palette.LayoutReport();
+    PluginLog.Write("Doctor: palette layout\n" + layout);
     Task.Run(() =>
     {
       var lines = new List<string>();
@@ -182,6 +184,8 @@ internal sealed class SlashCommandsFeature : IPaletteFeature
       var skillsFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "skills");
       Line(Directory.Exists(skillsFolder), "Skills folder", skillsFolder);
       lines.Add("  Log file: " + PluginLog.FilePath);
+      lines.Add("  Palette layout (message row):");
+      lines.Add(layout);
       ClaudePalette.Post(c => c.AppendInfo("Doctor:\n" + string.Join("\n", lines)));
     });
   }

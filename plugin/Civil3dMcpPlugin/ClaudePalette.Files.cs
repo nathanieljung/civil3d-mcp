@@ -46,6 +46,25 @@ internal sealed partial class ClaudePaletteControl
     if (e.Data?.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } paths) FilesGiven?.Invoke(paths);
   }
 
+  /// <summary>
+  /// The message row's controls for /doctor: each one's type, visibility, bounds, window handle and parent, to find
+  /// out why the message box stopped drawing (seen once, 2026-12-30, after a paste into the drawing).
+  /// </summary>
+  internal string LayoutReport()
+  {
+    var lines = new List<string> { $"  Palette {Bounds}, handle {IsHandleCreated}, focus in palette {ContainsFocus}" };
+    void Walk(Control c, int depth)
+    {
+      lines.Add($"  {new string(' ', depth * 2)}{c.GetType().Name}: visible {c.Visible}, bounds {c.Bounds}, handle {c.IsHandleCreated}" +
+        (c.IsDisposed ? ", DISPOSED" : "") + (c.Dock != DockStyle.None ? $", dock {c.Dock}" : ""));
+      foreach (Control child in c.Controls) Walk(child, depth + 1);
+    }
+    Walk(_bottom, 0);
+    lines.Add($"  Message box: parent {(_input.Parent?.GetType().Name ?? "none")}, disposed {_input.IsDisposed}, handle {_input.IsHandleCreated}, " +
+      $"bounds {_input.Bounds}, text length {_input.TextLength}");
+    return string.Join("\n", lines);
+  }
+
   /// <summary>Ctrl+V in the message box: files copied in Explorer, or a picture, are attached instead of pasted.</summary>
   private bool TakePaste()
   {

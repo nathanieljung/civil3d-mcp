@@ -35,6 +35,9 @@ internal static class ClaudePalette
     }
   }
 
+  /// <summary>The message row's layout (see CLAUDELAYOUT), or null before the palette is created.</summary>
+  public static string? LayoutReport() => _control is { IsDisposed: false } c ? c.LayoutReport() : null;
+
   /// <summary>Update the palette from any thread (no-op if it was never created).</summary>
   public static void Post(Action<ClaudePaletteControl> action)
   {
