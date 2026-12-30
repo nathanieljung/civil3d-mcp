@@ -121,6 +121,13 @@ Phases 1 and 2 together, since drops work:
 - History: a resumed message shows `[file: name]` and `[image]` markers for what went with it.
 - Claude Code passes titled text documents with a `context` field through (checked from the command line).
 
+Found in Civil 3D (2026-12-30): with files copied, Ctrl+V in the drawing runs AutoCAD's PDF attach, which sends
+`WM_CLOSE` to the palette's message box frame (stack in the plugin log: `PdfAttachCmdLine` → `acedGetString` →
+`WmClose`). WinForms destroys a control on `WM_CLOSE`, so the frame and the box were gone until Civil 3D restarted
+(`CLAUDELAYOUT` showed `visible False, handle False`). Fixed: `FieldFrame` ignores `WM_CLOSE`. A guard
+(`GuardMessageBox`) also logs and rebuilds the frame if it is ever destroyed another way; it put the box back during the
+test before the fix.
+
 Not done: hovering a `[file: …]` marker in the conversation shows nothing (the view's marker shows its picture);
 `.xlsx` dates stay serial numbers.
 

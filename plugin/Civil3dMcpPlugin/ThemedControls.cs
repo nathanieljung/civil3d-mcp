@@ -31,6 +31,19 @@ internal sealed class FieldFrame : Panel
 
   private void OnThemeChanged(PaletteTheme old, PaletteTheme now) => ApplyColors();
 
+  private const int WM_CLOSE = 0x0010;
+
+  /// <summary>
+  /// Ignore close messages. Pasting a PDF into the drawing runs AutoCAD's PDF attach, which sent WM_CLOSE to this
+  /// frame (the log's stack, 2026-12-30); WinForms then destroyed the frame and the message box in it, and the box
+  /// was gone until Civil 3D restarted. A frame inside the palette never needs to close.
+  /// </summary>
+  protected override void WndProc(ref Message m)
+  {
+    if (m.Msg == WM_CLOSE) { PluginLog.Write("Message box frame: WM_CLOSE ignored."); return; }
+    base.WndProc(ref m);
+  }
+
   private void ApplyColors()
   {
     var t = Theme.Current;
