@@ -26,6 +26,7 @@ User impact: how much it improves day-to-day work for people using the palette, 
 
 ## Done recently
 
+- General lessons rules: up to 40 (was 12; they filled up fast and cost little), and up to 10,000 characters of them go with each message (was 3,000).
 - Slash commands: popup with a preview line, built-in commands, and a command for each saved command, enabled skill and saved prompt (see the feature doc).
 - Palette script guard (symbol-level sandbox check), limited file reads for queries, crash marker for scripts that close Civil 3D.
 - `civil3d-handoff` skill ships with the plugin: installed into `%USERPROFILE%\.claude\skills` and turned on once, writes a handoff note for a fresh session (`plugin/Civil3dMcpPlugin/DefaultSkills/`).

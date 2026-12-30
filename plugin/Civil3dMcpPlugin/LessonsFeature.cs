@@ -25,7 +25,7 @@ internal sealed class LessonsFeature : IPaletteFeature, ISettingsProvider
   private const string SettingsFile = "palette-lessons.json";
 
   /// <summary>General rules beyond this are cut off (they're meant to be a dozen one-liners).</summary>
-  private const int MaxRulesChars = 3000;
+  private const int MaxRulesChars = 10000;   // room for 40 rules (MAX_RULES in src/tools/lessonsTool.ts)
 
   /// <summary>Matched lessons added to one message.</summary>
   private const int MaxMatchedChars = 1800;
@@ -147,7 +147,7 @@ internal sealed class LessonsFeature : IPaletteFeature, ISettingsProvider
     "civil3d_lessons_rewrite (I'll review it). Structure:\n" +
     "# Civil 3D tool lessons\n" +
     "## General rules\n" +
-    "- At most 12 one-line checks to make before writing code. Promote a pattern when two or more lessons share a cause, " +
+    "- At most 40 one-line checks to make before writing code. Promote a pattern when two or more lessons share a cause, " +
     "or when one lesson cost a crash or lost work: e.g. members missing or shaped differently than expected, edits that " +
     "only show after a rebuild, data that is unsafe to read after edits. Phrase each as an action (\"Before X, do Y\"). " +
     "A rule may point to lessons, e.g. \"Before changing corridor regions, search lessons for 'region'\".\n" +
