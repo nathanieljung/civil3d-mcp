@@ -16,6 +16,8 @@
     --edge: color-mix(in srgb, var(--text) 13%, var(--code)); --gutter: 18px; }
   html, body { margin: 0; background: var(--bg); color: var(--text); font: var(--size) / 1.5 var(--font); }
   body { overflow-y: scroll; overflow-x: hidden; }
+  /* A file dragged over the page: a dashed frame says it can be dropped here */
+  body.dropping::after { content: ""; position: fixed; inset: 4px; border: 2px dashed var(--accent); border-radius: 8px; pointer-events: none; }
   ::selection { background: var(--selection); color: var(--selection-text); }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-track { background: var(--bg); }
@@ -139,6 +141,20 @@
 const log = document.getElementById('log');
 const post = m => window.chrome.webview.postMessage(m);
 const dpr = () => window.devicePixelRatio || 1;
+
+// Files dropped on the page are attached to the next message: C# gets the File objects with their paths.
+// Anything else dropped (text, links) is ignored, so the page never navigates away.
+let drags = 0;
+const dropping = on => document.body.classList.toggle('dropping', on);
+document.addEventListener('dragenter', e => { e.preventDefault(); if (++drags === 1) dropping(true); });
+document.addEventListener('dragleave', () => { if (--drags <= 0) { drags = 0; dropping(false); } });
+document.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = e.dataTransfer.types.includes('Files') ? 'copy' : 'none'; });
+document.addEventListener('drop', e => {
+  e.preventDefault();
+  drags = 0; dropping(false);
+  const files = e.dataTransfer.files;
+  if (files.length) window.chrome.webview.postMessageWithAdditionalObjects({ t: 'drop' }, files);
+});
 
 // Follow the end of the conversation while the user is there; stay put once they scroll up
 let stick = true;

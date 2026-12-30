@@ -170,6 +170,8 @@ internal static partial class ClaudeSession
     };
     text = text?.Trim();
     if (string.IsNullOrEmpty(text) || text.StartsWith("[Request interrupted", StringComparison.Ordinal)) return null;
+    // Attached files and pictures: their names, like the markers shown when the message was sent
+    if (content is JsonArray blocks && FileAttachments.MarkersFromContent(blocks) is { Length: > 0 } markers) text = markers + " " + text;
 
     var lines = text.Replace("\r\n", "\n").Split('\n');
     var first = lines[0].Trim();

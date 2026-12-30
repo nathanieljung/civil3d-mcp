@@ -72,7 +72,7 @@ internal sealed class WebConversationView : UserControl, IConversationPage
     // Fill the palette's conversation area (a UserControl starts at 150 x 150)
     Dock = DockStyle.Fill;
     BackColor = Theme.Current.Background;
-    _web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Theme.Current.Background, AllowExternalDrop = false };
+    _web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Theme.Current.Background, AllowExternalDrop = true };   // files dropped on the page are attached (the page sends them, see OnDrop)
     Controls.Add(_web);
     HandleCreated += async (_, _) => await StartAsync();
   }
@@ -96,7 +96,22 @@ internal sealed class WebConversationView : UserControl, IConversationPage
       settings.AreHostObjectsAllowed = false;
       settings.IsGeneralAutofillEnabled = false;
       settings.IsPasswordAutosaveEnabled = false;
-      core.WebMessageReceived += (_, e) => OnMessage(e.WebMessageAsJson);
+      core.WebMessageReceived += (_, e) =>
+      {
+        // A drop on the page sends the File objects along; WebView2 hands them over with their paths, which
+        // go on as a "drop" message like any other from the page (docs/features/file-uploads.md)
+        var files = e.AdditionalObjects?.OfType<CoreWebView2File>().Select(f => f.Path).ToArray();
+        if (files is { Length: > 0 })
+        {
+          Received?.Invoke(new System.Text.Json.Nodes.JsonObject
+          {
+            ["t"] = "drop",
+            ["paths"] = new System.Text.Json.Nodes.JsonArray(files.Select(p => (System.Text.Json.Nodes.JsonNode?)p).ToArray()),
+          }.ToJsonString());
+          return;
+        }
+        OnMessage(e.WebMessageAsJson);
+      };
       core.NewWindowRequested += (_, e) => e.Handled = true;
       // The page is the only document: links are opened by C# (the page posts them), anything else is stopped
       bool loaded = false;

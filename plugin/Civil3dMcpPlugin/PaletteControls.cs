@@ -104,8 +104,15 @@ internal sealed class PromptBox : TextBox
   protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); CheckLines(); }
   protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); CheckLines(); }
 
+  private const int WM_PASTE = 0x0302;
+
+  /// <summary>Asked first on a paste (Ctrl+V, Shift+Insert, the context menu); return true to take it (files, pictures).</summary>
+  [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+  public Func<bool>? PasteIntercept { get; set; }
+
   protected override void WndProc(ref Message m)
   {
+    if (m.Msg == WM_PASTE && PasteIntercept?.Invoke() == true) return;
     base.WndProc(ref m);
     // Ask the host's dialog manager to pass Enter (and Tab, Esc…) through to the box
     if (m.Msg == WM_GETDLGCODE) m.Result = (IntPtr)(m.Result.ToInt64() | DLGC_WANTALLKEYS);

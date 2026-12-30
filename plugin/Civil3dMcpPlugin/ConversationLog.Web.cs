@@ -70,6 +70,9 @@ internal sealed partial class ConversationLog
   /// <summary>A click in the page did something (opened a group, ran a link); not raised for plain text.</summary>
   public event Action? PageClicked;
 
+  /// <summary>Files were dropped on the page: their full paths.</summary>
+  public event Action<string[]>? FilesDropped;
+
   // ---- To the page ---------------------------------------------------------------
 
   private static readonly JsonSerializerOptions Json = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -219,6 +222,10 @@ internal sealed partial class ConversationLog
           break;
         case "menu":
           MenuRequested?.Invoke(new Point(m.GetProperty("x").GetInt32(), m.GetProperty("y").GetInt32()), m.GetProperty("sel").GetString() ?? "");
+          break;
+        case "drop":
+          var paths = m.GetProperty("paths").EnumerateArray().Select(p => p.GetString() ?? "").Where(p => p.Length > 0).ToArray();
+          if (paths.Length > 0) FilesDropped?.Invoke(paths);
           break;
         case "hover":
           int n = m.GetProperty("n").GetInt32();

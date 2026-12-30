@@ -1,6 +1,7 @@
 # File uploads
 
-**Status:** scoped. **Goal:** the user can give Claude a file from the palette (an attach button, or drag and drop onto
+**Status:** phases 0 to 2 done (2026-12-30): built on `feat/file-uploads` and checked in Civil 3D; see "Built".
+Phase 3 (by path) waits for native file access. **Goal:** the user can give Claude a file from the palette (an attach button, or drag and drop onto
 the palette): images, PDFs, spreadsheets and text such as a sheet index, a survey point list or a markup set.
 
 ## What the palette has today
@@ -29,12 +30,30 @@ the palette): images, PDFs, spreadsheets and text such as a sheet index, a surve
 - Claude Code's built-in Read tool reads images and PDFs, so once native file access exists a file can also be given by
   path instead of inline.
 
+Limits (tested 2026-12-30 against Claude Code 2.1.352, Haiku, `--tools ""`, one stream-json user message built like
+`ClaudeLaunch.StdinPayload` with a base64 `document` block; test PDFs had a code word on every page, padded to size with
+noise images):
+
+| PDF | Encoded size | Result |
+|---|---|---|
+| 100, 101 and 150 pages, text only | under 0.1 MB | All read: the code words on page 3 and on the last page were right |
+| 10, 12, 14, 16, 18 MB | 13 to 24 MB | Read correctly |
+| 19, 20, 24 MB | 25.3 to 32 MB | **Dropped without an error**: exit 0, no error event, and the model answered as if no file had come ("which PDF?") |
+
+- Pages aren't the limit; tokens are. A text page cost about 1,600 input tokens (100 pages about 160k, 150 pages about
+  240k), so a large plan set fills most of the context and is sent again (cached) with every later message.
+- The size cutoff lies between 18 MB (25.2 M base64 characters, read) and 19 MB (26.5 M, dropped): probably a limit of
+  about 25 MiB on the encoded block in Claude Code. Since nothing reports it, the palette must refuse above it.
+
+Drops (tested 2026-12-30 in Civil 3D 2027 with a spike build that logged every drop): **every drop reaches the
+palette; AutoCAD takes none.** Files dropped on the conversation page (WebView2, with `AllowExternalDrop` and a page
+`drop` handler that sends the files with `postMessageWithAdditionalObjects`, so C# gets `CoreWebView2File.Path`), on the
+message box and on the toolbar all arrived with their full paths: a `.dwg` (not opened by AutoCAD), an `.xlsx`, PDFs
+(one of 20 MB, over the limit), two files at once, and files from the Autodesk Docs drive.
+
 Not yet known:
 
-- Whether dropping a file on the palette reaches the WinForms control, or whether AutoCAD takes the drop first (it opens
-  `.dwg` files and inserts others into the drawing).
-- The real size limits through Claude Code: the API documents about 32 MB per request and 100 pages per PDF for page
-  images; larger PDFs may fall back to text only or fail.
+- How many pages a larger model's context holds at once alongside the palette's own prompt and tools.
 - How the palette's history (`ClaudeSession.History.cs`) and Export show a resumed message that carried a document.
 
 ## Design
@@ -54,8 +73,9 @@ before native file access is built.
 
 ### Size limits
 
-10 MB per file and 20 MB per message, PDFs up to 100 pages, text and CSV up to about 200k characters (cut with a
-note saying so). Refuse with a clear message rather than send and fail. Tune after the spike. Warn in the chip tooltip
+15 MB per message in all (the spike found blocks over about 18 MB dropped with no error; keep a margin, and treat it as
+per message until checked), PDFs up to 100 pages with a token estimate in the chip (about 1,600 tokens a page), text and
+CSV up to about 200k characters (cut with a note saying so). Refuse with a clear message rather than send and fail. Warn in the chip tooltip
 that a large file is sent again (cached) with every later message of the conversation.
 
 ### The chip
@@ -79,6 +99,53 @@ copied to a `files` folder under the work folder for the conversation; decide th
 Attaching is the user's choice, so it doesn't need the read limits: the user picked the file. It doesn't widen
 `AllowedRoots` either. With native file access, a file too big to send inline (a 300-page plan set) could be sent as a
 path for Claude to Read page ranges; that is phase 3.
+
+## Built (2026-12-30, checked in Civil 3D)
+
+Phases 1 and 2 together, since drops work:
+
+- `FileAttachments` (unit tested): the types, the limits, text decoding (BOM, UTF-8, else code page 1252), PDF page count
+  without a library (the page tree's `/Count`, else page objects), `.xlsx` to CSV with `ZipArchive` and `XDocument` (one
+  titled text document per sheet, blank lines keep row numbers, a `context` line saying values not formulas and dates as
+  serial numbers), the blocks, the markers and the system prompt line (names, summary and path of each file).
+- `FileAttachFeature`: the Attach file button (next to Attach view), `/file [path]`, drops anywhere on the palette, and
+  Ctrl+V in the message box of files copied in Explorer or of a picture (text on the clipboard wins, so copied Excel cells
+  still paste as text). Files are read in the background (cloud drives). One chip per file: name and size, tooltip with
+  the path, summary (pages and token estimate) and the note that it is sent again (cached) with later messages; images
+  show a thumbnail. Images over 1568 px or 5 MB are scaled down (JPEG for photos, else PNG). Refusals say why: drawings,
+  `.xls`, Word, folders, too big (checked before reading), not fitting with the other files. Sending while a file is
+  still being read is refused with a message.
+- `ClaudePalette.Files.cs`: drops on every control (and controls added later), the page's drops through a `drop` page
+  message, and the paste hook (`PromptBox.PasteIntercept` on `WM_PASTE`). The page shows a dashed frame while a file is
+  dragged over it.
+- History: a resumed message shows `[file: name]` and `[image]` markers for what went with it.
+- Claude Code passes titled text documents with a `context` field through (checked from the command line).
+
+Found in Civil 3D (2026-12-30): with files copied, Ctrl+V in the drawing runs AutoCAD's PDF attach, which sends
+`WM_CLOSE` to the palette's message box frame (stack in the plugin log: `PdfAttachCmdLine` → `acedGetString` →
+`WmClose`). WinForms destroys a control on `WM_CLOSE`, so the frame and the box were gone until Civil 3D restarted
+(`CLAUDELAYOUT` showed `visible False, handle False`). Fixed: `FieldFrame` ignores `WM_CLOSE`. A guard
+(`GuardMessageBox`) also logs and rebuilds the frame if it is ever destroyed another way; it put the box back during the
+test before the fix.
+
+Not done: hovering a `[file: …]` marker in the conversation shows nothing (the view's marker shows its picture);
+`.xlsx` dates stay serial numbers.
+
+### Checklist for Civil 3D
+
+1. Attach file: pick a PDF, an image and an `.xlsx`; three chips, hover each; send "what's in these files?".
+2. Drop a file on the conversation (dashed frame while dragging), on the message box and on the toolbar: a chip each time.
+3. Drop a `.dwg` and the 20 MB PDF: both refused with a message, nothing attached.
+4. Copy two files in Explorer, Ctrl+V in the message box: two chips. Win+Shift+S a snip, Ctrl+V: a pasted image chip.
+   Copy cells in Excel, Ctrl+V: pasted as text.
+5. ✕ on a chip removes it; the chips are gone after sending; the prompt shows `[file: …]` markers.
+6. A follow-up message about the file ("what was on page 2?") is answered without attaching it again.
+7. History: reopen that conversation; its first message shows the markers.
+
+Result (2026-12-30, Civil 3D 2027): the checklist looked good.
+
+The classic view (RichTextBox) gets drops the same way as the other controls, but won't be tested (decided
+2026-12-30): if it doesn't take them there, that's accepted.
 
 ## Phases
 

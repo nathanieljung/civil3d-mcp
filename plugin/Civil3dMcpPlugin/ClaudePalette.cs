@@ -35,6 +35,9 @@ internal static class ClaudePalette
     }
   }
 
+  /// <summary>The message row's layout (see CLAUDELAYOUT), or null before the palette is created.</summary>
+  public static string? LayoutReport() => _control is { IsDisposed: false } c ? c.LayoutReport() : null;
+
   /// <summary>Update the palette from any thread (no-op if it was never created).</summary>
   public static void Post(Action<ClaudePaletteControl> action)
   {
@@ -275,6 +278,9 @@ internal sealed partial class ClaudePaletteControl : UserControl
         $"Civil 3D closed while running \"{crash.Title}\" ({(crash.ReadOnly ? "query" : "change")}, {crash.Started:g}). " +
         $"The script is saved for review in {crash.SavedTo}. If it's a repeatable crash, ask Claude to add a lesson about it.");
     }
+
+    // Files dropped on the palette or pasted into the message box (see ClaudePalette.Files.cs)
+    EnableFileDrops();
 
     // Optional features add their toolbar items and hooks
     PaletteFeatures.ForEach(f => f.Attach(this));
@@ -806,6 +812,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
 internal static class ToolbarSlot
 {
   public const int AttachView = 10;
+  public const int AttachFile = 11;
   public const int PlanFirst = 20;
   public const int Prompts = 30;
   public const int Commands = 40;
