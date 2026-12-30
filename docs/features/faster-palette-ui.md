@@ -177,8 +177,8 @@ spike ran fine on it (newer WebView2 assemblies keep the older API). Consequence
   ProjectWise, where the plugin or Dynamo loads first (checklist item 10 there decides whether pinning to Dynamo's
   version is enough). Load order of other add-ins can't be relied on.
 
-Not needed (ProjectWise is always installed): a machine without ProjectWise. Still untried:
-high-DPI and a second monitor if available, and the time to open the palette a second time in a session.
+Not needed (ProjectWise is always installed): a machine without ProjectWise. High-DPI and a second monitor: checked
+with the phase 2 view (2026-12-30), both look right. Still untried: the time to open the palette a second time in a session.
 
 ### Phase 2: what was built (2026-12-30)
 

@@ -1,11 +1,12 @@
 # Connector tool search
 
-**Status:** scoped; the command-line half of the test is done. **Goal:** find out how much context Microsoft 365 costs in a
+**Status:** done. Built on `feat/connector-tool-search` and checked in the palette (2026-12-30): every check passed, see
+"Palette results". **Goal:** find out how much context Microsoft 365 costs in a
 palette session with Claude Code's tool search on and off, and decide whether the palette should turn it on.
 
 ## What the palette has today
 
-- Connectors start off each Civil 3D session (`ConnectorCatalog`, nothing saved). The Connectors menu turns them on for
+- (Before this feature) Connectors started off each Civil 3D session (`ConnectorCatalog`, nothing saved). The Connectors menu turns them on for
   the session. `ClaudeLaunch.BuildArgs` then drops `--strict-mcp-config` and passes `allowedMcpServers` (the civil3d
   server plus the chosen connectors, claude.ai ones by URL) in `--settings`. Each connector's tool prefix goes in
   `permissions.ask`, so every connector call goes to `civil3d_approve`.
@@ -34,7 +35,32 @@ palette session with Claude Code's tool search on and off, and decide whether th
 
 Not yet measured: a real turn. `/context` is Claude Code's estimate; the footer figure comes from the API.
 
-## Test plan (what is left)
+## Built (2026-12-30)
+
+Built as it would ship, so the test plan below runs on the real thing:
+
+- `ClaudeLaunch.UsesToolSearch`: true while any connector is on. Then `ToolSearch` goes in `--tools` (after `Skill`
+  when skills are on) and in `--allowedTools`: it only loads tool definitions, and the connector call it leads to still
+  hits the `permissions.ask` prefix rule, so it still opens the approval dialog. With no connectors nothing changes
+  (`--tools ""`, `--strict-mcp-config`).
+- `BuildMcpConfig` sets `"alwaysLoad": true` on the civil3d server, always (harmless when tool search is off).
+- `ConnectorInfo.TokensPerTool` is 850 (was 300); the Connectors menu shows "≈40k tokens when used", and its tooltip
+  says the tools load only when Claude looks one up.
+- Tests: `ClaudeLaunchTests` (tool search off and on, with skills, `alwaysLoad`), `ConnectorCatalogTests` (estimate).
+
+- Connectors stay on across Civil 3D sessions (decided 2026-12-30, after the palette results): `ConnectorCatalog`
+  saves `enabledConnectors` in `palette-settings.json` on every change and reads it at start. The menu's note says so.
+
+## Palette results (2026-12-30, Civil 3D 2027)
+
+The four checks below, run by the user: the context figure dropped as expected with Microsoft 365 on, Claude found the
+Outlook tool through `ToolSearch`, the figure with no connectors was unchanged, and the time to first answer was fine.
+The Outlook search ran without the dialog and its step said "auto-approved": the call reached `civil3d_approve`, and
+the user's approval setting lets connector reads run ("Let reads run", `ConnectorApproval.ChangesOnly`). So the
+`permissions.ask` prefix rule still applies to tools loaded through tool search. With "every connector tool asks",
+the dialog would open.
+
+## Test plan (as run)
 
 Run in the palette, Sonnet or Opus, Microsoft 365 on, a fresh conversation each time. Build a test copy with
 `ToolSearch` added to `--tools` and `alwaysLoad: true` on the civil3d server (`ClaudeLaunch.BuildMcpConfig`).

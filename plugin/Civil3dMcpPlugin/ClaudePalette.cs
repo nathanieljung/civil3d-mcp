@@ -676,7 +676,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
     items.Add(ConnectorCatalog.IsRefreshing
       ? new ToolStripMenuItem("Refreshing…") { Enabled = false }
       : new ToolStripMenuItem("Refresh list") { Tag = MenuAction.Refresh });
-    items.Add(Note("Connectors start off in each Civil 3D session. Each one that is on adds its tools\nto the start of every conversation. Changes apply to your next message.\nEach connector action asks for your approval."));
+    items.Add(Note("Connectors stay on until you turn them off. Their tools load only when Claude\nlooks one up. Changes apply to your next message.\nConnector actions follow your approval settings."));
   }
 
   private void AddConnectorGroup(string title, IEnumerable<ConnectorInfo> connectors)
@@ -691,7 +691,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
     {
       bool on = ConnectorCatalog.IsEnabled(c.Name);
       var cost = ConnectorInfo.CostText(ConnectorCatalog.ToolCount(c.Name));
-      string suffix = c.IsConnected ? (cost.Length > 0 ? "  " + cost : "") : c.NeedsAuth ? "  (sign-in needed)" : "  (unavailable)";
+      string suffix = c.IsConnected ? (cost.Length > 0 ? "  " + cost + " when used" : "") : c.NeedsAuth ? "  (sign-in needed)" : "  (unavailable)";
       _connectorMenu.Items.Add(new ToolStripMenuItem(c.DisplayName + suffix)
       {
         Tag = c,
@@ -701,9 +701,8 @@ internal sealed partial class ClaudePaletteControl : UserControl
         ToolTipText = c.NeedsAuth
           ? "Connect it in Claude Desktop or claude.ai, then click Refresh list."
           : c.IsConnected
-            ? c.Target + (cost.Length > 0
-                ? "\n\nAdds " + cost + " to the start of every conversation while it is on."
-                : "\n\nIts size shows here after it has been on once.")
+            ? c.Target + "\n\nIts tools load only when Claude looks one up, so turning it on costs little until then." +
+              (cost.Length > 0 ? " Once loaded, they add " + cost + " to the conversation." : " Its size shows here after it has been on once.")
             : "Claude Code could not connect to this server.",
       });
     }

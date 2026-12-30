@@ -153,8 +153,8 @@ public class ToolNamesTests
   [Theory]
   [InlineData(null, "")]
   [InlineData(0, "")]
-  [InlineData(9, "≈2.7k tokens")]
-  [InlineData(60, "≈18k tokens")]
+  [InlineData(9, "≈7.7k tokens")]
+  [InlineData(60, "≈51k tokens")]
   public void CostText_EstimatesFromTheToolCount(int? tools, string expected)
   {
     Assert.Equal(expected, ConnectorInfo.CostText(tools));
