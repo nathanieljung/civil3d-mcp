@@ -35,9 +35,6 @@ internal sealed class WebConversationView : UserControl, IConversationPage
 
   public event Action<string>? Received;
 
-  /// <summary>SPIKE (file-uploads phase 0): paths of files dropped on the page.</summary>
-  public static event Action<string[]>? FilesDropped;
-
   /// <summary>WebView2 couldn't start (UI thread): the reason, for the plugin log and the palette.</summary>
   public event Action<string>? Failed;
 
@@ -75,7 +72,7 @@ internal sealed class WebConversationView : UserControl, IConversationPage
     // Fill the palette's conversation area (a UserControl starts at 150 x 150)
     Dock = DockStyle.Fill;
     BackColor = Theme.Current.Background;
-    _web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Theme.Current.Background, AllowExternalDrop = true };   // SPIKE: drops reach the page (file-uploads phase 0)
+    _web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Theme.Current.Background, AllowExternalDrop = true };   // files dropped on the page are attached (the page sends them, see OnDrop)
     Controls.Add(_web);
     HandleCreated += async (_, _) => await StartAsync();
   }
@@ -101,9 +98,18 @@ internal sealed class WebConversationView : UserControl, IConversationPage
       settings.IsPasswordAutosaveEnabled = false;
       core.WebMessageReceived += (_, e) =>
       {
-        // SPIKE: a drop on the page sends the File objects along; WebView2 hands them over as CoreWebView2File
+        // A drop on the page sends the File objects along; WebView2 hands them over with their paths, which
+        // go on as a "drop" message like any other from the page (docs/features/file-uploads.md)
         var files = e.AdditionalObjects?.OfType<CoreWebView2File>().Select(f => f.Path).ToArray();
-        if (files is { Length: > 0 }) { FilesDropped?.Invoke(files); return; }
+        if (files is { Length: > 0 })
+        {
+          Received?.Invoke(new System.Text.Json.Nodes.JsonObject
+          {
+            ["t"] = "drop",
+            ["paths"] = new System.Text.Json.Nodes.JsonArray(files.Select(p => (System.Text.Json.Nodes.JsonNode?)p).ToArray()),
+          }.ToJsonString());
+          return;
+        }
         OnMessage(e.WebMessageAsJson);
       };
       core.NewWindowRequested += (_, e) => e.Handled = true;

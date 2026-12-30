@@ -276,6 +276,9 @@ internal sealed partial class ClaudePaletteControl : UserControl
         $"The script is saved for review in {crash.SavedTo}. If it's a repeatable crash, ask Claude to add a lesson about it.");
     }
 
+    // Files dropped on the palette or pasted into the message box (see ClaudePalette.Files.cs)
+    EnableFileDrops();
+
     // Optional features add their toolbar items and hooks
     PaletteFeatures.ForEach(f => f.Attach(this));
 
@@ -806,6 +809,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
 internal static class ToolbarSlot
 {
   public const int AttachView = 10;
+  public const int AttachFile = 11;
   public const int PlanFirst = 20;
   public const int Prompts = 30;
   public const int Commands = 40;
