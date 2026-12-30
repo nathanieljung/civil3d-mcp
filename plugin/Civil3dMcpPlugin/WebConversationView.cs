@@ -35,6 +35,9 @@ internal sealed class WebConversationView : UserControl, IConversationPage
 
   public event Action<string>? Received;
 
+  /// <summary>SPIKE (file-uploads phase 0): paths of files dropped on the page.</summary>
+  public static event Action<string[]>? FilesDropped;
+
   /// <summary>WebView2 couldn't start (UI thread): the reason, for the plugin log and the palette.</summary>
   public event Action<string>? Failed;
 
@@ -72,7 +75,7 @@ internal sealed class WebConversationView : UserControl, IConversationPage
     // Fill the palette's conversation area (a UserControl starts at 150 x 150)
     Dock = DockStyle.Fill;
     BackColor = Theme.Current.Background;
-    _web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Theme.Current.Background, AllowExternalDrop = false };
+    _web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Theme.Current.Background, AllowExternalDrop = true };   // SPIKE: drops reach the page (file-uploads phase 0)
     Controls.Add(_web);
     HandleCreated += async (_, _) => await StartAsync();
   }
@@ -96,7 +99,13 @@ internal sealed class WebConversationView : UserControl, IConversationPage
       settings.AreHostObjectsAllowed = false;
       settings.IsGeneralAutofillEnabled = false;
       settings.IsPasswordAutosaveEnabled = false;
-      core.WebMessageReceived += (_, e) => OnMessage(e.WebMessageAsJson);
+      core.WebMessageReceived += (_, e) =>
+      {
+        // SPIKE: a drop on the page sends the File objects along; WebView2 hands them over as CoreWebView2File
+        var files = e.AdditionalObjects?.OfType<CoreWebView2File>().Select(f => f.Path).ToArray();
+        if (files is { Length: > 0 }) { FilesDropped?.Invoke(files); return; }
+        OnMessage(e.WebMessageAsJson);
+      };
       core.NewWindowRequested += (_, e) => e.Handled = true;
       // The page is the only document: links are opened by C# (the page posts them), anything else is stopped
       bool loaded = false;

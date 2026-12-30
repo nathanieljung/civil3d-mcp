@@ -140,6 +140,14 @@ const log = document.getElementById('log');
 const post = m => window.chrome.webview.postMessage(m);
 const dpr = () => window.devicePixelRatio || 1;
 
+// SPIKE (file-uploads phase 0): take file drops and send the files to C# (it gets their paths)
+document.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+document.addEventListener('drop', e => {
+  e.preventDefault();
+  const files = e.dataTransfer.files;
+  if (files.length) window.chrome.webview.postMessageWithAdditionalObjects({ type: 'drop' }, files);
+});
+
 // Follow the end of the conversation while the user is there; stay put once they scroll up
 let stick = true;
 const atEnd = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 40;

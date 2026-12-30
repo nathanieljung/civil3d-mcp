@@ -1,6 +1,6 @@
 # File uploads
 
-**Status:** scoped. **Goal:** the user can give Claude a file from the palette (an attach button, or drag and drop onto
+**Status:** in progress (phase 0 spike on `feat/file-uploads`, 2026-12-30). **Goal:** the user can give Claude a file from the palette (an attach button, or drag and drop onto
 the palette): images, PDFs, spreadsheets and text such as a sheet index, a survey point list or a markup set.
 
 ## What the palette has today
@@ -29,12 +29,29 @@ the palette): images, PDFs, spreadsheets and text such as a sheet index, a surve
 - Claude Code's built-in Read tool reads images and PDFs, so once native file access exists a file can also be given by
   path instead of inline.
 
+Limits (tested 2026-12-30 against Claude Code 2.1.352, Haiku, `--tools ""`, one stream-json user message built like
+`ClaudeLaunch.StdinPayload` with a base64 `document` block; test PDFs had a code word on every page, padded to size with
+noise images):
+
+| PDF | Encoded size | Result |
+|---|---|---|
+| 100, 101 and 150 pages, text only | under 0.1 MB | All read: the code words on page 3 and on the last page were right |
+| 10, 12, 14, 16, 18 MB | 13 to 24 MB | Read correctly |
+| 19, 20, 24 MB | 25.3 to 32 MB | **Dropped without an error**: exit 0, no error event, and the model answered as if no file had come ("which PDF?") |
+
+- Pages aren't the limit; tokens are. A text page cost about 1,600 input tokens (100 pages about 160k, 150 pages about
+  240k), so a large plan set fills most of the context and is sent again (cached) with every later message.
+- The size cutoff lies between 18 MB (25.2 M base64 characters, read) and 19 MB (26.5 M, dropped): probably a limit of
+  about 25 MiB on the encoded block in Claude Code. Since nothing reports it, the palette must refuse above it.
+
 Not yet known:
 
 - Whether dropping a file on the palette reaches the WinForms control, or whether AutoCAD takes the drop first (it opens
-  `.dwg` files and inserts others into the drawing).
-- The real size limits through Claude Code: the API documents about 32 MB per request and 100 pages per PDF for page
-  images; larger PDFs may fall back to text only or fail.
+  `.dwg` files and inserts others into the drawing). Spike build (`DropSpikeFeature`, removed before merge): every
+  control in the palette accepts drops and logs which control got it, the formats and the paths; the WebView2 page takes
+  drops too (`AllowExternalDrop`, page `drop` handler sending the files with `postMessageWithAdditionalObjects`, so C#
+  gets `CoreWebView2File.Path`).
+- How many pages a larger model's context holds at once alongside the palette's own prompt and tools.
 - How the palette's history (`ClaudeSession.History.cs`) and Export show a resumed message that carried a document.
 
 ## Design
@@ -54,8 +71,9 @@ before native file access is built.
 
 ### Size limits
 
-10 MB per file and 20 MB per message, PDFs up to 100 pages, text and CSV up to about 200k characters (cut with a
-note saying so). Refuse with a clear message rather than send and fail. Tune after the spike. Warn in the chip tooltip
+15 MB per message in all (the spike found blocks over about 18 MB dropped with no error; keep a margin, and treat it as
+per message until checked), PDFs up to 100 pages with a token estimate in the chip (about 1,600 tokens a page), text and
+CSV up to about 200k characters (cut with a note saying so). Refuse with a clear message rather than send and fail. Warn in the chip tooltip
 that a large file is sent again (cached) with every later message of the conversation.
 
 ### The chip
