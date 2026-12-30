@@ -70,6 +70,12 @@ Still unknown:
   you assumed)"); Skip all, shown when more questions follow, skips the rest; skipping every question is a deny. A hint that an answer of your own goes in the
   message box: Enter there answers the open question instead of sending a message. The status line says "Waiting for
   your answer". Stop, and the end of the turn, close it unanswered.
+- Design (2026-12-30): the panel sits on the conversation's background under a thin accent strip. No label above the
+  question; the question in bold, with step dots on the right when there are several (answered, current in the accent
+  color, to come). Each choice is a full-width rounded row (label semibold, description under it in a quieter color,
+  an accent edge on hover and keyboard focus; picked rows in a multi-select get an accent tint and a check mark).
+  Submit, then the hint "or type your own answer below"; Skip and Skip all on the right in a muted color, so they
+  don't compete with the choices. `PaletteBench --question panel.png [--light] [--multi]` draws it outside Civil 3D.
 - Conversation: an "Asked you" work line; its step shows the question, then `"question" → "answer"` once answered
   (from Claude Code's tool result, so resumed conversations show it too).
 
