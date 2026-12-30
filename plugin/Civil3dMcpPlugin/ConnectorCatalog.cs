@@ -40,9 +40,9 @@ internal sealed record ConnectorInfo(string Name, string Target, string Status)
 /// The connectors the palette can turn on for Claude, and which ones the user has
 /// turned on. The list comes from `claude mcp list` (slow: it health-checks every
 /// server), so it is cached in a settings file and refreshed on request.
-/// Which connectors are on is NOT saved: every connector's tool list is loaded into the context
-/// of each conversation (Microsoft 365 alone is tens of thousands of tokens), so each Civil 3D
-/// session starts with all of them off. The tool counts are saved, to show each one's cost.
+/// Which connectors are on is saved too, so they stay on across Civil 3D sessions: with tool search
+/// (see ClaudeLaunch.UsesToolSearch) a connector's tools load only when Claude looks one up, so one
+/// left on costs little. The tool counts are saved, to show each one's cost once loaded.
 /// </summary>
 internal static class ConnectorCatalog
 {
@@ -83,14 +83,19 @@ internal static class ConnectorCatalog
     EnsureLoaded();
     lock (Gate)
     {
-      if (enabled) _enabled.Add(name); else _enabled.Remove(name);
+      if (enabled ? _enabled.Add(name) : _enabled.Remove(name)) Save();
     }
   }
 
   public static void DisableAll()
   {
     EnsureLoaded();
-    lock (Gate) _enabled.Clear();
+    lock (Gate)
+    {
+      if (_enabled.Count == 0) return;
+      _enabled.Clear();
+      Save();
+    }
   }
 
   /// <summary>How many tools the connector had the last time it was loaded; null if it never has been.</summary>
@@ -258,7 +263,8 @@ internal static class ConnectorCatalog
         if (!File.Exists(SettingsPath)) return;
         if (JsonNode.Parse(File.ReadAllText(SettingsPath)) is not JsonObject root) return;
 
-        // (An "enabledConnectors" list from an older version is ignored: connectors start off)
+        foreach (var name in (root["enabledConnectors"] as JsonArray ?? new JsonArray()).Select(n => n?.ToString()))
+          if (!string.IsNullOrEmpty(name)) _enabled.Add(name);
         _toolCounts = (root["toolCounts"] as JsonObject)?
           .Where(kv => kv.Value is JsonValue v && v.TryGetValue<int>(out var n) && n > 0)
           .ToDictionary(kv => kv.Key, kv => kv.Value!.GetValue<int>(), StringComparer.Ordinal)
@@ -282,6 +288,7 @@ internal static class ConnectorCatalog
     {
       var root = new JsonObject
       {
+        ["enabledConnectors"] = new JsonArray(_enabled.OrderBy(n => n, StringComparer.Ordinal).Select(n => (JsonNode)JsonValue.Create(n)!).ToArray()),
         ["toolCounts"] = new JsonObject(_toolCounts.OrderBy(kv => kv.Key)
           .Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)JsonValue.Create(kv.Value)))),
         ["knownConnectors"] = new JsonArray(_known.Select(c => (JsonNode)new JsonObject

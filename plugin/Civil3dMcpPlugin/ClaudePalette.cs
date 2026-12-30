@@ -676,7 +676,7 @@ internal sealed partial class ClaudePaletteControl : UserControl
     items.Add(ConnectorCatalog.IsRefreshing
       ? new ToolStripMenuItem("Refreshing…") { Enabled = false }
       : new ToolStripMenuItem("Refresh list") { Tag = MenuAction.Refresh });
-    items.Add(Note("Connectors start off in each Civil 3D session. Each one that is on adds its tools\nto the start of every conversation. Changes apply to your next message.\nEach connector action asks for your approval."));
+    items.Add(Note("Connectors stay on until you turn them off. Their tools load only when Claude\nlooks one up. Changes apply to your next message.\nConnector actions follow your approval settings."));
   }
 
   private void AddConnectorGroup(string title, IEnumerable<ConnectorInfo> connectors)

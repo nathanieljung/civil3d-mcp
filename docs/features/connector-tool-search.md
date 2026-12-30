@@ -6,7 +6,7 @@ palette session with Claude Code's tool search on and off, and decide whether th
 
 ## What the palette has today
 
-- Connectors start off each Civil 3D session (`ConnectorCatalog`, nothing saved). The Connectors menu turns them on for
+- (Before this feature) Connectors started off each Civil 3D session (`ConnectorCatalog`, nothing saved). The Connectors menu turns them on for
   the session. `ClaudeLaunch.BuildArgs` then drops `--strict-mcp-config` and passes `allowedMcpServers` (the civil3d
   server plus the chosen connectors, claude.ai ones by URL) in `--settings`. Each connector's tool prefix goes in
   `permissions.ask`, so every connector call goes to `civil3d_approve`.
@@ -47,6 +47,9 @@ Built as it would ship, so the test plan below runs on the real thing:
 - `ConnectorInfo.TokensPerTool` is 850 (was 300); the Connectors menu shows "≈40k tokens when used", and its tooltip
   says the tools load only when Claude looks one up.
 - Tests: `ClaudeLaunchTests` (tool search off and on, with skills, `alwaysLoad`), `ConnectorCatalogTests` (estimate).
+
+- Connectors stay on across Civil 3D sessions (decided 2026-12-30, after the palette results): `ConnectorCatalog`
+  saves `enabledConnectors` in `palette-settings.json` on every change and reads it at start. The menu's note says so.
 
 ## Palette results (2026-12-30, Civil 3D 2027)
 

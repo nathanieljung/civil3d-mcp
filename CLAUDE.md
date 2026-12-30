@@ -15,4 +15,5 @@ Read `docs/roadmap.md`, then the feature's doc in `docs/features/`. Update both 
   AutoCAD types). CI runs both.
 - The lessons file (`%LOCALAPPDATA%\Civil3dMcp\claude\civil3d-tool-lessons.md`) holds general Civil 3D API facts only:
   never project, client, drawing, file or person details. Project facts go in `claude-notes.md`.
-- Connectors start off in every Civil 3D session; each one adds its tools to every conversation's context.
+- Connectors stay on across Civil 3D sessions (saved in `palette-settings.json`). While any is on, tool search keeps
+  their tools out of the context until Claude looks one up; the civil3d tools always load.
