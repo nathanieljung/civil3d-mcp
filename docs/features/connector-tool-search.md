@@ -1,7 +1,7 @@
 # Connector tool search
 
-**Status:** in progress. The command-line half of the test is done; the palette change is built on
-`feat/connector-tool-search` (2026-12-30, see "Built") and waits for the palette checks below. **Goal:** find out how much context Microsoft 365 costs in a
+**Status:** done. Built on `feat/connector-tool-search` and checked in the palette (2026-12-30): every check passed, see
+"Palette results". **Goal:** find out how much context Microsoft 365 costs in a
 palette session with Claude Code's tool search on and off, and decide whether the palette should turn it on.
 
 ## What the palette has today
@@ -35,7 +35,7 @@ palette session with Claude Code's tool search on and off, and decide whether th
 
 Not yet measured: a real turn. `/context` is Claude Code's estimate; the footer figure comes from the API.
 
-## Built (2026-12-30, not yet tried in Civil 3D)
+## Built (2026-12-30)
 
 Built as it would ship, so the test plan below runs on the real thing:
 
@@ -48,7 +48,16 @@ Built as it would ship, so the test plan below runs on the real thing:
   says the tools load only when Claude looks one up.
 - Tests: `ClaudeLaunchTests` (tool search off and on, with skills, `alwaysLoad`), `ConnectorCatalogTests` (estimate).
 
-## Test plan (what is left)
+## Palette results (2026-12-30, Civil 3D 2027)
+
+The four checks below, run by the user: the context figure dropped as expected with Microsoft 365 on, Claude found the
+Outlook tool through `ToolSearch`, the figure with no connectors was unchanged, and the time to first answer was fine.
+The Outlook search ran without the dialog and its step said "auto-approved": the call reached `civil3d_approve`, and
+the user's approval setting lets connector reads run ("Let reads run", `ConnectorApproval.ChangesOnly`). So the
+`permissions.ask` prefix rule still applies to tools loaded through tool search. With "every connector tool asks",
+the dialog would open.
+
+## Test plan (as run)
 
 Run in the palette, Sonnet or Opus, Microsoft 365 on, a fresh conversation each time. Build a test copy with
 `ToolSearch` added to `--tools` and `alwaysLoad: true` on the civil3d server (`ClaudeLaunch.BuildMcpConfig`).
