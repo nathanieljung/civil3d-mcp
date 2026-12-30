@@ -1,8 +1,6 @@
 # Interactive questions
 
-**Status:** in progress. Phases 1 to 3 built and checked in Civil 3D 2027 (2026-12-30), merged to main; see "Built".
-Phase 4 (`civil3d_ask`, typed fields) built on `feat/typed-questions` (2026-12-30), not yet tried in Civil 3D; see
-"Phase 4: typed fields". Phase 0 (the command-line spike) was skipped: its edge cases are tried in the palette instead. **Goal:** when Claude needs missing information (which alignment, which surface, a station range, a
+**Status:** done. Phases 1 to 4 built and checked in Civil 3D 2027 (2026-12-30); see "Built" and "Phase 4: typed fields". Phase 0 (the command-line spike) was skipped: its edge cases are tried in the palette instead. **Goal:** when Claude needs missing information (which alignment, which surface, a station range, a
 choice between two approaches), the palette shows a small form with the choices instead of a chat reply that ends the turn.
 The user answers and the same turn carries on.
 
@@ -97,7 +95,7 @@ To try in Civil 3D (restart first):
 Results (2026-12-30, Civil 3D 2027): every check passed. The user asked for a way back to an earlier question:
 Back added and tried in Civil 3D: it works. Merged to main.
 
-## Phase 4: typed fields (built 2026-12-30, not yet tried in Civil 3D)
+## Phase 4: typed fields (2026-12-30)
 
 The user asked for typed fields right after phase 3 (rather than waiting to see whether options were too narrow).
 
@@ -141,6 +139,13 @@ To try in Civil 3D (restart first):
 5. "Which alignment is the centerline?" style: Pick in drawing with the object type; Esc to cancel a pick.
 6. A typed answer in the message box (a number with a unit, a station range "10+00 to 25+00").
 7. Back after a typed answer: the value is filled back in.
+
+Results (2026-12-30, Civil 3D 2027, two test prompts sent to the palette, answers checked against the drawing with
+civil3d_query): every check passed. Numbers with limits (refused out of range, accepted with and without the unit),
+text in the panel and in the message box, object picks with and without a type (Esc cancels), multi-select, Skip on one
+of two questions, and Back keeping typed and picked answers. Station ranges: typed (a reversed range refused, text kept),
+and picked in three clicks on an alignment with offset points, in a profile view and from a profile line, with the
+stations inside the alignment's and the view's ranges; a point beyond them refused.
 
 ## Design
 
