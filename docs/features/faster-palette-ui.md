@@ -1,6 +1,6 @@
 # Faster palette UI
 
-**Status:** in progress. Phase 0 done and merged. Phase 1 spike (`CLAUDEWEBTEST`, since removed) run once in Civil 3D 2027 on 2026-12-29; see "Phase 1 results". Phase 2 (the conversation in WebView2) built on `spike/webview2` and tried in Civil 3D 2027 (2026-12-30): every check passed; see "Phase 2: what was built". ProjectWise is always installed on the machines this runs on, so the plugin uses the WebView2 it loads; the code checks the loaded version and falls back to the RichTextBox view if it is older than the package it is built against. **Goal:** the conversation stays quick to stream, scroll and click in a long session (hundreds of
+**Status:** in progress. Phase 0 done and merged. Phase 1 spike (`CLAUDEWEBTEST`, since removed) run once in Civil 3D 2027 on 2026-12-29; see "Phase 1 results". Phase 2 (the conversation in WebView2) built on `spike/webview2` and tried in Civil 3D 2027 (2026-12-30): every check passed, design checked; merged to main. See "Phase 2: what was built". ProjectWise is always installed on the machines this runs on, so the plugin uses the WebView2 it loads; the code checks the loaded version and falls back to the RichTextBox view if it is older than the package it is built against. **Goal:** the conversation stays quick to stream, scroll and click in a long session (hundreds of
 tasks, or a resumed conversation), without rewriting the whole palette.
 
 ## What the palette has today
