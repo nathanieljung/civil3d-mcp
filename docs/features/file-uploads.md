@@ -1,7 +1,7 @@
 # File uploads
 
-**Status:** in progress. Phase 0 spike done; phases 1 and 2 built on `feat/file-uploads` (2026-12-30), not yet tried in
-Civil 3D; see "Built". **Goal:** the user can give Claude a file from the palette (an attach button, or drag and drop onto
+**Status:** phases 0 to 2 done (2026-12-30): built on `feat/file-uploads` and checked in Civil 3D; see "Built".
+Phase 3 (by path) waits for native file access. **Goal:** the user can give Claude a file from the palette (an attach button, or drag and drop onto
 the palette): images, PDFs, spreadsheets and text such as a sheet index, a survey point list or a markup set.
 
 ## What the palette has today
@@ -100,7 +100,7 @@ Attaching is the user's choice, so it doesn't need the read limits: the user pic
 `AllowedRoots` either. With native file access, a file too big to send inline (a 300-page plan set) could be sent as a
 path for Claude to Read page ranges; that is phase 3.
 
-## Built (2026-12-30, not yet tried in Civil 3D)
+## Built (2026-12-30, checked in Civil 3D)
 
 Phases 1 and 2 together, since drops work:
 
@@ -141,6 +141,8 @@ Not done: hovering a `[file: …]` marker in the conversation shows nothing (the
 5. ✕ on a chip removes it; the chips are gone after sending; the prompt shows `[file: …]` markers.
 6. A follow-up message about the file ("what was on page 2?") is answered without attaching it again.
 7. History: reopen that conversation; its first message shows the markers.
+
+Result (2026-12-30, Civil 3D 2027): the checklist looked good.
 
 The classic view (RichTextBox) gets drops the same way as the other controls, but won't be tested (decided
 2026-12-30): if it doesn't take them there, that's accepted.
