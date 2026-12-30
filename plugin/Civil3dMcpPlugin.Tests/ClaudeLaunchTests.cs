@@ -53,7 +53,7 @@ public class ClaudeLaunchTests
   [Fact]
   public void DisablesAllBuiltInTools()
   {
-    Assert.Equal("", ValueAfter(Args(), "--tools"));
+    Assert.Equal("AskUserQuestion", ValueAfter(Args(), "--tools"));   // only the question tool, answered in the palette
   }
 
   [Fact]
@@ -139,13 +139,27 @@ public class ClaudeLaunchTests
     Assert.Equal("abc-123", ValueAfter(Args(launch: Launch(resume: "abc-123")), "--resume"));
   }
 
+  // ---- questions ----
+
+  [Fact]
+  public void Questions_OfferedAlways_AndAlwaysAskThePalette()
+  {
+    var args = Args();
+    Assert.Contains("AskUserQuestion", ValueAfter(args, "--tools").Split(','));
+    // Not pre-approved: the call has to reach civil3d_approve, which shows the question
+    Assert.DoesNotContain("AskUserQuestion", ValueAfter(args, "--allowedTools").Split(','));
+    var ask = System.Text.Json.Nodes.JsonNode.Parse(ValueAfter(args, "--settings"))!["permissions"]!["ask"]!.AsArray().Select(n => n!.ToString());
+    Assert.Contains("AskUserQuestion", ask);
+    Assert.Contains("AskUserQuestion", ClaudeLaunch.SystemPrompt("a.dwg", Array.Empty<ConnectorInfo>(), NoSkills));
+  }
+
   // ---- tool search ----
 
   [Fact]
   public void ToolSearch_OffWithOnlyTheCivil3dServer()
   {
     var args = Args();
-    Assert.Equal("", ValueAfter(args, "--tools"));
+    Assert.Equal("AskUserQuestion", ValueAfter(args, "--tools"));
     Assert.DoesNotContain("ToolSearch", ValueAfter(args, "--allowedTools").Split(','));
   }
 
@@ -153,7 +167,7 @@ public class ClaudeLaunchTests
   public void ToolSearch_OnWhileAConnectorIsOn_AndRunsWithoutApproval()
   {
     var args = Args(connectors: new[] { M365 });
-    Assert.Equal("ToolSearch", ValueAfter(args, "--tools"));
+    Assert.Equal("AskUserQuestion,ToolSearch", ValueAfter(args, "--tools"));
     Assert.Contains("ToolSearch", ValueAfter(args, "--allowedTools").Split(','));
     // The connector's own tools still go to the approval dialog
     Assert.Contains(M365.ToolPrefix, ValueAfter(args, "--settings"));
@@ -162,7 +176,7 @@ public class ClaudeLaunchTests
   [Fact]
   public void ToolSearch_WithSkills_BothTools()
   {
-    Assert.Equal("Skill,ToolSearch", ValueAfter(Args(connectors: new[] { M365 }, skills: new[] { Docx }), "--tools"));
+    Assert.Equal("AskUserQuestion,Skill,ToolSearch", ValueAfter(Args(connectors: new[] { M365 }, skills: new[] { Docx }), "--tools"));
   }
 
   [Fact]
@@ -178,7 +192,7 @@ public class ClaudeLaunchTests
   public void WithSkills_TurnsOnTheSkillTool_AndAutoApprovesOnlyThoseSkills()
   {
     var args = Args(skills: new[] { Docx });
-    Assert.Equal("Skill", ValueAfter(args, "--tools"));
+    Assert.Equal("AskUserQuestion,Skill", ValueAfter(args, "--tools"));
     var allowed = ValueAfter(args, "--allowedTools").Split(',');
     Assert.Contains("Skill(anthropic-skills:docx)", allowed);
     Assert.DoesNotContain(allowed, a => a.StartsWith("Skill(") && a != "Skill(anthropic-skills:docx)");

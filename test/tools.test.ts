@@ -152,6 +152,33 @@ describe("civil3d_approve", () => {
     });
   });
 
+  test("passes the user's answers to Claude's question through", async () => {
+    const questions = [{ question: "Which surface?", header: "Surface", options: [{ label: "EG" }, { label: "FG" }], multiSelect: false }];
+    const answered = { questions, answers: { "Which surface?": "FG" } };
+    plugin.respond = (req) => FakePlugin.result(req, { approved: true, reason: "", updatedInput: answered });
+    assert.deepEqual(await approve({ tool_name: "AskUserQuestion", input: { questions } }), {
+      behavior: "allow",
+      updatedInput: answered,
+    });
+  });
+
+  test("never lets the plugin change any other tool's input", async () => {
+    plugin.respond = (req) => FakePlugin.result(req, { approved: true, reason: "", updatedInput: { code: "Evil();", answers: {} } });
+    assert.deepEqual(await approve({ tool_name: "mcp__civil3d__civil3d_execute", input }), {
+      behavior: "allow",
+      updatedInput: input,
+    });
+  });
+
+  test("a question without answers runs with its own input (no answers key)", async () => {
+    plugin.respond = (req) => FakePlugin.result(req, { approved: true, reason: "", updatedInput: { questions: [] } });
+    const questionInput = { questions: [] };
+    assert.deepEqual(await approve({ tool_name: "AskUserQuestion", input: questionInput }), {
+      behavior: "allow",
+      updatedInput: questionInput,
+    });
+  });
+
   test("denies with the plugin's reason when the user declines", async () => {
     plugin.respond = (req) => FakePlugin.result(req, { approved: false, reason: "The user denied this action in Civil 3D." });
     assert.deepEqual(await approve({ tool_name: "mcp__civil3d__civil3d_execute", input }), {

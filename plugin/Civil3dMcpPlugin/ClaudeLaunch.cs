@@ -52,9 +52,11 @@ internal static class ClaudeLaunch
       // Stream thinking and text as they are generated, not one block at a time
       "--include-partial-messages",
       "--mcp-config", configPath,
-      // No built-in tools (shell, file edits, web), only MCP tools; plus the Skill tool when skills
+      // No built-in tools (shell, file edits, web), only MCP tools; plus Claude Code's question tool
+      // (answered in the palette's question panel, through civil3d_approve), the Skill tool when skills
       // are turned on, and tool search while a connector is on (see UsesToolSearch)
-      "--tools", string.Join(",", (skills.Count > 0 ? new[] { "Skill" } : Array.Empty<string>())
+      "--tools", string.Join(",", new[] { AskQuestions.ToolName }
+        .Concat(skills.Count > 0 ? new[] { "Skill" } : Array.Empty<string>())
         .Concat(UsesToolSearch(connectors) ? new[] { ToolSearch } : Array.Empty<string>())),
       // Civil 3D reads and the chosen skills run automatically; anything else (drawing
       // changes, every connector tool, any other skill) goes through the approval dialog
@@ -92,7 +94,9 @@ internal static class ClaudeLaunch
       ["permissions"] = new JsonObject
       {
         ["ask"] = new JsonArray(
-          new[] { Tool("civil3d_execute") }
+          // Questions always reach civil3d_approve too, which shows them in the palette: an allow
+          // rule of the user's own would otherwise run the tool with no one to answer it
+          new[] { Tool("civil3d_execute"), AskQuestions.ToolName }
             .Concat(launch.ApproveReads ? new[] { Tool("civil3d_query") } : Array.Empty<string>())
             .Concat(connectors.Select(c => c.ToolPrefix))
             .Select(t => (JsonNode)JsonValue.Create(t)!).ToArray()),
@@ -167,6 +171,11 @@ internal static class ClaudeLaunch
       $"The user turned on these skills: {string.Join(", ", skills.Select(s => s.Name))}. " +
       "Load one with the Skill tool when the request matches it. You have no file or shell tools, so skip skill " +
       "steps that need them and tell the user what you skipped. ") +
+    "When a choice the work depends on is unclear and you can't find it with civil3d_query (which of several " +
+    "alignments or surfaces, a station range, a design value, one approach or another), ask with AskUserQuestion: " +
+    "one call with up to 4 questions, each with the likely choices as options; the user answers in the palette and " +
+    "the turn carries on. Don't ask what a query can find, and don't ask to confirm a change (the approval dialog " +
+    "does that). If the user skips a question, go on with your best judgment and say what you assumed. " +
     "Record Civil 3D lessons only with civil3d_lessons; never write notes or files under a .claude folder. " +
     "The palette has buttons only the user can use: Undo turn (reverts this message's drawing changes), Save as command " +
     "(saves this conversation's civil3d_execute steps as a reusable command), Commands, History and Notes (claude-notes.md project notes). " +

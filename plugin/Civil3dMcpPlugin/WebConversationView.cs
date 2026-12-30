@@ -86,7 +86,7 @@ internal sealed class WebConversationView : UserControl, IConversationPage
       Directory.CreateDirectory(folder);
       var env = await CoreWebView2Environment.CreateAsync(null, folder);
       await _web.EnsureCoreWebView2Async(env);
-      var core = _web.CoreWebView2;
+      var core = _web.CoreWebView2 ?? throw new InvalidOperationException("WebView2 started without a browser core.");
       var settings = core.Settings;
       settings.AreDefaultContextMenusEnabled = false;   // the page asks for the palette's menu
       settings.AreDevToolsEnabled = Environment.GetEnvironmentVariable("CIVIL3D_MCP_WEBVIEW_DEVTOOLS") == "1";

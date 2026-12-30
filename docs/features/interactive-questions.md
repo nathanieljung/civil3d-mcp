@@ -1,6 +1,7 @@
 # Interactive questions
 
-**Status:** scoped. **Goal:** when Claude needs missing information (which alignment, which surface, a station range, a
+**Status:** done. Phases 1 to 3 built and checked in Civil 3D 2027 (2026-12-30), merged to main; see "Built".
+Phase 4 (`civil3d_ask` with typed fields) only if options plus free text prove too narrow. Phase 0 (the command-line spike) was skipped: its edge cases are tried in the palette instead. **Goal:** when Claude needs missing information (which alignment, which surface, a station range, a
 choice between two approaches), the palette shows a small form with the choices instead of a chat reply that ends the turn.
 The user answers and the same turn carries on.
 
@@ -48,6 +49,52 @@ Still unknown:
 - How a real palette model (Opus/Sonnet, with the palette's long system prompt) decides between asking and guessing, and
   whether it asks during plan turns when told to.
 - Whether Claude Code's own timeout for the prompt tool is `MCP_TOOL_TIMEOUT` (the palette sets 1 h) or something shorter.
+
+## Built (2026-12-30)
+
+- Launch (`ClaudeLaunch`): `AskUserQuestion` is always in `--tools`, never in `--allowedTools`, and in `permissions.ask`,
+  so every call reaches `civil3d_approve` (a user allow rule can't run it with no one to answer). The system prompt says
+  when to ask (a choice a query can't settle; one call, up to 4 questions, likely choices as options) and when not to
+  (what a query can find; confirming a change). Plan first asks for questions before the plan, so it comes back complete.
+- MCP server (`approvalTool.ts`): `pickUpdatedInput` passes the plugin's `updatedInput` through only for
+  `AskUserQuestion`, and only when it has an `answers` object; every other tool runs with the input that was approved
+  (tested). Questions wait `CIVIL3D_QUESTION_TIMEOUT` (55 min) instead of the approval's 15.
+- Plugin (`ApprovalService.Ask`): approval settings don't apply. Under the dialog lock, the questions go to the palette and
+  the RPC thread waits for the answers (50 min, then the panel closes and Claude is told nobody answered). Skipped,
+  stopped or turn over: a deny whose message tells Claude to carry on and say what it assumed. No palette open: a deny.
+- `AskQuestions` (unit tested): parses the questions, builds `{ questions, answers }`, joins multi-select choices with
+  ", ", and turns Claude Code's tool result into the step's line.
+- `QuestionPanel`, above the message box (an input panel like the slash popup): "Claude asks (1 of 3)", the question in
+  bold, a button per option with its description beside it (and as the tooltip). One choice: a click answers and moves
+  on. Several: clicks toggle (picked buttons fill), then Submit. Back (from the second question on) returns to the previous one with its earlier answer shown picked; choosing
+  again replaces it. Skip skips only the question on screen (it goes back as "(skipped: use your best judgment and say what
+  you assumed)"); Skip all, shown when more questions follow, skips the rest; skipping every question is a deny. A hint that an answer of your own goes in the
+  message box: Enter there answers the open question instead of sending a message. The status line says "Waiting for
+  your answer". Stop, and the end of the turn, close it unanswered.
+- Design (2026-12-30): the panel sits on the conversation's background under a thin accent strip. No label above the
+  question; the question in bold, with step dots on the right when there are several (answered, current in the accent
+  color, to come). Each choice is a full-width rounded row (label semibold, description under it in a quieter color,
+  an accent edge on hover and keyboard focus; picked rows in a multi-select get an accent tint and a check mark).
+  Submit, then the hint "or type your own answer below"; Skip and Skip all on the right in a muted color, so they
+  don't compete with the choices. `PaletteBench --question panel.png [--light] [--multi]` draws it outside Civil 3D.
+- Conversation: an "Asked you" work line; its step shows the question, then `"question" → "answer"` once answered
+  (from Claude Code's tool result, so resumed conversations show it too).
+
+To try in Civil 3D (restart first):
+
+1. Ask something ambiguous, e.g. "Make a volume surface" in a drawing with several surfaces. The panel should show the
+   choices; click one; the turn carries on with it, and the "Asked you" line shows the answer.
+2. A question with several questions: answer each in turn ("1 of 2", "2 of 2").
+3. Type your own answer in the message box and press Enter.
+4. Skip: Claude carries on and says what it assumed. With several questions, Skip moves to the next one and Skip all
+   ends the set (first try: Skip ended the whole set; fixed).
+5. Stop while the panel is open: it closes, nothing hangs.
+6. Plan first on: an unclear request gets questions before the plan.
+7. Multi-select, if Claude asks one ("which layers"): pick two, Submit.
+8. Leave a question open for a few minutes, then answer (it waits up to 50 min).
+
+Results (2026-12-30, Civil 3D 2027): every check passed. The user asked for a way back to an earlier question:
+Back added and tried in Civil 3D: it works. Merged to main.
 
 ## Design
 

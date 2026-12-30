@@ -34,6 +34,45 @@ internal static class ApprovalService
     return text;
   }
 
+  /// <summary>
+  /// How long a question waits for an answer: under the MCP server's wait for it (CIVIL3D_QUESTION_TIMEOUT,
+  /// 55 min) and Claude Code's tool timeout (MCP_TOOL_TIMEOUT, 1 h), so the panel closes first and Claude
+  /// hears that nobody answered rather than seeing an error.
+  /// </summary>
+  private static readonly TimeSpan QuestionTimeout = TimeSpan.FromMinutes(50);
+
+  /// <summary>Claude's AskUserQuestion call: show the questions in the palette and wait (this RPC thread) for the answers.</summary>
+  private static object Ask(JsonObject? input)
+  {
+    var questions = AskQuestions.Parse(input);
+    if (input == null || questions.Count == 0)
+      return new { approved = false, reason = "The question had no text, so it wasn't shown. Ask in your reply instead." };
+
+    // One question form at a time, and never on top of an approval dialog
+    lock (DialogGate)
+    {
+      var answered = new TaskCompletionSource<Dictionary<string, string>?>(TaskCreationOptions.RunContinuationsAsynchronously);
+      var shown = new ManualResetEventSlim();
+      ClaudePalette.Post(c =>
+      {
+        shown.Set();
+        c.ShowQuestions(questions, answers => answered.TrySetResult(answers));
+      });
+      if (!shown.Wait(TimeSpan.FromSeconds(10)))
+        return new { approved = false, reason = "The Claude palette isn't open, so the question couldn't be shown. Ask in your reply instead." };
+
+      if (!answered.Task.Wait(QuestionTimeout))
+      {
+        ClaudePalette.Post(c => c.CloseQuestions());
+        return new { approved = false, reason = $"Nobody answered within {QuestionTimeout.TotalMinutes:0} minutes. Carry on without it if you can, or ask in your reply." };
+      }
+      var result = answered.Task.Result;
+      return result == null
+        ? new { approved = false, reason = "The user skipped the question. Carry on with your best judgment and say what you assumed, or ask in your reply." }
+        : (object)new { approved = true, reason = "", updatedInput = AskQuestions.Answered(input, result) };
+    }
+  }
+
   public static object RequestApproval(JsonObject? parameters)
   {
     var toolName = PluginRuntime.GetOptionalString(parameters, "toolName") ?? "(unknown tool)";
@@ -43,6 +82,9 @@ internal static class ApprovalService
     {
       return new { approved = false, reason = "Civil 3D could not show an approval dialog." };
     }
+
+    // Claude's questions aren't approvals: the approval settings don't apply, the panel answers them
+    if (toolName == AskQuestions.ToolName) return Ask(input);
 
     // e.g. "civil3d_execute", or "Microsoft 365: outlook_send_mail" for a connector tool
     var shortName = ToolNames.Short(toolName);
