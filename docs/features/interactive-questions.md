@@ -1,7 +1,7 @@
 # Interactive questions
 
-**Status:** in progress. Phases 1 to 3 built on `feat/interactive-questions` (2026-12-30), not yet tried in Civil 3D;
-see "Built". Phase 0 (the command-line spike) was skipped: its edge cases are tried in the palette instead. **Goal:** when Claude needs missing information (which alignment, which surface, a station range, a
+**Status:** done. Phases 1 to 3 built and checked in Civil 3D 2027 (2026-12-30), merged to main; see "Built".
+Phase 4 (`civil3d_ask` with typed fields) only if options plus free text prove too narrow. Phase 0 (the command-line spike) was skipped: its edge cases are tried in the palette instead. **Goal:** when Claude needs missing information (which alignment, which surface, a station range, a
 choice between two approaches), the palette shows a small form with the choices instead of a chat reply that ends the turn.
 The user answers and the same turn carries on.
 
@@ -50,7 +50,7 @@ Still unknown:
   whether it asks during plan turns when told to.
 - Whether Claude Code's own timeout for the prompt tool is `MCP_TOOL_TIMEOUT` (the palette sets 1 h) or something shorter.
 
-## Built (2026-12-30, not yet tried in Civil 3D)
+## Built (2026-12-30)
 
 - Launch (`ClaudeLaunch`): `AskUserQuestion` is always in `--tools`, never in `--allowedTools`, and in `permissions.ask`,
   so every call reaches `civil3d_approve` (a user allow rule can't run it with no one to answer). The system prompt says
@@ -94,7 +94,7 @@ To try in Civil 3D (restart first):
 8. Leave a question open for a few minutes, then answer (it waits up to 50 min).
 
 Results (2026-12-30, Civil 3D 2027): every check passed. The user asked for a way back to an earlier question:
-Back added (not yet tried in Civil 3D).
+Back added and tried in Civil 3D: it works. Merged to main.
 
 ## Design
 
