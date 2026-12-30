@@ -22,6 +22,58 @@ internal sealed partial class ClaudePaletteControl
     AcceptDrops(this);
     _conversation.FilesDropped += paths => FilesGiven?.Invoke(paths);
     _input.PasteIntercept = TakePaste;
+    GuardMessageBox();
+  }
+
+  private bool _healing;
+
+  /// <summary>
+  /// The message box's frame was seen hidden with its window destroyed (2026-12-30: files pasted into the palette,
+  /// then Ctrl+V in the drawing), while the rest of the palette was fine, so the box was gone until Civil 3D
+  /// restarted. Log who hid or destroyed it (the stack), and build the window again.
+  /// </summary>
+  private void GuardMessageBox()
+  {
+    if (_input.Parent is not { } frame) return;
+    frame.VisibleChanged += (_, _) =>
+    {
+      if (!frame.Visible && !_healing && !IsDisposed && Visible)
+        PluginLog.Write("Message box frame hidden. Stack:\n" + Environment.StackTrace);
+    };
+    frame.HandleDestroyed += (_, _) =>
+    {
+      if (IsDisposed || Disposing || frame.RecreatingHandle || _healing) return;
+      PluginLog.Write($"Message box frame window destroyed (palette handle {IsHandleCreated}, row handle {_bottom.IsHandleCreated}). Stack:\n" + Environment.StackTrace);
+      BeginHeal(frame);
+    };
+  }
+
+  private void BeginHeal(Control frame)
+  {
+    if (!IsHandleCreated) return;   // the whole palette is going: nothing to put back
+    BeginInvoke(() =>
+    {
+      // Only when the row around it is still there (not a palette closing or docking)
+      if (IsDisposed || frame.IsDisposed || frame.IsHandleCreated || !_bottom.IsHandleCreated) return;
+      _healing = true;
+      try
+      {
+        frame.Visible = true;
+        _input.Visible = true;
+        frame.CreateControl();
+        _bottom.PerformLayout();
+        frame.Invalidate(true);
+        PluginLog.Write($"Message box put back (frame handle {frame.IsHandleCreated}, box handle {_input.IsHandleCreated}).");
+      }
+      catch (Exception ex)
+      {
+        PluginLog.Write("Message box couldn't be put back: " + ex);
+      }
+      finally
+      {
+        _healing = false;
+      }
+    });
   }
 
   /// <summary>Drops on <paramref name="control"/> and everything in it, now and added later.</summary>
