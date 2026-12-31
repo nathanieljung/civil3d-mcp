@@ -49,7 +49,8 @@ public class ClaudeLaunchTests
     Assert.Contains("Read", tools);
     Assert.Contains("Glob", tools);
     Assert.Contains("Grep", tools);
-    Assert.DoesNotContain("Write", tools);
+    Assert.Contains("Write", tools);
+    Assert.Contains("Edit", tools);
     Assert.DoesNotContain("Bash", tools);
 
     // Every read goes to civil3d_approve, which decides by path: none is pre-approved
@@ -57,10 +58,15 @@ public class ClaudeLaunchTests
     Assert.Contains("Read", ask);
     Assert.Contains("Glob", ask);
     Assert.Contains("Grep", ask);
-    Assert.DoesNotContain("Read", ValueAfter(args, "--allowedTools").Split(','));
+    Assert.Contains("Write", ask);
+    Assert.Contains("Edit", ask);
+    var allowed = ValueAfter(args, "--allowedTools").Split(',');
+    Assert.DoesNotContain("Read", allowed);
+    Assert.DoesNotContain("Write", allowed);
 
     var deny = Settings(args)["permissions"]!["deny"]!.AsArray().Select(n => n!.ToString()).ToList();
     Assert.Contains("Read(//**/.claude/**)", deny);
+    Assert.Contains("Edit(//**/.claude/**)", deny);
 
     var dirs = args.Select((a, i) => (a, i)).Where(x => x.a == "--add-dir").Select(x => args[x.i + 1]).ToList();
     Assert.Equal(new[] { @"C:\jobs", @"C:\jobs\cad" }, dirs);
@@ -411,7 +417,7 @@ public class ClaudeLaunchTests
     Assert.DoesNotContain("skills:", ClaudeLaunch.SystemPrompt("a.dwg", NoConnectors, NoSkills));
     var prompt = ClaudeLaunch.SystemPrompt("a.dwg", NoConnectors, new[] { Docx, Pdf });
     Assert.Contains("these skills: anthropic-skills:docx, pdf.", prompt);
-    Assert.Contains("no shell and can't write files", prompt);
+    Assert.Contains("You have no shell, so skip skill", prompt);
   }
 
   // ---- MCP config ----

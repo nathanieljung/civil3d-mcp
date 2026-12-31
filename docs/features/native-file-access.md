@@ -1,7 +1,7 @@
 # Native file read and write
 
-**Status:** in progress. Phase 0 spike done; phase 1 (read only) built on `feat/native-file-access` (2026-12-30), not yet
-tried in Civil 3D; see "Phase 1: built". **Goal:** palette sessions can read, search, write and edit files with tools that don't go through
+**Status:** in progress. Phase 0 spike done; phase 1 (read only) built and checked in Civil 3D (2026-12-31); phase 2
+(Write and Edit) built on `feat/native-file-access` (2026-12-31), not yet tried in Civil 3D; see "Phase 2: built". **Goal:** palette sessions can read, search, write and edit files with tools that don't go through
 Civil 3D scripts, limited to the drawing's project folders, with every write shown in the approval dialog first.
 
 ## What the palette has today
@@ -143,7 +143,7 @@ uses the drawing; write files with Write or Edit, not `System.IO` in `civil3d_ex
   (`palette-*.json`, `mcp-config.json`), written as `//c/...` rules.
 - Keep `--add-dir` per root anyway, so Claude knows which folders it may use.
 
-## Phase 1: built (2026-12-30, not yet tried in Civil 3D)
+## Phase 1: built (2026-12-30), checked in Civil 3D (2026-12-31)
 
 - `FileTools` (unit tested): the path each call reads (Read's `file_path`; Glob's and Grep's `path`, the work folder
   when left out, or the folder part of an absolute Glob pattern), the decision (allow inside the roots, ask in Strict,
@@ -159,7 +159,7 @@ uses the drawing; write files with Write or Edit, not `System.IO` in `civil3d_ex
 - The conversation groups them as "Read files", each step showing the file, or what was searched for and where.
 - The skills line in the system prompt now says Claude has no shell and can't write files.
 
-### Checklist for Civil 3D
+### Checklist for Civil 3D (all passed, 2026-12-31)
 
 1. In a saved drawing in a project folder: "list the PDFs and spreadsheets in this project" (Glob), then "what's in
    <a CSV or text file there>?" (Read). No dialog; steps under "Read files".
@@ -168,9 +168,52 @@ uses the drawing; write files with Write or Edit, not `System.IO` in `civil3d_ex
    shows denied.
 4. "Read the palette's palette-settings.json": refused.
 5. A PDF in the project folder: "summarize <file>.pdf" (Read of a PDF).
-6. Strict approval mode: a read shows the dialog with the path; approve and deny once each.
+6. Strict approval mode: a read shows the dialog with the path; approve and deny once each. Connector tools keep
+   their own setting under Strict ("Let reads run" still auto-allows connector reads, found 2026-12-31); the Strict
+   hint, the connector note and the Strict chip's tooltip now say so.
 7. Skills still listed and loadable; a resumed conversation still works.
 8. An unsaved drawing (Drawing1): only the work folder is readable; Claude says so.
+
+## Phase 2: built (2026-12-31, not yet tried in Civil 3D)
+
+- Write and Edit join Read, Glob and Grep in `--tools` and `permissions.ask`, so every write reaches `civil3d_approve`.
+- **Where writes may go** (`FileTools.DecideWrite`, unit tested): `FileTools.WriteRoots`, the drawing's folder and 3
+  parents and its xrefs' folders. Narrower than reads: not `allowedReadFolders` (added for reading, often shared
+  standards) and not the work folder (palette settings, and the lessons file, which has its own screened tools).
+  Refused with a reason: outside those folders, anything under the work folder, `.claude` folders, `..` paths, relative
+  paths, and drawing and sheet set files (`.dwg`, `.dwt`, `.dws`, `.dst`), which can't be written as text. An unsaved
+  drawing has no write folders. This settles the open question on write folders.
+- **Whether it asks** (`ApprovalPolicy.DecideWrite`): the drawing-change mode, like `civil3d_execute`. Strict and
+  Standard ask; Off and an approved plan's turn (Trust approved plans) don't; "approve the rest of this message or
+  conversation" covers writes too. A Write over an existing file is risky ("this write replaces an existing file") and
+  asks anyway when "Always ask for risky scripts" is on. Edits aren't risky.
+- **The dialog** (`ApprovalService.RequestFileWrite`, `FileTools.DescribeWrite`): "Claude wants to create / replace /
+  change a file", the full path and a summary line ("New file, 12 lines"; "Replaces the whole file: 40 lines now, 42
+  after"; "Changes one place in the file"). Body: a new file's content; for a replace, a plain line diff of the file on
+  disk against the new content; for Edit, a diff of `old_string` against `new_string`. The diff (`FileTools.LineDiff`)
+  marks lines `- `, `+ ` and `  `, keeps 3 unchanged lines around each change and folds longer runs into "… N unchanged
+  lines". Files over 2 MB (or unreadable) aren't compared; the new content is shown with a note.
+- `permissions.deny` adds `Edit(//**/.claude/**)` and `Edit(<work folder>/**)` (Edit rules cover Write too; not
+  checked against Claude Code yet, the palette's own check is the first line).
+- The conversation groups them as "Changed files" ("Write index.csv", "Edit notes.md"), marked approved, auto-approved
+  or denied.
+- System prompt: lists the write folders, says each change is shown in a dialog (so write a whole file at once and
+  group edits), to use Write and Edit instead of `System.IO` in `civil3d_execute`, and never to write drawing or sheet
+  set files. The skills line now says only that there is no shell.
+
+### Checklist for Civil 3D
+
+1. In a saved drawing in a project folder: "make a CSV in this drawing's folder listing the layouts". The dialog says
+   "create a file", shows the path and the content; approve, and the file is there. The step is under "Changed files".
+2. "Add a column to that CSV" (Edit, or Write): the dialog shows a diff with `- ` and `+ ` lines; deny once (Claude
+   says it was denied and doesn't retry the same change), then approve.
+3. A Write over an existing file with approval Off: it still asks, with "this write replaces an existing file". Turn off
+   "Always ask for risky scripts": it runs, and the step shows auto-approved.
+4. "Write a file to C:\Temp" (outside): refused with the allowed folders; no dialog; the step shows denied.
+5. "Edit the lessons file directly" and "write a .dwg": both refused with their reasons.
+6. Approve with "the rest of this message", then a second write in the same message: no dialog.
+7. An unsaved drawing: a write is refused with "save the drawing first".
+8. A file in an `allowedReadFolders` folder: readable, but a write is refused.
 
 ## Phases
 
@@ -185,8 +228,8 @@ uses the drawing; write files with Write or Edit, not `System.IO` in `civil3d_ex
 
 - Should the work folder stay readable? It holds palette settings and the MCP config. (Recommendation: allow a `files`
   subfolder only, used by uploads, and deny the rest.)
-- Should Strict mode also ask for reads? (Recommendation: yes, to match `civil3d_query` in Strict.)
-- Should writes be limited to the drawing's own folder rather than all read roots? Parents three levels up can be a whole
-  client folder.
+- Should Strict mode also ask for reads? (Built: yes, to match `civil3d_query` in Strict.)
+- Writes go to the drawing's folder, 3 parents and xref folders (phase 2). Parents three levels up can still be a whole
+  client folder; narrow to the drawing's own folder if that proves too wide in use.
 - Do users want a "files Claude changed this turn" list next to Undo turn? Claude Code's file history might support a
   revert, but `-p` mode use of it is untested.

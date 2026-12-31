@@ -61,7 +61,8 @@ internal sealed class SlashPopup : Control
     Invalidate();
   }
 
-  public void Move(int delta)
+  /// <summary>Move the highlight up or down the list, wrapping around.</summary>
+  public void MoveSelection(int delta)
   {
     if (_items.Count == 0) return;
     _selected = _selected < 0

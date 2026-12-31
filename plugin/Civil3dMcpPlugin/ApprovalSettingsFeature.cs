@@ -14,7 +14,7 @@ internal sealed class ApprovalSettingsFeature : IPaletteFeature, ISettingsProvid
 {
   private static readonly (ApprovalMode Mode, string Label, string Hint)[] Modes =
   {
-    (ApprovalMode.Strict, "Strict", "Every script asks, including ones that only read the drawing."),
+    (ApprovalMode.Strict, "Strict", "Every script and file read asks, including ones that only read the drawing. Connector tools follow their own setting below."),
     (ApprovalMode.Standard, "Standard", "Reading the drawing runs automatically; every change asks. (Default)"),
     (ApprovalMode.TrustPlans, "Trust approved plans", "After you click Go on a Plan first plan, its changes run without asking. Other changes ask."),
     (ApprovalMode.Off, "Off", "Changes run without asking. Use Undo in Civil 3D to reverse them."),
@@ -104,7 +104,9 @@ internal sealed class ApprovalSettingsFeature : IPaletteFeature, ISettingsProvid
       approvingAll ? ("Approving all changes", "You approved every change for the rest of this conversation (risky scripts still ask).\nClick ✕ to be asked again.")
       : mode == ApprovalMode.Off ? ("Approval off", "Changes run without asking.\nClick ✕ to go back to Standard (every change asks).")
       : mode == ApprovalMode.TrustPlans ? ("Plans run without asking", "Changes after Go on a plan run without asking.\nClick ✕ to go back to Standard (every change asks).")
-      : ("Strict approval", "Every script asks first, including reads.\nClick ✕ to go back to Standard (reads run automatically).");
+      : ("Strict approval", "Every script and file read asks first." +
+         (ApprovalPolicy.Connectors == ConnectorApproval.ChangesOnly ? "\nConnector reads still run without asking (their own setting)." : "") +
+         "\nClick ✕ to go back to Standard (reads run automatically).");
     _chip.SetText(text, tip + "\nClick the text for approval settings.");
     _chip.SetActive(true);
   }
@@ -163,7 +165,8 @@ internal sealed class ApprovalSettingsFeature : IPaletteFeature, ISettingsProvid
       connectorButtons.Add((radio, mode));
     }
     panel.Controls.Add(connectorGroup);
-    panel.Controls.Add(Text("Reads are judged by the tool's name; anything unclear asks. Applies from your next message.",
+    panel.Controls.Add(Text("Reads are judged by the tool's name; anything unclear asks. This applies in every mode above, " +
+      "Strict included: to have connector reads ask too, choose \"Ask for every connector tool\". Applies from your next message.",
       hint: true, new Padding(0, 4, 0, 0)));
 
     return new SettingsSection

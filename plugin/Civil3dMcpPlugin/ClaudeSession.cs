@@ -91,13 +91,15 @@ internal static partial class ClaudeSession
       SessionId = _sessionId,
       PassThrough = passThrough,
     };
-    // Claude Code's file reading tools, limited to the folders queries may read (docs/features/native-file-access.md)
+    // Claude Code's file tools: reads limited to the folders queries may read, writes to the drawing's own folders
+    // (docs/features/native-file-access.md)
     if (!passThrough)
     {
-      var roots = FileRoots();
+      var (roots, writeRoots) = FileRoots();
       launch.FileRoots.AddRange(roots);
       FileTools.Roots = roots;
-      if (roots.Count > 0) launch.SystemPrompt.Add(FileTools.SystemPromptLine(roots));
+      FileTools.WriteRoots = writeRoots;
+      if (roots.Count > 0) launch.SystemPrompt.Add(FileTools.SystemPromptLine(roots, writeRoots));
     }
     // A slash command goes to Claude Code exactly as typed, and only features that say so (model, history)
     // take part: the others would add lessons, selections or an attached view, or use up one-time state
@@ -243,9 +245,10 @@ internal static partial class ClaudeSession
 
   /// <summary>
   /// The folders the file tools may read: the same as a query's (the active drawing's folder and 3 parents, its
-  /// xrefs' folders, allowedReadFolders and the work folder), existing ones only. Main thread (reads the block table).
+  /// xrefs' folders, allowedReadFolders and the work folder), existing ones only. Writes: the drawing's and xrefs'
+  /// folders only (see <see cref="FileTools.WriteRoots"/>). Main thread (reads the block table).
   /// </summary>
-  private static List<string> FileRoots()
+  private static (List<string> Read, List<string> Write) FileRoots()
   {
     var xrefs = new List<string>();
     string? drawing = null;
@@ -269,8 +272,11 @@ internal static partial class ClaudeSession
       PluginLog.Write("File tools: couldn't read the xref folders: " + ex.Message);
     }
     var work = ClaudePaths.WorkDir;
-    return ScriptFileAccess.AllowedRoots(drawing, xrefs, ScriptFileAccess.ConfiguredFolders(work), work)
+    var read = ScriptFileAccess.AllowedRoots(drawing, xrefs, ScriptFileAccess.ConfiguredFolders(work), work)
       .Where(Directory.Exists).ToList();
+    var write = ScriptFileAccess.AllowedRoots(drawing, xrefs, Array.Empty<string>(), workDir: "")
+      .Where(Directory.Exists).ToList();
+    return (read, write);
   }
 
   private static ProcessStartInfo BuildStartInfo(

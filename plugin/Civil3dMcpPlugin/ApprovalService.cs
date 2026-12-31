@@ -119,6 +119,9 @@ internal static class ApprovalService
       // Strict: the dialog below, with the path
     }
 
+    // Claude Code's file writes: checked by path, then the approval mode decides (see FileTools)
+    if (FileTools.IsWriteTool(toolName)) return RequestFileWrite(toolName, input);
+
     // e.g. "civil3d_execute", or "Microsoft 365: outlook_send_mail" for a connector tool
     var shortName = ToolNames.Short(toolName);
     var description = input?["description"]?.ToString();
@@ -176,12 +179,78 @@ internal static class ApprovalService
 
       bool approved = result == DialogResult.Yes;
       if (approved) ApprovalPolicy.Grant(scope);
-      // Marks the matching step in the palette as approved or denied
-      ClaudePalette.Post(c => c.NoteApproval(approved, description ?? shortName));
+      // Marks the matching step in the palette as approved or denied (a file read's step shows the file)
+      var stepText = FileTools.IsReadTool(toolName) ? FileTools.StepText(toolName, input) : description ?? shortName;
+      ClaudePalette.Post(c => c.NoteApproval(approved, stepText));
 
       return approved
         ? new { approved = true, reason = "" }
         : new { approved = false, reason = "The user denied this action in Civil 3D." };
+    }
+  }
+
+  /// <summary>Files larger than this aren't read for the diff; the dialog shows the new content instead.</summary>
+  private const long MaxDiffBytes = 2_000_000;
+
+  /// <summary>
+  /// Write or Edit: refused outside the drawing's folders (and for the work folder, .claude and drawing files),
+  /// otherwise the approval mode decides; the dialog shows the path and the new content or a diff.
+  /// </summary>
+  private static object RequestFileWrite(string toolName, JsonObject? input)
+  {
+    var what = FileTools.StepText(toolName, input);
+    var (verdict, why) = FileTools.DecideWrite(toolName, input, FileTools.WriteRoots, ClaudePaths.WorkDir);
+    if (verdict == FileTools.Verdict.Deny)
+    {
+      ClaudePalette.Post(c => c.NoteApproval(false, what));
+      return new { approved = false, reason = why ?? "Not allowed." };
+    }
+
+    var path = FileTools.TargetPath(toolName, input, ClaudePaths.WorkDir)!;
+    string? existing = null;
+    string? note = null;
+    try
+    {
+      var info = new FileInfo(path);
+      if (info.Exists)
+      {
+        if (info.Length <= MaxDiffBytes) existing = File.ReadAllText(path);
+        else { existing = ""; note = "The file is too large to compare; the new content follows."; }
+      }
+    }
+    catch (Exception ex)
+    {
+      existing = "";
+      note = $"The current file couldn't be read ({ex.Message}); the new content follows.";
+    }
+    var view = FileTools.DescribeWrite(toolName, input, existing);
+    if (note != null && toolName == "Write")
+      view = view with { Summary = "Replaces the whole file", Body = note + "\r\n\r\n" + (input?["content"]?.ToString() ?? "") };
+    var body = view.Body;
+
+    lock (DialogGate)
+    {
+      var decision = ApprovalPolicy.DecideWrite(view.Risk);
+      if (!decision.Ask)
+      {
+        ClaudePalette.Post(c => c.NoteApproval(true, what, automatic: true));
+        return new { approved = true, reason = "" };
+      }
+
+      var details = $"File: {path}\r\n{view.Summary}";
+      var (result, scope) = UiThread.Invoke(() =>
+      {
+        using var form = new ApprovalForm(view.Heading, details, body, decision.Reason, decision.CanWiden, language: "");
+        var answer = App.ShowModalDialog(form);
+        return (answer, form.Scope);
+      });
+
+      bool approved = result == DialogResult.Yes;
+      if (approved) ApprovalPolicy.Grant(scope);
+      ClaudePalette.Post(c => c.NoteApproval(approved, what));
+      return approved
+        ? new { approved = true, reason = "" }
+        : new { approved = false, reason = "The user denied this file change in Civil 3D." };
     }
   }
 }

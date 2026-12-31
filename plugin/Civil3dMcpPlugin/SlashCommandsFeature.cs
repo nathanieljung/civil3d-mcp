@@ -485,7 +485,7 @@ internal sealed class SlashCommandsFeature : IPaletteFeature
     {
       case Keys.Down:
       case Keys.Up:
-        _popup.Move(key == Keys.Down ? +1 : -1);
+        _popup.MoveSelection(key == Keys.Down ? +1 : -1);
         _popup.SetDetail(DetailFor(_popup.Selected, typed, text));
         return true;
       case Keys.Tab:

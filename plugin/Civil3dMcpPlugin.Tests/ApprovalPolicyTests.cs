@@ -163,4 +163,43 @@ public class ApprovalPolicyTests : IDisposable
   {
     Assert.Null(ApprovalPolicy.RiskOf("var items = sv.Bands.GetBottomBandItems(); return items.Count; if (item.Section1Id == sid) {}"));
   }
+
+  // ---- file writes (Write, Edit) ----
+
+  private const string Replaces = "write replaces an existing file";
+
+  [Fact]
+  public void FileWrites_AskInStandardAndStrict_CanWiden()
+  {
+    Assert.True(ApprovalPolicy.DecideWrite(null).Ask);
+    Assert.True(ApprovalPolicy.DecideWrite(null).CanWiden);
+    ApprovalPolicy.Configure(ApprovalMode.Strict, ConnectorApproval.Always, askForRisky: true);
+    Assert.True(ApprovalPolicy.DecideWrite(null).Ask);
+  }
+
+  [Fact]
+  public void FileWrites_Off_Run_ButReplacingAFileAsks()
+  {
+    ApprovalPolicy.Configure(ApprovalMode.Off, ConnectorApproval.Always, askForRisky: true);
+    Assert.False(ApprovalPolicy.DecideWrite(null).Ask);
+    var replace = ApprovalPolicy.DecideWrite(Replaces);
+    Assert.True(replace.Ask);
+    Assert.Equal("this write replaces an existing file", replace.Reason);
+    ApprovalPolicy.Configure(ApprovalMode.Off, ConnectorApproval.Always, askForRisky: false);
+    Assert.False(ApprovalPolicy.DecideWrite(Replaces).Ask);
+  }
+
+  [Fact]
+  public void FileWrites_FollowAnApprovedPlanAndApproveTheRest()
+  {
+    ApprovalPolicy.Configure(ApprovalMode.TrustPlans, ConnectorApproval.Always, askForRisky: true);
+    Assert.True(ApprovalPolicy.DecideWrite(null).Ask);
+    ApprovalPolicy.BeginTurn(planApproved: true);
+    Assert.False(ApprovalPolicy.DecideWrite(null).Ask);
+
+    ApprovalPolicy.Configure(ApprovalMode.Standard, ConnectorApproval.Always, askForRisky: true);
+    ApprovalPolicy.BeginTurn(planApproved: false);
+    ApprovalPolicy.Grant(ApprovalScope.RestOfMessage);
+    Assert.False(ApprovalPolicy.DecideWrite(null).Ask);
+  }
 }

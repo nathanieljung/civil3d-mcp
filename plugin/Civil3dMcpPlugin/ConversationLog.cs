@@ -367,6 +367,7 @@ internal sealed partial class ConversationLog
       "civil3d_execute" => ("civil3d_execute", "Changed the drawing"),
       "civil3d_skills" => ("civil3d_skills", "Looked up code skills"),
       "Read" or "Glob" or "Grep" => ("files", "Read files"),
+      "Write" or "Edit" => ("files-changed", "Changed files"),
       AskQuestions.ToolName or AskQuestions.TypedToolName => (AskQuestions.ToolName, "Asked you"),
       _ when shortName.Contains(": ") => ("server:" + shortName[..shortName.IndexOf(": ")], "Used " + shortName[..shortName.IndexOf(": ")]),
       _ => (shortName, shortName),
@@ -376,8 +377,8 @@ internal sealed partial class ConversationLog
     var prefix = $"→ {shortName}";
     var text = summary.StartsWith(prefix, StringComparison.Ordinal) ? summary[prefix.Length..].TrimStart(':', ' ') : summary;
     if (text.Length == 0) text = shortName.Contains(": ") ? shortName[(shortName.IndexOf(": ") + 2)..] : shortName;
-    // A file read shows the file, or what was searched for and where
-    if (FileTools.IsReadTool(shortName) && input != null) text = FileTools.StepText(shortName, input);
+    // A file read or write shows the file, or what was searched for and where
+    if ((FileTools.IsReadTool(shortName) || FileTools.IsWriteTool(shortName)) && input != null) text = FileTools.StepText(shortName, input);
     // A question shows what was asked, then (once answered) the answer
     if ((shortName == AskQuestions.ToolName ? AskQuestions.Parse(input)
          : shortName == AskQuestions.TypedToolName ? AskQuestions.ParseTyped(input) : null) is { Count: > 0 } asked)

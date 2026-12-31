@@ -136,6 +136,22 @@ internal static class ApprovalPolicy
     }
   }
 
+  /// <summary>
+  /// Whether a file write (Write or Edit, already checked by path in <see cref="FileTools.DecideWrite"/>) asks.
+  /// Follows the drawing-change mode, like civil3d_execute: Strict and Standard ask, Off and an approved plan's turn
+  /// don't, and "approve the rest" covers it. <paramref name="risk"/> ("replaces an existing file") asks anyway
+  /// when "Always ask for risky scripts" is on.
+  /// </summary>
+  public static Decision DecideWrite(string? risk)
+  {
+    lock (Gate)
+    {
+      bool lowered = _restOfMessage || _restOfConversation || _mode == ApprovalMode.Off || (_mode == ApprovalMode.TrustPlans && _planApprovedTurn);
+      if (!lowered) return Decision.AskUser();
+      return _askForRisky && risk != null ? Decision.AskUser($"this {risk}") : Decision.Auto();
+    }
+  }
+
   internal readonly record struct Decision(bool Ask, string? Reason, bool CanWiden)
   {
     public static Decision Auto() => new(false, null, false);

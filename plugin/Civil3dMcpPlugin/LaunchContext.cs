@@ -35,8 +35,8 @@ internal sealed class LaunchContext
   public List<string> AllowedTools { get; } = new();
 
   /// <summary>
-  /// The folders Claude Code's file tools (Read, Glob, Grep) may read this turn: the drawing's project folders, as
-  /// for queries. Empty: no file tools. See <see cref="FileTools"/>.
+  /// The folders Claude Code's file tools may read this turn: the drawing's project folders, as for queries (writes
+  /// are narrower, see <see cref="FileTools.WriteRoots"/>). Empty: no file tools. See <see cref="FileTools"/>.
   /// </summary>
   public List<string> FileRoots { get; } = new();
 
