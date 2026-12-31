@@ -57,12 +57,11 @@ public class FileToolsTests
   public void RulePath(string path, string? rule) => Assert.Equal(rule, FileTools.RulePath(path));
 
   [Fact]
-  public void DenyRules_CoverClaudeFoldersAndPaletteFiles()
+  public void DenyRules_OnlyClaudeFolders()
   {
-    var rules = FileTools.DenyRules(Work);
-    Assert.Contains("Read(//**/.claude/**)", rules);
-    Assert.Contains("Read(//c/Users/u/AppData/Local/Civil3dMcp/claude/palette-*.json)", rules);
-    Assert.Contains("Read(//c/Users/u/AppData/Local/Civil3dMcp/claude/mcp-config.json)", rules);
+    // Claude Code applies deny rules before civil3d_approve, with a generic message that hid the palette's reason
+    // for the work folder (2026-12-31); the palette's own check covers it
+    Assert.Equal(new[] { "Read(//**/.claude/**)", "Edit(//**/.claude/**)" }, FileTools.DenyRules());
   }
 
   // ---- writes (phase 2) ----
@@ -79,8 +78,6 @@ public class FileToolsTests
   [InlineData("""{"file_path":"C:\\Other\\x.csv"}""", "outside the folders Claude may change files in")]
   [InlineData("""{"file_path":"C:\\Users\\u\\AppData\\Local\\Civil3dMcp\\claude\\civil3d-tool-lessons.md"}""", "palette's own folder")]
   [InlineData("""{"file_path":"C:\\Users\\u\\AppData\\Local\\Civil3dMcp\\claude\\files\\x.txt"}""", "palette's own folder")]
-  [InlineData("""{"file_path":"C:\\Projects\\Acme\\CAD\\base.dwg"}""", "Drawing and sheet set files")]
-  [InlineData("""{"file_path":"C:\\Projects\\Acme\\Sheets.DST"}""", "Drawing and sheet set files")]
   [InlineData("""{"file_path":"C:\\Projects\\Acme\\.claude\\settings.json"}""", ".claude folders")]
   [InlineData("""{"file_path":"C:\\Projects\\Acme\\CAD\\..\\..\\..\\x.txt"}""", "without \"..\"")]
   [InlineData("""{"file_path":"notes.md"}""", "full file path")]
@@ -100,12 +97,96 @@ public class FileToolsTests
     Assert.Contains("save the drawing first", why);
   }
 
-  [Fact]
-  public void DenyRules_NoWritesInTheWorkFolderOrClaudeFolders()
+
+  // ---- file kinds: native files, text, and the rest pointed at connectors ----
+
+  private static readonly string[] NoConnectors = Array.Empty<string>();
+  private static readonly string[] TwoConnectors = { "Microsoft 365", "Bluebeam" };
+  private static readonly byte[] TextBytes = "a,b\r\n1,2\r\n"u8.ToArray();
+  private static readonly byte[] ZipBytes = { 0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00 };
+
+  [Theory]
+  [InlineData("Write", @"C:\P\base.dwg", "Civil 3D native drawing file", "civil3d_execute")]
+  [InlineData("Edit", @"C:\P\Template.DWT", "Civil 3D native drawing file", "civil3d_execute")]
+  [InlineData("Read", @"C:\P\base.dwg", "Civil 3D native drawing file", "civil3d_query")]
+  [InlineData("Write", @"C:\P\Sheets.dst", "Civil 3D native sheet set file", "SheetSets.Help()")]
+  public void KindProblem_NativeFiles_PointToTheCivil3dTools(string tool, string path, string kind, string pointer)
   {
-    var rules = FileTools.DenyRules(Work);
-    Assert.Contains("Edit(//**/.claude/**)", rules);
-    Assert.Contains("Edit(//c/Users/u/AppData/Local/Civil3dMcp/claude/**)", rules);
+    var why = FileTools.KindProblem(tool, path, head: null, TwoConnectors);
+    Assert.Contains(kind, why);
+    Assert.Contains(pointer, why);
+    Assert.DoesNotContain("Connectors on", why);
+  }
+
+  [Theory]
+  [InlineData("Write", @"C:\P\index.csv", null)]
+  [InlineData("Write", @"C:\P\notes", null)]
+  [InlineData("Read", @"C:\P\plans.pdf", null)]
+  [InlineData("Read", @"C:\P\photo.JPG", null)]
+  public void KindProblem_TextAndWhatReadOpens_AreFine(string tool, string path, string? expected) =>
+    Assert.Equal(expected, FileTools.KindProblem(tool, path, head: null, TwoConnectors));
+
+  [Fact]
+  public void KindProblem_ExistingFiles_AreJudgedByTheirBytes()
+  {
+    // A text file with an odd extension is text; a binary file with a text-looking one isn't
+    Assert.Null(FileTools.KindProblem("Edit", @"C:\P\points.pnts", TextBytes, NoConnectors));
+    Assert.NotNull(FileTools.KindProblem("Edit", @"C:\P\data.txt", ZipBytes.Concat(new byte[] { 0 }).ToArray(), NoConnectors));
+  }
+
+  [Fact]
+  public void KindProblem_OtherBinaryKinds_PointToTheConnectorsOn()
+  {
+    var create = FileTools.KindProblem("Write", @"C:\P\report.xlsx", head: null, TwoConnectors)!;
+    Assert.Contains("can't create .xlsx files", create);
+    Assert.Contains("Connectors on: Microsoft 365, Bluebeam", create);
+    Assert.Contains("Search their tools", create);
+    Assert.Contains("CSV", create);
+
+    var read = FileTools.KindProblem("Read", @"C:\P\specs.docx", new byte[] { 0x50, 0x4B, 0, 0 }, TwoConnectors)!;
+    Assert.Contains("can't read .docx files", read);
+    Assert.Contains("Connectors on", read);
+  }
+
+  [Fact]
+  public void KindProblem_NoConnectorsOn_SaysSoAndPointsToTheMenu()
+  {
+    var why = FileTools.KindProblem("Write", @"C:\P\markup.pdf", head: null, NoConnectors)!;
+    Assert.Contains("No connectors are on", why);
+    Assert.Contains("Connectors menu", why);
+  }
+
+  [Fact]
+  public void SystemPromptLine_NamesNativeFilesAndTheConnectorsOn()
+  {
+    var on = FileTools.SystemPromptLine(Roots, WriteRoots, TwoConnectors, Work);
+    Assert.Contains("Civil 3D native files (.dwg, .dwt, .dst, …)", on);
+    Assert.Contains("(Microsoft 365, Bluebeam)", on);
+    Assert.Contains("ask the user to attach a file", on);
+    // A query script that unzipped an .xlsx was tried in the palette test (2026-12-31)
+    Assert.Contains("don't write civil3d_query or civil3d_execute scripts to open them", on);
+    Assert.Contains("say which connectors you checked", on);
+    Assert.Contains("You have no shell", on);
+    var off = FileTools.SystemPromptLine(Roots, WriteRoots, NoConnectors, Work);
+    Assert.Contains("none are on now", off);
+    Assert.Contains("until the drawing is saved", FileTools.SystemPromptLine(Roots, Array.Empty<string>(), NoConnectors, Work));
+    // Where the settings file is, so Claude doesn't guess
+    Assert.Contains(Work + @"\palette-files.json", on);
+    Assert.DoesNotContain("ProjectWise", on);
+  }
+
+  [Fact]
+  public void SystemPromptLine_ProjectWise_SaysWrittenFilesAreLocalOnly()
+  {
+    string[] pw = { @"C:\pwworking\central01\d5561641" };
+    Assert.Contains("only on this computer until the user adds it to ProjectWise", FileTools.SystemPromptLine(pw, pw, NoConnectors, Work));
+  }
+
+  [Fact]
+  public void Decide_OutsideRead_GivesTheSettingsFilesFullPath()
+  {
+    var (_, why) = FileTools.Decide("Read", In("""{"file_path":"C:\\Other\\x.txt"}"""), Roots, Work, strict: false);
+    Assert.Contains(Work + @"\palette-files.json", why);
   }
 
   [Fact]

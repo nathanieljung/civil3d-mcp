@@ -87,7 +87,7 @@ public class ScriptContext
     // Relative paths are relative to the drawing's folder
     if (!string.IsNullOrEmpty(path) && !Path.IsPathRooted(path) && Path.GetDirectoryName(Document.Name) is { Length: > 0 } dir)
       path = Path.Combine(dir, path);
-    var problem = ScriptFileAccess.Check(path, ReadableFolders);
+    var problem = ScriptFileAccess.Check(path, ReadableFolders, ClaudePaths.WorkDir);
     if (problem != null) throw new JsonRpcDispatchException("CIVIL3D.READ_BLOCKED", problem);
     return Path.GetFullPath(path);
   }

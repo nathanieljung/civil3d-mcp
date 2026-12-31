@@ -108,8 +108,8 @@ internal static class ClaudeLaunch
     };
     if (launch.FileRoots.Count > 0)
     {
-      // A second line behind the palette's own check: .claude folders and the palette's settings files
-      settings["permissions"]!["deny"] = new JsonArray(FileTools.DenyRules(ClaudePaths.WorkDir).Select(r => (JsonNode)JsonValue.Create(r)!).ToArray());
+      // A second line behind the palette's own check, for .claude folders (see FileTools.DenyRules)
+      settings["permissions"]!["deny"] = new JsonArray(FileTools.DenyRules().Select(r => (JsonNode)JsonValue.Create(r)!).ToArray());
       // Tell Claude Code (and so Claude) which folders it works in
       foreach (var root in launch.FileRoots)
       {

@@ -14,6 +14,29 @@ internal static class ScriptFileAccess
   /// <summary>How many folders above the drawing's own folder count as its project.</summary>
   public const int ParentLevels = 3;
 
+  /// <summary>The settings file in the work folder that lists extra readable folders ("allowedReadFolders").</summary>
+  public const string SettingsFileName = "palette-files.json";
+
+  /// <summary>
+  /// How the user adds a readable folder, with the settings file's full path so Claude doesn't have to look for it
+  /// (it can't open the file: the user edits it).
+  /// </summary>
+  public static string AddFolderHint(string? workDir) =>
+    $"the user can add the folder to \"allowedReadFolders\" in " +
+    (string.IsNullOrEmpty(workDir) ? SettingsFileName : Path.Combine(workDir, SettingsFileName)) +
+    " (they edit it themselves, creating it if it isn't there: {\"allowedReadFolders\": [\"C:\\\\folder\"]})";
+
+  /// <summary>
+  /// A ProjectWise working folder for one document: "C:\pwworking\central01\d5561641" (d or dms and the document
+  /// folder's number). Each document has its own, so the folders above are every project's local copies, not the
+  /// drawing's project, and the walk up stops here.
+  /// </summary>
+  public static bool IsProjectWiseDocumentFolder(string dir)
+  {
+    var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(dir));
+    return System.Text.RegularExpressions.Regex.IsMatch(name, @"^(d|dms)\d{4,}$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+  }
+
   /// <summary>The folders a script may read, for a drawing and its xref paths.</summary>
   public static List<string> AllowedRoots(string? drawing, IEnumerable<string> xrefPaths, IEnumerable<string> extraFolders, string workDir)
   {
@@ -33,8 +56,11 @@ internal static class ScriptFileAccess
 
     if (TryFolder(drawing) is { } folder)
     {
+      // A ProjectWise document folder is the whole project as far as the disk shows: don't walk up into
+      // the working folder, which holds every project's local copies
+      int levels = IsProjectWiseDocumentFolder(folder) ? 0 : ParentLevels;
       var dir = folder;
-      for (int i = 0; i <= ParentLevels && dir != null; i++)
+      for (int i = 0; i <= levels && dir != null; i++)
       {
         Add(dir);
         dir = Path.GetDirectoryName(dir);
@@ -55,8 +81,11 @@ internal static class ScriptFileAccess
     return roots;
   }
 
-  /// <summary>Why <paramref name="path"/> can't be read, or null when it is under an allowed root.</summary>
-  public static string? Check(string path, IReadOnlyList<string> roots)
+  /// <summary>
+  /// Why <paramref name="path"/> can't be read, or null when it is under an allowed root. <paramref name="workDir"/>
+  /// puts the settings file's full path in the message.
+  /// </summary>
+  public static string? Check(string path, IReadOnlyList<string> roots, string? workDir = null)
   {
     if (string.IsNullOrWhiteSpace(path)) return "No path given.";
     string full;
@@ -73,7 +102,7 @@ internal static class ScriptFileAccess
     }
     return $"{full} is outside the drawing's project folders, so a query can't read it. Allowed: " +
            (roots.Count == 0 ? "(none: save the drawing first)" : string.Join("; ", roots)) +
-           ". Use civil3d_execute (asks for approval), or add the folder to \"allowedReadFolders\" in palette-files.json.";
+           ". Use civil3d_execute (asks for approval), or " + AddFolderHint(workDir) + ".";
   }
 
   /// <summary>"allowedReadFolders" from palette-files.json in the work folder.</summary>
@@ -81,7 +110,7 @@ internal static class ScriptFileAccess
   {
     try
     {
-      var file = Path.Combine(workDir, "palette-files.json");
+      var file = Path.Combine(workDir, SettingsFileName);
       if (File.Exists(file) && JsonNode.Parse(File.ReadAllText(file)) is JsonObject root && root["allowedReadFolders"] is JsonArray list)
         return list.Select(n => n?.ToString()).OfType<string>().Where(s => s.Length > 0).ToList();
     }

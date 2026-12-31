@@ -99,7 +99,9 @@ internal static partial class ClaudeSession
       launch.FileRoots.AddRange(roots);
       FileTools.Roots = roots;
       FileTools.WriteRoots = writeRoots;
-      if (roots.Count > 0) launch.SystemPrompt.Add(FileTools.SystemPromptLine(roots, writeRoots));
+      // Files the palette can't handle are pointed at the connectors that are on
+      FileTools.Connectors = ConnectorCatalog.Enabled.Select(c => c.DisplayName).ToList();
+      if (roots.Count > 0) launch.SystemPrompt.Add(FileTools.SystemPromptLine(roots, writeRoots, FileTools.Connectors, ClaudePaths.WorkDir));
     }
     // A slash command goes to Claude Code exactly as typed, and only features that say so (model, history)
     // take part: the others would add lessons, selections or an attached view, or use up one-time state

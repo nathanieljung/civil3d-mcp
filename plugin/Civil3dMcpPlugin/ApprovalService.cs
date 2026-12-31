@@ -109,6 +109,10 @@ internal static class ApprovalService
     if (FileTools.IsReadTool(toolName))
     {
       var (verdict, why) = FileTools.Decide(toolName, input, FileTools.Roots, ClaudePaths.WorkDir, ApprovalPolicy.Mode == ApprovalMode.Strict);
+      // A file Read can't open (a drawing, .xlsx, …): refused with where to go instead
+      if (verdict != FileTools.Verdict.Deny && toolName == "Read" && FileTools.TargetPath(toolName, input, ClaudePaths.WorkDir) is { } readPath
+          && FileTools.KindProblem(toolName, readPath, Head(readPath), FileTools.Connectors) is { } kindProblem)
+        (verdict, why) = (FileTools.Verdict.Deny, kindProblem);
       if (verdict == FileTools.Verdict.Allow) return new { approved = true, reason = "" };
       if (verdict == FileTools.Verdict.Deny)
       {
@@ -189,6 +193,23 @@ internal static class ApprovalService
     }
   }
 
+  /// <summary>The first 8 KB of a file, to tell text from binary; null when it doesn't exist or can't be opened.</summary>
+  private static byte[]? Head(string path)
+  {
+    try
+    {
+      if (!File.Exists(path)) return null;
+      using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+      var buffer = new byte[8192];
+      int read = stream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
+      return buffer[..read];
+    }
+    catch
+    {
+      return null;
+    }
+  }
+
   /// <summary>Files larger than this aren't read for the diff; the dialog shows the new content instead.</summary>
   private const long MaxDiffBytes = 2_000_000;
 
@@ -200,13 +221,16 @@ internal static class ApprovalService
   {
     var what = FileTools.StepText(toolName, input);
     var (verdict, why) = FileTools.DecideWrite(toolName, input, FileTools.WriteRoots, ClaudePaths.WorkDir);
+    var path = FileTools.TargetPath(toolName, input, ClaudePaths.WorkDir)!;
+    // Text only: a native file or another binary kind is refused with where to go instead
+    if (verdict != FileTools.Verdict.Deny && FileTools.KindProblem(toolName, path, Head(path), FileTools.Connectors) is { } kindProblem)
+      (verdict, why) = (FileTools.Verdict.Deny, kindProblem);
     if (verdict == FileTools.Verdict.Deny)
     {
       ClaudePalette.Post(c => c.NoteApproval(false, what));
       return new { approved = false, reason = why ?? "Not allowed." };
     }
 
-    var path = FileTools.TargetPath(toolName, input, ClaudePaths.WorkDir)!;
     string? existing = null;
     string? note = null;
     try

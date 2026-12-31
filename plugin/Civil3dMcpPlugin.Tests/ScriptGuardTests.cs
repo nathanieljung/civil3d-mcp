@@ -223,6 +223,32 @@ namespace Civil3dMcpPlugin.Tests
     }
 
     [Fact]
+    public void FileAccess_ProjectWiseDocumentFolder_DoesNotWalkUp()
+    {
+      // Each ProjectWise document has its own folder; the ones above hold every project's local copies
+      var drawing = @"C:\pwworking\central01\d5561641\C-101.dwg";
+      var roots = ScriptFileAccess.AllowedRoots(drawing, new[] { @"C:\pwworking\central01\d4570979\Base.dwg" }, Array.Empty<string>(), workDir: "");
+      Assert.Equal(new[] { @"C:\pwworking\central01\d5561641", @"C:\pwworking\central01\d4570979" }, roots);
+      Assert.NotNull(ScriptFileAccess.Check(@"C:\pwworking\central01\d9999999\other-project.csv", roots));
+    }
+
+    [Theory]
+    [InlineData(@"C:\pwworking\central01\d5561641", true)]
+    [InlineData(@"D:\PW\ds\dms04512", true)]
+    [InlineData(@"C:\Projects\Acme\CAD", false)]
+    [InlineData(@"C:\Projects\d1", false)]
+    [InlineData(@"C:\Projects\design2024", false)]
+    public void FileAccess_RecognizesProjectWiseDocumentFolders(string dir, bool expected) =>
+      Assert.Equal(expected, ScriptFileAccess.IsProjectWiseDocumentFolder(dir));
+
+    [Fact]
+    public void FileAccess_RefusalGivesTheSettingsFilesFullPath()
+    {
+      var problem = ScriptFileAccess.Check(@"C:\Windows\win.ini", new[] { @"C:\Projects\Acme" }, @"C:\Users\u\AppData\Local\Civil3dMcp\claude");
+      Assert.Contains(@"C:\Users\u\AppData\Local\Civil3dMcp\claude\palette-files.json", problem);
+    }
+
+    [Fact]
     public void FileAccess_NeverWholeProfileOrDrive()
     {
       var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
