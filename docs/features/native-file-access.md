@@ -1,6 +1,6 @@
 # Native file read and write
 
-**Status:** scoped. **Goal:** palette sessions can read, search, write and edit files with tools that don't go through
+**Status:** in progress. Phase 0 spike done (2026-12-30, branch `feat/native-file-access`); see "Spike results". **Goal:** palette sessions can read, search, write and edit files with tools that don't go through
 Civil 3D scripts, limited to the drawing's project folders, with every write shown in the approval dialog first.
 
 ## What the palette has today
@@ -36,7 +36,55 @@ Civil 3D scripts, limited to the drawing's project folders, with every write sho
   writes to settings, git and tool-configuration files. It looks made for this.
 - The built-in Read also reads images and PDFs, which the file uploads feature can use.
 
+## Spike results (2026-12-30, Claude Code 2.1.352)
+
+Run from the command line the way the palette launches (working folder = a stand-in work folder, `--mcp-config` with a
+stub approval server that logged every request and answered by rule, `--settings`, `--add-dir` for a project folder,
+Haiku). Test folders: a project folder with a CSV, a sub folder, a `.claude` folder and a `CLAUDE.md`; an outside folder.
+
+**What the approval tool receives** (the same shape `civil3d_approve` gets today: `tool_name`, `input`, `tool_use_id`):
+
+| Tool | `input` |
+|---|---|
+| Write | `{ file_path, content }` |
+| Edit | `{ file_path, old_string, new_string, replace_all }` |
+| Read | `{ file_path }` (plus `offset`, `limit`, `pages` when used) |
+| Glob | `{ pattern, path }` |
+| Grep | `{ pattern, path, output_mode, -i, -n, glob, … }` |
+
+A deny answer reaches Claude as the tool's error ("Denied by …"), and Claude reports it and carries on. Allowed Write and
+Edit changed the files on disk.
+
+**Permission mode.** The palette passes no `--permission-mode`, so palette sessions inherit the user's `defaultMode`
+(here `auto`). With file tools that matters: in run 1 (`auto`, and a bare `Read` in `--allowedTools`), a read outside the
+project folder ran with no prompt. `--permission-mode default` (or `--restricted`) gives `default`. The palette must pin it.
+
+**`--restricted`:** pins the mode, and refuses anything outside the working folder and `--add-dir` folders outright (Read,
+Write, Glob: "is outside …; --restricted confines the file tools"), with no prompt; reads inside run without asking;
+Write and Edit still reach the approval tool; MCP tools and `--resume` work. **But it turns off the user's skills**:
+the Skill tool listed only Claude Code's built-in skills, not `~/.claude/skills` (civil3d-handoff, civil3d-exhibits) or
+plugin skills, which it lists without `--restricted`. That breaks the palette's Skills feature, so **not used**.
+
+**Without `--restricted`, `--permission-mode default`:** reads inside `--add-dir` folders run without asking; Read, Glob
+and Grep outside go to the approval tool (which can refuse them); deny rules hold; skills load.
+
+**`permissions.ask` on Read, Glob and Grep** sends every one of them to the approval tool, inside the project folder too,
+and it beats an allow rule for the same path (a user's allow rules can't skip it). So the palette can decide every file
+access itself, by path, with `ScriptFileAccess` (the folders queries already use), instead of relying on Claude Code's
+folder rules and whatever allow rules the user has.
+
+**Deny rules and Windows paths:** `//C:/Users/...` does **not** match; `//c/Users/...` (lower-case drive, no colon),
+`C:/Users/...` and `//**/folder/...` match. `Read(//**/.claude/**)` blocks `.claude` folders anywhere ("File is in a
+directory that is denied by your permission settings").
+
+**`CLAUDE.md` in an `--add-dir` folder is not loaded** (Claude didn't know the project code written in it).
+
 Not yet known:
+
+- UNC paths (`\\server\share`) and the Autodesk Docs drive in rules and in `ScriptFileAccess` checks.
+- Whether a Read of a PDF or image through the approval path behaves the same (expected: same `file_path` input).
+
+Earlier open questions, now answered above:
 
 - What `civil3d_approve` receives for Write and Edit (expected `file_path`, `content`, `old_string`, `new_string`,
   `replace_all`) and for Read outside the allowed folders.
@@ -80,6 +128,19 @@ Keep the guard as it is. Native tools don't run code, so they need path rules, n
 prompt and lessons: read and search files with Read, Glob and Grep; keep `ReadText` for reading inside a query that also
 uses the drawing; write files with Write or Edit, not `System.IO` in `civil3d_execute`. Once writes work, consider making
 `RiskOf`'s "writes files" message point to Write.
+
+### Decided from the spike
+
+- No `--restricted` (it drops the user's skills). Pin `--permission-mode default`.
+- `--tools` adds `Read,Glob,Grep` (phase 1) and `Write,Edit` (phase 2). `permissions.ask` lists all five, so every call
+  reaches `civil3d_approve`.
+- `ApprovalPolicy`: Read, Glob and Grep are decided without a dialog: allowed inside `ScriptFileAccess.AllowedRoots`,
+  refused outside with a reason Claude can pass on ("outside the drawing's project folders; add the folder in Settings"),
+  and in Strict mode asked. Glob and Grep with no `path` search the working folder (the work folder). Write and Edit
+  show the dialog.
+- `permissions.deny` as a second line: `.claude` folders anywhere, and the palette's own files in the work folder
+  (`palette-*.json`, `mcp-config.json`), written as `//c/...` rules.
+- Keep `--add-dir` per root anyway, so Claude knows which folders it may use.
 
 ## Phases
 
