@@ -36,6 +36,52 @@ public class ClaudeLaunchTests
 
   private static JsonNode Settings(List<string> args) => JsonNode.Parse(ValueAfter(args, "--settings"))!;
 
+  // ---- file tools (docs/features/native-file-access.md) ----
+
+  [Fact]
+  public void FileTools_OnWithRoots_EveryReadAsks_DenyRules_AddDirs()
+  {
+    var launch = Launch();
+    launch.FileRoots.AddRange(new[] { @"C:\jobs", @"C:\jobs\cad" });
+    var args = Args(launch: launch);
+
+    var tools = ValueAfter(args, "--tools").Split(',');
+    Assert.Contains("Read", tools);
+    Assert.Contains("Glob", tools);
+    Assert.Contains("Grep", tools);
+    Assert.DoesNotContain("Write", tools);
+    Assert.DoesNotContain("Bash", tools);
+
+    // Every read goes to civil3d_approve, which decides by path: none is pre-approved
+    var ask = AskRules(args);
+    Assert.Contains("Read", ask);
+    Assert.Contains("Glob", ask);
+    Assert.Contains("Grep", ask);
+    Assert.DoesNotContain("Read", ValueAfter(args, "--allowedTools").Split(','));
+
+    var deny = Settings(args)["permissions"]!["deny"]!.AsArray().Select(n => n!.ToString()).ToList();
+    Assert.Contains("Read(//**/.claude/**)", deny);
+
+    var dirs = args.Select((a, i) => (a, i)).Where(x => x.a == "--add-dir").Select(x => args[x.i + 1]).ToList();
+    Assert.Equal(new[] { @"C:\jobs", @"C:\jobs\cad" }, dirs);
+  }
+
+  [Fact]
+  public void FileTools_OffWithoutRoots()
+  {
+    var args = Args();
+    Assert.DoesNotContain("Read", ValueAfter(args, "--tools").Split(','));
+    Assert.DoesNotContain("--add-dir", args);
+    Assert.Null(Settings(args)["permissions"]!["deny"]);
+  }
+
+  [Fact]
+  public void PermissionMode_IsAlwaysDefault_NeverTheUsers()
+  {
+    // A user's defaultMode "auto" let an outside read run without asking (spike 2026-12-30)
+    Assert.Equal("default", ValueAfter(Args(), "--permission-mode"));
+  }
+
   // ---- defaults ----
 
   [Fact]
@@ -365,7 +411,7 @@ public class ClaudeLaunchTests
     Assert.DoesNotContain("skills:", ClaudeLaunch.SystemPrompt("a.dwg", NoConnectors, NoSkills));
     var prompt = ClaudeLaunch.SystemPrompt("a.dwg", NoConnectors, new[] { Docx, Pdf });
     Assert.Contains("these skills: anthropic-skills:docx, pdf.", prompt);
-    Assert.Contains("no file or shell tools", prompt);
+    Assert.Contains("no shell and can't write files", prompt);
   }
 
   // ---- MCP config ----

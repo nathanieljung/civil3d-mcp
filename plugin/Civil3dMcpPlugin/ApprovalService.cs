@@ -105,6 +105,20 @@ internal static class ApprovalService
     // Claude's questions aren't approvals: the approval settings don't apply, the panel answers them
     if (toolName == AskQuestions.ToolName) return Ask(input);
 
+    // Claude Code's file reads: decided by path, with no dialog unless Strict (see FileTools)
+    if (FileTools.IsReadTool(toolName))
+    {
+      var (verdict, why) = FileTools.Decide(toolName, input, FileTools.Roots, ClaudePaths.WorkDir, ApprovalPolicy.Mode == ApprovalMode.Strict);
+      if (verdict == FileTools.Verdict.Allow) return new { approved = true, reason = "" };
+      if (verdict == FileTools.Verdict.Deny)
+      {
+        var what = FileTools.StepText(toolName, input);
+        ClaudePalette.Post(c => c.NoteApproval(false, what));
+        return new { approved = false, reason = why ?? "Not allowed." };
+      }
+      // Strict: the dialog below, with the path
+    }
+
     // e.g. "civil3d_execute", or "Microsoft 365: outlook_send_mail" for a connector tool
     var shortName = ToolNames.Short(toolName);
     var description = input?["description"]?.ToString();
@@ -114,6 +128,8 @@ internal static class ApprovalService
     {
       "civil3d_execute" => "Claude wants to modify the drawing",
       "civil3d_query" => "Claude wants to read the drawing",
+      "Read" => "Claude wants to read a file",
+      "Glob" or "Grep" => "Claude wants to search files",
       "civil3d_lessons_rewrite" => "Claude wants to rewrite the lessons file (the old one is kept as a backup)",
       "civil3d_lessons_remove" => input?["replacement"]?.ToString() is { Length: > 0 }
         ? "Claude wants to replace a lesson (shared company-wide; the old file is kept as a backup)"

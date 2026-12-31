@@ -91,6 +91,14 @@ internal static partial class ClaudeSession
       SessionId = _sessionId,
       PassThrough = passThrough,
     };
+    // Claude Code's file reading tools, limited to the folders queries may read (docs/features/native-file-access.md)
+    if (!passThrough)
+    {
+      var roots = FileRoots();
+      launch.FileRoots.AddRange(roots);
+      FileTools.Roots = roots;
+      if (roots.Count > 0) launch.SystemPrompt.Add(FileTools.SystemPromptLine(roots));
+    }
     // A slash command goes to Claude Code exactly as typed, and only features that say so (model, history)
     // take part: the others would add lessons, selections or an attached view, or use up one-time state
     PaletteFeatures.ForEach(f => { if (!passThrough || f.AppliesToSlashCommands) f.BeforeLaunch(launch); });
@@ -232,6 +240,38 @@ internal static partial class ClaudeSession
   }
 
   private static string DescribeToolUse(string name, JsonObject? input) => ClaudeStreamParser.DescribeToolUse(name, input);
+
+  /// <summary>
+  /// The folders the file tools may read: the same as a query's (the active drawing's folder and 3 parents, its
+  /// xrefs' folders, allowedReadFolders and the work folder), existing ones only. Main thread (reads the block table).
+  /// </summary>
+  private static List<string> FileRoots()
+  {
+    var xrefs = new List<string>();
+    string? drawing = null;
+    try
+    {
+      var doc = App.DocumentManager.MdiActiveDocument;
+      drawing = doc?.Name;
+      if (doc != null)
+      {
+        using var tr = doc.Database.TransactionManager.StartOpenCloseTransaction();
+        var bt = (Autodesk.AutoCAD.DatabaseServices.BlockTable)tr.GetObject(doc.Database.BlockTableId, Autodesk.AutoCAD.DatabaseServices.OpenMode.ForRead);
+        foreach (Autodesk.AutoCAD.DatabaseServices.ObjectId id in bt)
+          if (tr.GetObject(id, Autodesk.AutoCAD.DatabaseServices.OpenMode.ForRead) is Autodesk.AutoCAD.DatabaseServices.BlockTableRecord btr
+              && btr.IsFromExternalReference && !string.IsNullOrEmpty(btr.PathName))
+            xrefs.Add(btr.PathName);
+        tr.Commit();
+      }
+    }
+    catch (Exception ex)
+    {
+      PluginLog.Write("File tools: couldn't read the xref folders: " + ex.Message);
+    }
+    var work = ClaudePaths.WorkDir;
+    return ScriptFileAccess.AllowedRoots(drawing, xrefs, ScriptFileAccess.ConfiguredFolders(work), work)
+      .Where(Directory.Exists).ToList();
+  }
 
   private static ProcessStartInfo BuildStartInfo(
     LaunchContext launch, IReadOnlyList<ConnectorInfo> connectors, IReadOnlyList<SkillInfo> skills)

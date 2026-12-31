@@ -52,10 +52,12 @@ internal static class ClaudeLaunch
       // Stream thinking and text as they are generated, not one block at a time
       "--include-partial-messages",
       "--mcp-config", configPath,
-      // No built-in tools (shell, file edits, web), only MCP tools; plus Claude Code's question tool
-      // (answered in the palette's question panel, through civil3d_approve), the Skill tool when skills
-      // are turned on, and tool search while a connector is on (see UsesToolSearch)
+      // No shell, file edits or web, only MCP tools; plus Claude Code's question tool (answered in the
+      // palette's question panel, through civil3d_approve), the file reading tools when the drawing has
+      // folders to read (see FileTools), the Skill tool when skills are turned on, and tool search while a
+      // connector is on (see UsesToolSearch)
       "--tools", string.Join(",", new[] { AskQuestions.ToolName }
+        .Concat(launch.FileRoots.Count > 0 ? FileTools.ReadTools : Array.Empty<string>())
         .Concat(skills.Count > 0 ? new[] { "Skill" } : Array.Empty<string>())
         .Concat(UsesToolSearch(connectors) ? new[] { ToolSearch } : Array.Empty<string>())),
       // Civil 3D reads and the chosen skills run automatically; anything else (drawing
@@ -98,10 +100,28 @@ internal static class ClaudeLaunch
           // rule of the user's own would otherwise run the tool with no one to answer it
           new[] { Tool("civil3d_execute"), AskQuestions.ToolName }
             .Concat(launch.ApproveReads ? new[] { Tool("civil3d_query") } : Array.Empty<string>())
+            // Every file read reaches civil3d_approve, which allows it inside the project folders and refuses
+            // it outside (this beats --add-dir's automatic access and the user's allow rules; spike 2026-12-30)
+            .Concat(launch.FileRoots.Count > 0 ? FileTools.ReadTools : Array.Empty<string>())
             .Concat(connectors.Select(c => c.ToolPrefix))
             .Select(t => (JsonNode)JsonValue.Create(t)!).ToArray()),
       },
     };
+    if (launch.FileRoots.Count > 0)
+    {
+      // A second line behind the palette's own check: .claude folders and the palette's settings files
+      settings["permissions"]!["deny"] = new JsonArray(FileTools.DenyRules(ClaudePaths.WorkDir).Select(r => (JsonNode)JsonValue.Create(r)!).ToArray());
+      // Tell Claude Code (and so Claude) which folders it works in
+      foreach (var root in launch.FileRoots)
+      {
+        args.Add("--add-dir");
+        args.Add(root);
+      }
+    }
+    // The palette's own permission mode, never the user's defaultMode: with "auto" a read outside the project
+    // folders ran without reaching civil3d_approve (spike 2026-12-30)
+    args.Add("--permission-mode");
+    args.Add("default");
     if (connectors.Count == 0)
     {
       // Only the Civil 3D server: ignore every other configured MCP server and connector
@@ -169,7 +189,7 @@ internal static class ClaudeLaunch
       "Each connector tool call needs the user's approval in a dialog, so only call them when they help with the request. ") +
     (skills.Count == 0 ? "" :
       $"The user turned on these skills: {string.Join(", ", skills.Select(s => s.Name))}. " +
-      "Load one with the Skill tool when the request matches it. You have no file or shell tools, so skip skill " +
+      "Load one with the Skill tool when the request matches it. You have no shell and can't write files, so skip skill " +
       "steps that need them and tell the user what you skipped. ") +
     "When a choice the work depends on is unclear and you can't find it with civil3d_query (which of several " +
     "alignments or surfaces, a station range, a design value, one approach or another), ask: AskUserQuestion for a " +

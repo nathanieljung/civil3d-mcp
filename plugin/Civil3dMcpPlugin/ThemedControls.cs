@@ -40,7 +40,7 @@ internal sealed class FieldFrame : Panel
   /// </summary>
   protected override void WndProc(ref Message m)
   {
-    if (m.Msg == WM_CLOSE) { PluginLog.Write("Message box frame: WM_CLOSE ignored."); return; }
+    if (m.Msg == WM_CLOSE) { ConversationLog.Log?.Invoke("Message box frame: WM_CLOSE ignored."); return; }
     base.WndProc(ref m);
   }
 

@@ -15,6 +15,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\Civil3dMcpPlugin\ConversationLog.cs" Link="Plugin\ConversationLog.cs" />
+    <Compile Include="..\Civil3dMcpPlugin\FileTools.cs" Link="Plugin\FileTools.cs" />
+    <Compile Include="..\Civil3dMcpPlugin\ScriptFileAccess.cs" Link="Plugin\ScriptFileAccess.cs" />
     <Compile Include="..\Civil3dMcpPlugin\ConversationLog.Web.cs" Link="Plugin\ConversationLog.Web.cs" />
     <Compile Include="..\Civil3dMcpPlugin\AskQuestions.cs" Link="Plugin\AskQuestions.cs" />
     <Compile Include="..\Civil3dMcpPlugin\AskQuestions.Typed.cs" Link="Plugin\AskQuestions.Typed.cs" />

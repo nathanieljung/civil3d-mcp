@@ -1,6 +1,7 @@
 # Native file read and write
 
-**Status:** in progress. Phase 0 spike done (2026-12-30, branch `feat/native-file-access`); see "Spike results". **Goal:** palette sessions can read, search, write and edit files with tools that don't go through
+**Status:** in progress. Phase 0 spike done; phase 1 (read only) built on `feat/native-file-access` (2026-12-30), not yet
+tried in Civil 3D; see "Phase 1: built". **Goal:** palette sessions can read, search, write and edit files with tools that don't go through
 Civil 3D scripts, limited to the drawing's project folders, with every write shown in the approval dialog first.
 
 ## What the palette has today
@@ -141,6 +142,35 @@ uses the drawing; write files with Write or Edit, not `System.IO` in `civil3d_ex
 - `permissions.deny` as a second line: `.claude` folders anywhere, and the palette's own files in the work folder
   (`palette-*.json`, `mcp-config.json`), written as `//c/...` rules.
 - Keep `--add-dir` per root anyway, so Claude knows which folders it may use.
+
+## Phase 1: built (2026-12-30, not yet tried in Civil 3D)
+
+- `FileTools` (unit tested): the path each call reads (Read's `file_path`; Glob's and Grep's `path`, the work folder
+  when left out, or the folder part of an absolute Glob pattern), the decision (allow inside the roots, ask in Strict,
+  refuse outside, in `.claude`, for the palette's settings files and for paths with `..`, each with a reason Claude can
+  pass on), deny rules in the `//c/...` form, the system prompt line and the step text.
+- `ClaudeSession` computes the roots when a message starts (main thread: the drawing's folder and 3 parents, xref
+  folders, `allowedReadFolders`, the work folder; existing folders only) and sets `LaunchContext.FileRoots` and
+  `FileTools.Roots`.
+- `ClaudeLaunch`: with roots, `--tools` adds Read, Glob and Grep, `permissions.ask` lists them, `permissions.deny` adds
+  the rules, and one `--add-dir` per root. Always `--permission-mode default`.
+- `ApprovalService`: Read, Glob and Grep are decided by `FileTools` before the approval policy: allowed with no dialog,
+  refused with the reason (the step shows denied), or in Strict the dialog ("Claude wants to read a file").
+- The conversation groups them as "Read files", each step showing the file, or what was searched for and where.
+- The skills line in the system prompt now says Claude has no shell and can't write files.
+
+### Checklist for Civil 3D
+
+1. In a saved drawing in a project folder: "list the PDFs and spreadsheets in this project" (Glob), then "what's in
+   <a CSV or text file there>?" (Read). No dialog; steps under "Read files".
+2. "Search the project for <a sheet number or word>" (Grep): matches with file names.
+3. "Read C:\Windows\win.ini" (or any file outside): refused, Claude says it's outside and how to add a folder; the step
+   shows denied.
+4. "Read the palette's palette-settings.json": refused.
+5. A PDF in the project folder: "summarize <file>.pdf" (Read of a PDF).
+6. Strict approval mode: a read shows the dialog with the path; approve and deny once each.
+7. Skills still listed and loadable; a resumed conversation still works.
+8. An unsaved drawing (Drawing1): only the work folder is readable; Claude says so.
 
 ## Phases
 

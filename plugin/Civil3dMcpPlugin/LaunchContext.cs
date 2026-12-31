@@ -34,6 +34,12 @@ internal sealed class LaunchContext
   /// <summary>Extra tools that run without approval (--allowedTools).</summary>
   public List<string> AllowedTools { get; } = new();
 
+  /// <summary>
+  /// The folders Claude Code's file tools (Read, Glob, Grep) may read this turn: the drawing's project folders, as
+  /// for queries. Empty: no file tools. See <see cref="FileTools"/>.
+  /// </summary>
+  public List<string> FileRoots { get; } = new();
+
   /// <summary>civil3d_query asks for approval too, instead of running automatically.</summary>
   public bool ApproveReads { get; set; }
 
